@@ -1,5 +1,4 @@
 <div align="center">
-  <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="Telegram-Mac/Regram.icon/Assets/Regram-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="Telegram-Mac/Regram.icon/Assets/Regram.png">
@@ -21,6 +20,7 @@
     <a href="https://github.com/RegramDev/Regram-macos/issues">问题反馈</a> ·
     <a href="https://linux.do/">LINUX DO 社区</a>
   </p>
+  <p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 </div>
 
 ---
@@ -123,6 +123,6 @@ python3 scripts/install-regram-release.py --identity YOUR_CERTIFICATE_SHA1
 
 ## 来源与许可
 
-感谢 [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) 及 Regram iOS 的所有贡献者。Regram 相关代码与资源的署名和来源说明见 [Core](packages/RegramCore/ATTRIBUTION.md)、[Services](packages/RegramServices/ATTRIBUTION.md) 与 [UI](packages/RegramUI/ATTRIBUTION.md)。
+感谢 [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) 的所有贡献者。相关代码与资源的署名和来源说明见 [Core](packages/RegramCore/ATTRIBUTION.md)、[Services](packages/RegramServices/ATTRIBUTION.md) 与 [UI](packages/RegramUI/ATTRIBUTION.md)。
 
 本项目沿用 [GNU GPL v2](LICENSE) 许可协议。派生版本应使用各自的 API 凭据、应用名称、图标与签名配置，并保留原作者及第三方资源的署名和许可说明。
