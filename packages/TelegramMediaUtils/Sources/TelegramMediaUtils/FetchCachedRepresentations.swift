@@ -348,11 +348,10 @@ private func fetchCachedVideoFirstFrameRepresentation(account: Account, resource
             let fullSizeImage = try imageGenerator.copyCGImage(at: CMTime(seconds: 0.0, preferredTimescale: asset.duration.timescale), actualTime: nil)
             
             
-            var randomId: Int64 = 0
-            arc4random_buf(&randomId, 8)
-            let path = NSTemporaryDirectory() + "\(randomId)"
-            let url = URL(fileURLWithPath: path)
+            let tempFile = TempBox.shared.tempFile(fileName: "frame.jpg")
+            let url = URL(fileURLWithPath: tempFile.path)
             
+            var finalized = false
             if let colorDestination = CGImageDestinationCreateWithURL(url as CFURL, kUTTypeJPEG, 1, nil) {
                 CGImageDestinationSetProperties(colorDestination, [:] as CFDictionary)
                 
@@ -363,9 +362,15 @@ private func fetchCachedVideoFirstFrameRepresentation(account: Account, resource
                 
                 CGImageDestinationAddImage(colorDestination, fullSizeImage, options as CFDictionary)
                 if CGImageDestinationFinalize(colorDestination) {
-                    subscriber.putNext(.tempFile(TempBox.shared.tempFile(fileName: path.nsstring.lastPathComponent)))
+                    finalized = true
+                    subscriber.putNext(.tempFile(tempFile))
                     subscriber.putCompletion()
                 }
+            }
+            if !finalized {
+                TempBox.shared.dispose(tempFile)
+                subscriber.putError(.generic)
+                subscriber.putCompletion()
             }
         } catch {
             subscriber.putError(.generic)
@@ -376,6 +381,35 @@ private func fetchCachedVideoFirstFrameRepresentation(account: Account, resource
     } |> runOn(cacheThreadPool)
 }
 
+
+private func renderLottieFrameImage(json: String, size: NSSize, scale: CGFloat = 2, frameIndex: (_ endFrame: Int32) -> Int32) -> CGImage? {
+    guard let renderer = LottieRenderHooks.shared.makeRenderer(json) else {
+        return nil
+    }
+    let pixelW = Int(max(size.width, 1) * scale)
+    let pixelH = Int(max(size.height, 1) * scale)
+    guard pixelW > 0, pixelH > 0 else {
+        return nil
+    }
+    let bytesPerRow = DeviceGraphicsContextSettings.shared.bytesPerRow(forWidth: pixelW)
+    let bufferSize = pixelH * bytesPerRow
+    guard let memory = calloc(1, bufferSize) else {
+        return nil
+    }
+    defer { free(memory) }
+    let frameData = memory.assumingMemoryBound(to: UInt8.self)
+    renderer.renderFrame(with: frameIndex(renderer.endFrame()), into: frameData, width: Int32(pixelW), height: Int32(pixelH), bytesPerRow: Int32(bytesPerRow))
+    return generateImagePixel(size, scale: scale, pixelGenerator: { (_, pixelDst, dstBPR) in
+        if dstBPR == bytesPerRow {
+            memcpy(pixelDst, frameData, bufferSize)
+        } else {
+            let copyWidth = min(bytesPerRow, dstBPR)
+            for row in 0 ..< pixelH {
+                memcpy(pixelDst.advanced(by: row * dstBPR), frameData.advanced(by: row * bytesPerRow), copyWidth)
+            }
+        }
+    })
+}
 
 private func fetchCachedAnimatedStickerRepresentation(account: Account, resource: MediaResource, representation: CachedAnimatedStickerRepresentation) -> Signal<CachedMediaResourceRepresentationResult, NoError> {
    
@@ -417,21 +451,7 @@ private func fetchCachedAnimatedStickerRepresentation(account: Account, resource
                     
                     if image == nil, let data = TGGUnzipData(data, 8 * 1024 * 1024) {
                         if let json = String(data: transformedWithFitzModifier(data: data, fitzModifier: representation.fitzModifier), encoding: .utf8), json.length > 0 {
-                            let renderer = LottieRenderHooks.shared.makeRenderer(json)
-                            
-                            let s:(w: Int, h: Int) = (w: Int(representation.size.width) * 2, h: Int(representation.size.height) * 2)
-
-                            let bytesPerRow = DeviceGraphicsContextSettings.shared.bytesPerRow(forWidth: s.w)
-                            let bufferSize = s.h * bytesPerRow
-                            let memoryData = malloc(bufferSize)!
-                            let frameData = memoryData.assumingMemoryBound(to: UInt8.self)
-                            
-                            renderer?.renderFrame(with: 0, into: frameData, width: Int32(s.w), height: Int32(s.h), bytesPerRow: Int32(bytesPerRow))
-                            
-                            image = generateImagePixel(representation.size, scale: 2, pixelGenerator: { (_, pixelData, bytesPerRow) in
-                                memcpy(pixelData, frameData, bufferSize)
-                            })
-                            free(memoryData)
+                            image = renderLottieFrameImage(json: json, size: representation.size, scale: 2, frameIndex: { _ in Int32(representation.frame) })
                         }
                     } else if image != nil {
                         let webp = WebPImageDecoder(data: data, scale: 2.0)
@@ -451,9 +471,11 @@ private func fetchCachedAnimatedStickerRepresentation(account: Account, resource
                     options.setObject(colorQuality as NSNumber, forKey: kCGImageDestinationLossyCompressionQuality as NSString)
                     CGImageDestinationAddImage(colorDestination, image, options as CFDictionary)
                     if CGImageDestinationFinalize(colorDestination)  {
-                        try? colorData.write(to: url, options: .atomic)
-                        return .single(.temporaryPath(path))
+                        if (try? colorData.write(to: url, options: .atomic)) != nil {
+                            return .single(.temporaryPath(path))
+                        }
                     }
+                    return .complete()
                 } else {
                     return .complete()
                 }
@@ -550,7 +572,10 @@ private func fetchCachedStickerAJpegRepresentation(account: Account, resource: M
 }
 
 private func fetchCachedScaledImageRepresentation(account: Account, resource: MediaResource, representation: CachedScaledImageRepresentation) -> Signal<CachedMediaResourceRepresentationResult, NoError> {
-    return account.postbox.mediaBox.resourceData(resource) |> mapToSignal { resourceData in
+    return account.postbox.mediaBox.resourceData(resource, option: .complete(waitUntilFetchStatus: false)) |> mapToSignal { resourceData in
+        guard resourceData.complete else {
+            return .never()
+        }
         return Signal { subscriber in
             if let data = try? Data(contentsOf: URL(fileURLWithPath: resourceData.path), options: [.mappedIfSafe]) {
                 if let image = NSImage(data: data) {
@@ -561,14 +586,12 @@ private func fetchCachedScaledImageRepresentation(account: Account, resource: Me
                     
                     let size = representation.size
                     
-                    let colorImage = generateImage(size, contextGenerator: { size, context in
+                    if let colorImage = generateImage(size, contextGenerator: { size, context in
                         context.setBlendMode(.copy)
                         if let image = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                             context.draw(image, in: CGRect(origin: CGPoint(), size: size))
                         }
-                    })!
-                    
-                    if let colorDestination = CGImageDestinationCreateWithURL(url as CFURL, kUTTypeJPEG, 1, nil) {
+                    }), let colorDestination = CGImageDestinationCreateWithURL(url as CFURL, kUTTypeJPEG, 1, nil) {
                         CGImageDestinationSetProperties(colorDestination, nil)
                         
                         let colorQuality: Float = 0.5
@@ -579,11 +602,11 @@ private func fetchCachedScaledImageRepresentation(account: Account, resource: Me
                         CGImageDestinationAddImage(colorDestination, colorImage, options as CFDictionary)
                         if CGImageDestinationFinalize(colorDestination) {
                             subscriber.putNext(.temporaryPath(path))
-                            subscriber.putCompletion()
                         }
                     }
                 }
             }
+            subscriber.putCompletion()
             return EmptyDisposable
         } |> runOn(cacheThreadPool)
     }
@@ -595,7 +618,10 @@ private func fetchCachedVideoFirstFrameRepresentation(account: Account, resource
     } |> runOn(cacheThreadPool) |> mapToSignal { resourceData in
         let tempFilePath = NSTemporaryDirectory() + "\(resourceData.path.nsstring.lastPathComponent).mp4"
         let _ = try? FileManager.default.removeItem(atPath: tempFilePath)
-        try? FileManager.default.createSymbolicLink(atPath: resourceData.path, withDestinationPath: tempFilePath)
+        try? FileManager.default.createSymbolicLink(atPath: tempFilePath, withDestinationPath: resourceData.path)
+        defer {
+            let _ = try? FileManager.default.removeItem(atPath: tempFilePath)
+        }
         
         let asset = AVAsset(url: URL(fileURLWithPath: tempFilePath))
         let imageGenerator = AVAssetImageGenerator(asset: asset)
@@ -621,7 +647,7 @@ private func fetchCachedVideoFirstFrameRepresentation(account: Account, resource
                 return .single(.temporaryPath(path))
             }
         }
-        return .never()
+        return .complete()
     }
 }
 
@@ -669,7 +695,7 @@ private func fetchCachedScaledVideoFirstFrameRepresentation(account: Account, re
 private func fetchCachedBlurredWallpaperRepresentation(account: Account, resource: MediaResource, resourceData: MediaResourceData, representation: CachedBlurredWallpaperRepresentation) -> Signal<CachedMediaResourceRepresentationResult, NoError> {
     return Signal({ subscriber in
         if let data = try? Data(contentsOf: URL(fileURLWithPath: resourceData.path), options: [.mappedIfSafe]) {
-            if let image = NSImage(data: data)?.jpegCGImage {
+            if let image = NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                 var randomId: Int64 = 0
                 arc4random_buf(&randomId, 8)
                 let path = NSTemporaryDirectory() + "\(randomId)"
@@ -686,11 +712,11 @@ private func fetchCachedBlurredWallpaperRepresentation(account: Account, resourc
                     CGImageDestinationAddImage(colorDestination, colorImage, options as CFDictionary)
                     if CGImageDestinationFinalize(colorDestination) {
                         subscriber.putNext(.temporaryPath(path))
-                        subscriber.putCompletion()
                     }
                 }
             }
         }
+        subscriber.putCompletion()
         return EmptyDisposable
     }) |> runOn(cacheThreadPool)
 }
@@ -705,57 +731,35 @@ private func fetchCachedSlotRepresentation(account: Account, data: [(Data, Int32
                 dataValue = data
             }
             if let json = String(data: dataValue, encoding: .utf8) {
-                let renderer = LottieRenderHooks.shared.makeRenderer(json)
-                if let renderer = renderer {
-                    
-                    let s:(w: Int, h: Int) = (w: Int(representation.size.width) * 2, h: Int(representation.size.height) * 2)
-
-                    let bytesPerRow = DeviceGraphicsContextSettings.shared.bytesPerRow(forWidth: s.w)
-                    let bufferSize = s.h * bytesPerRow
-                    let memoryData = malloc(bufferSize)!
-                    let frameData = memoryData.assumingMemoryBound(to: UInt8.self)
-                    
-                    renderer.renderFrame(with: Int32.max == frame ? renderer.endFrame() - 1 : frame, into: frameData, width: Int32(s.w), height: Int32(s.h), bytesPerRow: Int32(bytesPerRow))
-                    
-                    let image = generateImagePixel(representation.size, scale: 2, pixelGenerator: { (_, pixelData, bytesPerRow) in
-                        memcpy(pixelData, frameData, bufferSize)
-                    })
-                    free(memoryData)
-                    if let image = image {
-                        images.append(image)
-                    }
+                if let image = renderLottieFrameImage(json: json, size: representation.size, scale: 2, frameIndex: { endFrame in Int32.max == frame ? endFrame - 1 : frame }) {
+                    images.append(image)
                 }
             }
         }
         
-        let colorImage = generateImage(NSMakeSize(representation.size.width * 2, representation.size.height * 2), contextGenerator: { size, ctx in
+        if let colorImage = generateImage(NSMakeSize(representation.size.width * 2, representation.size.height * 2), contextGenerator: { size, ctx in
             ctx.clear(CGRect(origin: .zero, size: size))
             for image in images {
                 ctx.draw(image, in: CGRect(origin: .zero, size: size))
             }
-        }, scale: 1.0)!
-        
-        
-        let path = NSTemporaryDirectory() + "\(arc4random64())"
-        let url = URL(fileURLWithPath: path)
-        
-        let colorData = NSMutableData()
-        if let colorDestination = CGImageDestinationCreateWithData(colorData as CFMutableData, kUTTypePNG, 1, nil){
-            CGImageDestinationSetProperties(colorDestination, [:] as CFDictionary)
-            let colorQuality: Float
-            colorQuality = 0.4
-            let options = NSMutableDictionary()
-            options.setObject(colorQuality as NSNumber, forKey: kCGImageDestinationLossyCompressionQuality as NSString)
-            CGImageDestinationAddImage(colorDestination, colorImage, options as CFDictionary)
-            if CGImageDestinationFinalize(colorDestination)  {
-                try? colorData.write(to: url, options: .atomic)
-                subscriber.putNext(.temporaryPath(path))
-                subscriber.putCompletion()
+        }, scale: 1.0) {
+            let path = NSTemporaryDirectory() + "\(arc4random64())"
+            let url = URL(fileURLWithPath: path)
+            
+            let colorData = NSMutableData()
+            if let colorDestination = CGImageDestinationCreateWithData(colorData as CFMutableData, kUTTypePNG, 1, nil){
+                CGImageDestinationSetProperties(colorDestination, [:] as CFDictionary)
+                let colorQuality: Float
+                colorQuality = 0.4
+                let options = NSMutableDictionary()
+                options.setObject(colorQuality as NSNumber, forKey: kCGImageDestinationLossyCompressionQuality as NSString)
+                CGImageDestinationAddImage(colorDestination, colorImage, options as CFDictionary)
+                if CGImageDestinationFinalize(colorDestination), (try? colorData.write(to: url, options: .atomic)) != nil {
+                    subscriber.putNext(.temporaryPath(path))
+                }
             }
-        } else {
-            subscriber.putCompletion()
         }
-        
+        subscriber.putCompletion()
         
         return ActionDisposable {
             
@@ -770,49 +774,24 @@ private func fetchCachedDiceRepresentation(account: Account, data: Data, represe
         if dataValue == nil {
             dataValue = data
         }
-        if let json = String(data: dataValue, encoding: .utf8) {
-            let renderer = LottieRenderHooks.shared.makeRenderer(json)
-            if let renderer = renderer {
-                
-                let s:(w: Int, h: Int) = (w: Int(representation.size.width) * 2, h: Int(representation.size.height) * 2)
-
-                let bytesPerRow = DeviceGraphicsContextSettings.shared.bytesPerRow(forWidth: s.w)
-                let bufferSize = s.h * bytesPerRow
-                let memoryData = malloc(bufferSize)!
-                let frameData = memoryData.assumingMemoryBound(to: UInt8.self)
-                
-                renderer.renderFrame(with: representation.value == diceIdle ? 0 : renderer.endFrame() - 1, into: frameData, width: Int32(s.w), height: Int32(s.h), bytesPerRow: Int32(bytesPerRow))
-                
-                let colorImage = generateImagePixel(representation.size, scale: 2, pixelGenerator: { (_, pixelData, bytesPerRow) in
-                    memcpy(pixelData, frameData, bufferSize)
-                })!
-                free(memoryData)
-                
-                
-                let path = NSTemporaryDirectory() + "\(arc4random64())"
-                let url = URL(fileURLWithPath: path)
-                
-                let colorData = NSMutableData()
-                if let colorDestination = CGImageDestinationCreateWithData(colorData as CFMutableData, kUTTypePNG, 1, nil){
-                    CGImageDestinationSetProperties(colorDestination, [:] as CFDictionary)
-                    let colorQuality: Float
-                    colorQuality = 0.4
-                    let options = NSMutableDictionary()
-                    options.setObject(colorQuality as NSNumber, forKey: kCGImageDestinationLossyCompressionQuality as NSString)
-                    CGImageDestinationAddImage(colorDestination, colorImage, options as CFDictionary)
-                    if CGImageDestinationFinalize(colorDestination)  {
-                        try? colorData.write(to: url, options: .atomic)
-                        subscriber.putNext(.temporaryPath(path))
-                        subscriber.putCompletion()
-                    }
-                } else {
-                    subscriber.putCompletion()
-                }
-            } else {
-                subscriber.putCompletion()
-            }
+        if let json = String(data: dataValue, encoding: .utf8), let colorImage = renderLottieFrameImage(json: json, size: representation.size, scale: 2, frameIndex: { endFrame in representation.value == diceIdle ? 0 : endFrame - 1 }) {
+            let path = NSTemporaryDirectory() + "\(arc4random64())"
+            let url = URL(fileURLWithPath: path)
             
+            let colorData = NSMutableData()
+            if let colorDestination = CGImageDestinationCreateWithData(colorData as CFMutableData, kUTTypePNG, 1, nil){
+                CGImageDestinationSetProperties(colorDestination, [:] as CFDictionary)
+                let colorQuality: Float
+                colorQuality = 0.4
+                let options = NSMutableDictionary()
+                options.setObject(colorQuality as NSNumber, forKey: kCGImageDestinationLossyCompressionQuality as NSString)
+                CGImageDestinationAddImage(colorDestination, colorImage, options as CFDictionary)
+                if CGImageDestinationFinalize(colorDestination), (try? colorData.write(to: url, options: .atomic)) != nil {
+                    subscriber.putNext(.temporaryPath(path))
+                }
+            }
         }
+        subscriber.putCompletion()
         
         return ActionDisposable {
             
@@ -828,36 +807,22 @@ public func getAnimatedStickerThumb(data: Data, size: NSSize = NSMakeSize(512, 5
             dataValue = data
         }
         if let json = String(data: transformedWithFitzModifier(data: dataValue, fitzModifier: nil), encoding: .utf8), json.length > 0 {
-            let renderer = LottieRenderHooks.shared.makeRenderer(json)
-            
-            let s:(w: Int, h: Int) = (w: Int(size.width) * 2, h: Int(size.height) * 2)
-
-            let bytesPerRow = DeviceGraphicsContextSettings.shared.bytesPerRow(forWidth: s.w)
-            let bufferSize = s.h * bytesPerRow
-            let memoryData = malloc(bufferSize)!
-            let frameData = memoryData.assumingMemoryBound(to: UInt8.self)
-            
-            renderer?.renderFrame(with: 0, into: frameData, width: Int32(s.w), height: Int32(s.h), bytesPerRow: Int32(bytesPerRow))
-            
-            let image = generateImagePixel(size, scale: 2, pixelGenerator: { (_, pixelData, bytesPerRow) in
-                memcpy(pixelData, frameData, bufferSize)
-            })
-            free(memoryData)
-            
-            if let image = image {
+            if let image = renderLottieFrameImage(json: json, size: size, scale: 2, frameIndex: { _ in 0 }) {
                 let rep = NSBitmapImageRep(cgImage: image)
                 let data = rep.representation(using: .png, properties: [:])
                 let path = NSTemporaryDirectory() + "temp_as_\(arc4random64()).png"
-                try? data?.write(to: URL(fileURLWithPath: path))
-                return path
+                if let data, (try? data.write(to: URL(fileURLWithPath: path))) != nil {
+                    return path
+                }
             }
         } else {
             if let image = convertFromWebP(dataValue)?._cgImage {
                 let rep = NSBitmapImageRep(cgImage: image)
                 let data = rep.representation(using: .png, properties: [:])
                 let path = NSTemporaryDirectory() + "temp_as_\(arc4random64()).png"
-                try? data?.write(to: URL(fileURLWithPath: path))
-                return path
+                if let data, (try? data.write(to: URL(fileURLWithPath: path))) != nil {
+                    return path
+                }
             }
         }
         return nil

@@ -22,6 +22,15 @@ class ShareViewController: NSViewController {
     private var contextValue: AuthorizedApplicationContext?
     private let context = Promise<AuthorizedApplicationContext?>()
     private var passlock: SEPasslockController? = nil
+    private let accountsInfoDisposable = MetaDisposable()
+    private let contextDisposable = MetaDisposable()
+    private let readyDisposable = MetaDisposable()
+
+    deinit {
+        accountsInfoDisposable.dispose()
+        contextDisposable.dispose()
+        readyDisposable.dispose()
+    }
     
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -130,25 +139,24 @@ class ShareViewController: NSViewController {
             |> map { _, accounts, _ -> [Account] in
                 return accounts.map({ $0.1 })
         }
-        let _ = (sharedAccountInfos(accountManager: sharedContext.accountManager, accounts: rawAccounts)
+        accountsInfoDisposable.set((sharedAccountInfos(accountManager: sharedContext.accountManager, accounts: rawAccounts)
             |> deliverOn(Queue())).start(next: { infos in
                 storeAccountsData(rootPath: rootPath, accounts: infos)
-            })
+            }))
         
         
         
-        let readyDisposable = MetaDisposable()
-        _ = (self.context.get() |> mapToSignal { context -> Signal<AuthorizedApplicationContext?, NoError> in
+        contextDisposable.set((self.context.get() |> mapToSignal { context -> Signal<AuthorizedApplicationContext?, NoError> in
             return .single(context)
             
-            } |> deliverOnMainQueue).start(next: { context in
+            } |> deliverOnMainQueue).start(next: { [weak self] context in
                 assert(Queue.mainQueue().isCurrent())
-                
+                guard let self else { return }
                 if let context = context {
                     context.rootController.view.frame = self.view.bounds
                     
-                    readyDisposable.set((context.rootController.ready.get() |> take(1)).start(next: { [weak context] _ in
-                        guard let context = context else { return }
+                    self.readyDisposable.set((context.rootController.ready.get() |> take(1)).start(next: { [weak self, weak context] _ in
+                        guard let self, let context = context else { return }
                         if let contextValue = self.contextValue {
                             performSubviewRemoval(contextValue.rootController.view, animated: false)
                         }
@@ -165,7 +173,7 @@ class ShareViewController: NSViewController {
                         
                     }))
                 }
-            })
+            }))
         
         
         self.context.set(sharedContext.activeAccounts

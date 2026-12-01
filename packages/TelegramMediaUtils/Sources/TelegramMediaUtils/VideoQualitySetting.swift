@@ -10,9 +10,9 @@ extension UniversalVideoContentVideoQuality {
     
     public init?(rawValue: Int) {
         switch rawValue {
-        case -1: // Use -1 to represent auto
+        case -1:
             self = .auto
-        case let quality where quality >= 0:
+        case let quality where quality > 0:
             self = .quality(quality)
         default:
             return nil
@@ -32,7 +32,9 @@ extension UniversalVideoContentVideoQuality {
 extension FastSettings {
     public static var videoQuality: UniversalVideoContentVideoQuality {
         get {
-            let rawValue = UserDefaults.standard.integer(forKey: kVideoQuality)
+            guard let rawValue = UserDefaults.standard.object(forKey: kVideoQuality) as? Int else {
+                return .auto
+            }
             return UniversalVideoContentVideoQuality(rawValue: rawValue) ?? .auto
         }
         set {

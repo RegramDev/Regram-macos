@@ -89,7 +89,7 @@ public enum PhotoCacheKeyEntry : Hashable {
                 hasher.combine("nameColor")
                 hasher.combine(nameColor.rawValue)
             }
-        case let .emptyAvatar(peerId, letters, color, size, scale, isForum, _):
+        case let .emptyAvatar(peerId, letters, color, size, scale, isForum, isMonoforum):
             hasher.combine("emptyAvatar")
             hasher.combine(peerId.toInt64())
             hasher.combine(color.hashValue)
@@ -98,6 +98,7 @@ public enum PhotoCacheKeyEntry : Hashable {
             hasher.combine(size.height)
             hasher.combine(scale)
             hasher.combine(isForum)
+            hasher.combine(isMonoforum)
         case let .media(media, transform, scale, layout):
             hasher.combine("media")
             
@@ -117,7 +118,11 @@ public enum PhotoCacheKeyEntry : Hashable {
                 }
                 #endif
             }
+            if let media = media as? TelegramMediaWebFile {
+                hasher.combine(media.resource.id.stringRepresentation)
+            }
             if let media = media.id {
+                hasher.combine(media.namespace)
                 hasher.combine(media.id)
             }
             hasher.combine(transform)
@@ -252,7 +257,7 @@ public enum PhotoCacheKeyEntry : Hashable {
                 if lhsIsMonoforum != rhsIsMonoforum {
                     return false
                 }
-                if lhsRepresentation.resource.id == rhsRepresentation.resource.id  {
+                if lhsRepresentation.resource.id != rhsRepresentation.resource.id  {
                     return false
                 }
                 if lhsIsForum != rhsIsForum {

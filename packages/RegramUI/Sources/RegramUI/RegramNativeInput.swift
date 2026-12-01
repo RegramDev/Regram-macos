@@ -262,6 +262,7 @@ private final class RegramNativeInputView: RegramNativeRowView, NSTextFieldDeleg
         guard let item = item as? RegramNativeInputItem else { return }
         if item.multiline { editor.string = "" } else { currentField.stringValue = "" }
         item.edit("")
+        placeholder.isHidden = false
         clear.isHidden = true
         needsLayout = true
     }

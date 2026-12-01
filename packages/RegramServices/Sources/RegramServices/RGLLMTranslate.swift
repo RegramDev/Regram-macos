@@ -321,7 +321,7 @@ private func rgLLMRequest(configuration: RGLLMTranslationConfiguration, url: URL
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
     request.httpBody = bodyData
-    request.timeoutInterval = 45.0
+    request.timeoutInterval = 120.0
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     rgLLMApplyHeaders(&request, configuration: configuration)
     return request

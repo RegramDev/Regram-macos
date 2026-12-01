@@ -1,5 +1,5 @@
 diff --git a/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustKeySession.swift b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustKeySession.swift
-index 340d487401be9af65bd7921ecd683f935bcfbc27..27ab9c4370943e4bae6229d0b5e4b69196a8ba44 100644
+index 340d487..285d336 100644
 --- a/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustKeySession.swift
 +++ b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustKeySession.swift
 @@ -60,11 +60,14 @@ final class RustKeySession: RustEngineEventHandler {
@@ -78,6 +78,18 @@ index 340d487401be9af65bd7921ecd683f935bcfbc27..27ab9c4370943e4bae6229d0b5e4b691
          self.onEvent(event)
      }
  
+@@ -211,9 +234,9 @@ final class RustKeySession: RustEngineEventHandler {
+                 self.requestedSchemes = true
+                 context.transportSchemeForDatacenter(withIdRequired: self.datacenterId, media: false)
+             }
+-            return
++        } else {
++            self.requestedSchemes = false
+         }
+-        self.requestedSchemes = false
+         let fingerprint = RustNetworkSession.fingerprint(schemes)
+         if fingerprint == self.addressFingerprint {
+             return
 @@ -233,19 +256,15 @@ final class RustKeySession: RustEngineEventHandler {
          }
          let previous = self.apiEnvironment
@@ -99,18 +111,18 @@ index 340d487401be9af65bd7921ecd683f935bcfbc27..27ab9c4370943e4bae6229d0b5e4b691
 +        self.holdsForUnsupportedProxy = (apiEnvironment.socksProxySettings?.webProxy ?? false) && !self.runtime.carriesWebProxy
 +        mt_session_set_paused(engine, self.handle, 1)
 +        mt_session_set_transport(engine, self.handle, UInt8(RustNetworkPolicyProxy.restrictsTransport(apiEnvironment) ? MTTransportTcp : MTTransportAuto), self.httpPort)
++        self.transportSchemesUpdated(datacenterId: self.datacenterId)
 +        self.networkPolicyProxy?.setActive(!self.holdsForUnsupportedProxy)
 +        self.networkPolicyProxy?.apply(apiEnvironment)
-+        self.transportSchemesUpdated(datacenterId: self.datacenterId)
          rustEngineLog("\(self.logPrefix) proxy changed")
      }
  }
 diff --git a/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkPolicyProxy.swift b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkPolicyProxy.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..e17170b7c439220553f4444a908d7254b4e79e73
+index 0000000..0277f59
 --- /dev/null
 +++ b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkPolicyProxy.swift
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,182 @@
 +import Foundation
 +import SwiftSignalKit
 +import MtProtoKit
@@ -234,9 +246,12 @@ index 0000000000000000000000000000000000000000..e17170b7c439220553f4444a908d7254
 +
 +    func connectionDropped() {
 +        guard active, !addresses.isEmpty else { return }
-+        confirmed = false
-+        if index >= addresses.count { index = 0 }
-+        scheduleAttemptTimeout()
++        if confirmed {
++            confirmed = false
++            scheduleAttemptTimeout()
++        } else if timer == nil {
++            scheduleAttemptTimeout()
++        }
 +    }
 +
 +    private func attemptNext() {
@@ -291,7 +306,7 @@ index 0000000000000000000000000000000000000000..e17170b7c439220553f4444a908d7254
 +    }
 +}
 diff --git a/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift
-index fe0b9a7e9496df05bb70f6f07c4d8815505a6dc4..fc23d3a3d452adcb3fd98188a61e75aeaa5cbed3 100644
+index fe0b9a7..85d2f6b 100644
 --- a/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift
 +++ b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift
 @@ -97,6 +97,8 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
@@ -393,7 +408,7 @@ index fe0b9a7e9496df05bb70f6f07c4d8815505a6dc4..fc23d3a3d452adcb3fd98188a61e75ae
          if proxyChanged {
              let unsupported = (apiEnvironment.socksProxySettings?.webProxy ?? false) && !self.runtime.carriesWebProxy
              rustEngineImportantLog("\(self.logPrefix) proxy changed\(unsupported ? " to a WEB proxy, which this engine cannot carry: staying disconnected" : "")")
-@@ -1538,11 +1567,14 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
+@@ -1538,12 +1567,15 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
                  self.holdForUnsupportedProxy = true
                  self.applyPaused()
              }
@@ -405,10 +420,11 @@ index fe0b9a7e9496df05bb70f6f07c4d8815505a6dc4..fc23d3a3d452adcb3fd98188a61e75ae
              withExtendedLifetime(proxyArena) {
                  mt_session_set_proxy(engine, self.handle, &proxy)
              }
-+            self.networkPolicyProxy?.apply(apiEnvironment)
              self.refreshSchemes()
++            self.networkPolicyProxy?.apply(apiEnvironment)
              if !unsupported {
                  self.holdForUnsupportedProxy = false
+                 self.applyPaused()
 @@ -1856,7 +1888,10 @@ extension RustNetworkSession {
      }
  
@@ -421,7 +437,7 @@ index fe0b9a7e9496df05bb70f6f07c4d8815505a6dc4..fc23d3a3d452adcb3fd98188a61e75ae
          if schemes.isEmpty {
              return []
          }
-@@ -1865,7 +1900,7 @@ extension RustNetworkSession {
+@@ -1865,12 +1900,18 @@ extension RustNetworkSession {
          if let preferred = context.chooseTransportSchemeForConnection(toDatacenterId: datacenterId, schemes: schemes) {
              preferredIndex = schemes.firstIndex(where: { $0 === preferred || $0.isEqual(to: preferred) })
          }
@@ -430,8 +446,20 @@ index fe0b9a7e9496df05bb70f6f07c4d8815505a6dc4..fc23d3a3d452adcb3fd98188a61e75ae
          let ipv6Schemes = schemes.filter { $0.address.isIpv6() }
          if !ipv6Schemes.isEmpty {
              allowIpv6 = context.chooseTransportSchemeForConnection(toDatacenterId: datacenterId, schemes: ipv6Schemes) != nil
+         }
+-        return rustEngineAddressOrder(isIpv6: isIpv6, preferredIndex: preferredIndex, allowIpv6: allowIpv6).map { schemes[$0] }
++        let ordered = rustEngineAddressOrder(isIpv6: isIpv6, preferredIndex: preferredIndex, allowIpv6: allowIpv6).map { schemes[$0] }
++        if apiEnvironment.rgIPVersionPreference == 6 {
++            let v6 = ordered.filter { $0.address.isIpv6() }
++            let v4 = ordered.filter { !$0.address.isIpv6() }
++            return v6 + v4
++        }
++        return ordered
+     }
+ 
+     static func fingerprint(_ schemes: [MTTransportScheme]) -> [String] {
 diff --git a/submodules/ManagedFile/Package.swift b/submodules/ManagedFile/Package.swift
-index 48bde4e5b6f091bf53bb7fa8a08b4874bdecbfd9..3d5a7461d3cec9268469f6794f4e3e03cd5e9404 100644
+index 48bde4e..3d5a746 100644
 --- a/submodules/ManagedFile/Package.swift
 +++ b/submodules/ManagedFile/Package.swift
 @@ -15,7 +15,7 @@ let package = Package(
@@ -444,7 +472,7 @@ index 48bde4e5b6f091bf53bb7fa8a08b4874bdecbfd9..3d5a7461d3cec9268469f6794f4e3e03
      targets: [
          // Targets are the basic building blocks of a package. A target can define a module or a test suite.
 diff --git a/submodules/MediaPlayer/Package.swift b/submodules/MediaPlayer/Package.swift
-index 8fb647e978d694851c2eba7f5bbbb7faa9bb5a56..a3f42bb6c525ab0fb37ef2c3c534d7d64673182a 100644
+index 8fb647e..a3f42bb 100644
 --- a/submodules/MediaPlayer/Package.swift
 +++ b/submodules/MediaPlayer/Package.swift
 @@ -17,7 +17,7 @@ let package = Package(
@@ -457,7 +485,7 @@ index 8fb647e978d694851c2eba7f5bbbb7faa9bb5a56..a3f42bb6c525ab0fb37ef2c3c534d7d6
  
          // Dependencies declare other packages that this package depends on.
 diff --git a/submodules/MediaPlayer/Sources/SoftwareVideoSource.swift b/submodules/MediaPlayer/Sources/SoftwareVideoSource.swift
-index f2b77471ce35e8f5302a69cc55d3bbe246cfc7c2..68ba34d6f82d0bc5c6e88410a54c884abf5725bc 100644
+index f2b7747..68ba34d 100644
 --- a/submodules/MediaPlayer/Sources/SoftwareVideoSource.swift
 +++ b/submodules/MediaPlayer/Sources/SoftwareVideoSource.swift
 @@ -595,11 +595,14 @@ public final class SoftwareAudioSource {
@@ -487,7 +515,7 @@ index f2b77471ce35e8f5302a69cc55d3bbe246cfc7c2..68ba34d6f82d0bc5c6e88410a54c884a
              }
          }
 diff --git a/submodules/MetalEngine/Package.swift b/submodules/MetalEngine/Package.swift
-index 85b28b7bbdb13a89a1e8cc90741f991732a60c48..ec3838851c456d6e0a32f3433204e001bb759d12 100644
+index 85b28b7..ec38388 100644
 --- a/submodules/MetalEngine/Package.swift
 +++ b/submodules/MetalEngine/Package.swift
 @@ -25,7 +25,6 @@ let package = Package(
@@ -500,7 +528,7 @@ index 85b28b7bbdb13a89a1e8cc90741f991732a60c48..ec3838851c456d6e0a32f3433204e001
      ]
  )
 diff --git a/submodules/MtProtoKit/BUILD b/submodules/MtProtoKit/BUILD
-index fc2c5ef263e33042f325f611c16e70788e681274..4911556a94a094555c458bc824a23c77e10ba0de 100644
+index fc2c5ef..4911556 100644
 --- a/submodules/MtProtoKit/BUILD
 +++ b/submodules/MtProtoKit/BUILD
 @@ -29,6 +29,7 @@ objc_library(
@@ -512,7 +540,7 @@ index fc2c5ef263e33042f325f611c16e70788e681274..4911556a94a094555c458bc824a23c77
      visibility = [
          "//visibility:public",
 diff --git a/submodules/MtProtoKit/Package.swift b/submodules/MtProtoKit/Package.swift
-index f7be8e1318ce760857449e0b7a46dce2a2bd5403..24b49463828ada2d2a32959d4461bd700f256501 100644
+index f7be8e1..24b4946 100644
 --- a/submodules/MtProtoKit/Package.swift
 +++ b/submodules/MtProtoKit/Package.swift
 @@ -28,7 +28,8 @@ let package = Package(
@@ -526,7 +554,7 @@ index f7be8e1318ce760857449e0b7a46dce2a2bd5403..24b49463828ada2d2a32959d4461bd70
              name: "MtProtoKitTests",
              dependencies: ["MtProtoKit"],
 diff --git a/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTApiEnvironment.h b/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTApiEnvironment.h
-index 46d6ddde4ee51ab5be8f9a81a22112f44ad592cb..93029abb3ec6e847c94d42f88867506d1d6fbda0 100644
+index 46d6ddd..93029ab 100644
 --- a/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTApiEnvironment.h
 +++ b/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTApiEnvironment.h
 @@ -70,6 +70,11 @@
@@ -543,7 +571,7 @@ index 46d6ddde4ee51ab5be8f9a81a22112f44ad592cb..93029abb3ec6e847c94d42f88867506d
  @property (nonatomic) NSDictionary * _Nullable datacenterAddressOverrides;
 diff --git a/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTRGDNSDiagnostics.h b/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTRGDNSDiagnostics.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..16aed3262bd74ebc816ac56fd5b50fb6643d026f
+index 0000000..16aed32
 --- /dev/null
 +++ b/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTRGDNSDiagnostics.h
 @@ -0,0 +1,12 @@
@@ -560,7 +588,7 @@ index 0000000000000000000000000000000000000000..16aed3262bd74ebc816ac56fd5b50fb6
 +@end
 +NS_ASSUME_NONNULL_END
 diff --git a/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MtProtoKit.h b/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MtProtoKit.h
-index c60dc7142bfae9b2f9daac64e803588044fe220f..403a35a3e2cfe20ca9f56de377a9ca12c28eb563 100644
+index c60dc71..403a35a 100644
 --- a/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MtProtoKit.h
 +++ b/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MtProtoKit.h
 @@ -63,3 +63,5 @@
@@ -570,7 +598,7 @@ index c60dc7142bfae9b2f9daac64e803588044fe220f..403a35a3e2cfe20ca9f56de377a9ca12
 +
 +#import <MtProtoKit/MTRGDNSDiagnostics.h>
 diff --git a/submodules/MtProtoKit/Sources/MTApiEnvironment.m b/submodules/MtProtoKit/Sources/MTApiEnvironment.m
-index 0f8a56669870a2db391306647c9e07394226897c..1a15333e03802af135758bb3fa07f58dff7aabb1 100644
+index 0f8a566..1a15333 100644
 --- a/submodules/MtProtoKit/Sources/MTApiEnvironment.m
 +++ b/submodules/MtProtoKit/Sources/MTApiEnvironment.m
 @@ -839,6 +839,10 @@ - (MTApiEnvironment *)withUpdatedLangPackCode:(NSString *)langPackCode {
@@ -629,7 +657,7 @@ index 0f8a56669870a2db391306647c9e07394226897c..1a15333e03802af135758bb3fa07f58d
      [result _updateApiInitializationHash];
      
 diff --git a/submodules/MtProtoKit/Sources/MTBackupAddressSignals.m b/submodules/MtProtoKit/Sources/MTBackupAddressSignals.m
-index fd24a11fdc3fe04cdcf7ec531c065e0ad1038273..e3417c966d964a76009dece41ed6403375880b0e 100644
+index fd24a11..e3417c9 100644
 --- a/submodules/MtProtoKit/Sources/MTBackupAddressSignals.m
 +++ b/submodules/MtProtoKit/Sources/MTBackupAddressSignals.m
 @@ -1,3 +1,6 @@
@@ -834,7 +862,7 @@ index fd24a11fdc3fe04cdcf7ec531c065e0ad1038273..e3417c966d964a76009dece41ed64033
              NSTimeInterval delay = 0.0;
              for (MTBackupDatacenterAddress *address in data.addressList) {
 diff --git a/submodules/MtProtoKit/Sources/MTContext.m b/submodules/MtProtoKit/Sources/MTContext.m
-index 91d362c64f8a027c24cf38e7413621fda5d030e9..21319044437bb18545ffa257b34d6baf806d8212 100644
+index 91d362c..7daf326 100644
 --- a/submodules/MtProtoKit/Sources/MTContext.m
 +++ b/submodules/MtProtoKit/Sources/MTContext.m
 @@ -1,3 +1,4 @@
@@ -868,18 +896,29 @@ index 91d362c64f8a027c24cf38e7413621fda5d030e9..21319044437bb18545ffa257b34d6baf
                      earliestFailure = current.lastFailureTimestamp;
                      schemeWithEarliestFailure = scheme;
                  }
-@@ -1137,7 +1139,9 @@ - (MTTransportScheme * _Nullable)chooseTransportSchemeForConnectionToDatacenterI
+@@ -1096,8 +1098,10 @@ - (MTTransportScheme * _Nullable)chooseTransportSchemeForConnectionToDatacenterI
+ - (NSArray<MTTransportScheme *> * _Nonnull)transportSchemesForDatacenterWithId:(NSInteger)datacenterId media:(bool)media enforceMedia:(bool)enforceMedia isProxy:(bool)isProxy
+ {
+     __block NSMutableArray <MTTransportScheme *> *results = [[NSMutableArray alloc] init];
++    __block NSInteger ipPreference = 0;
+     [[MTContext contextQueue] dispatchOnQueue:^
+     {
++        ipPreference = _apiEnvironment.rgIPVersionPreference;
+         MTDatacenterAddress *overrideAddress = _apiEnvironment.datacenterAddressOverrides[@(datacenterId)];
+         bool isAddressOverride = false;
+         if (overrideAddress != nil) {
+@@ -1137,7 +1141,9 @@ - (MTTransportScheme * _Nullable)chooseTransportSchemeForConnectionToDatacenterI
      } synchronous:true];
      
      for (int i = (int)(results.count - 1); i >= 0; i--) {
 -        if (enforceMedia && !results[i].address.preferForMedia) {
-+        if (MTRGIsNumericIP(results[i].address.ip) && !MTRGAllowsIP(results[i].address.ip, _apiEnvironment.rgIPVersionPreference)) {
++        if (MTRGIsNumericIP(results[i].address.ip) && !MTRGAllowsIP(results[i].address.ip, ipPreference)) {
 +            [results removeObjectAtIndex:i];
 +        } else if (enforceMedia && !results[i].address.preferForMedia) {
              [results removeObjectAtIndex:i];
          } else if (!media && results[i].address.preferForMedia) {
              [results removeObjectAtIndex:i];
-@@ -1498,7 +1502,7 @@ - (void)invalidateTransportSchemeForDatacenterId:(NSInteger)datacenterId transpo
+@@ -1498,7 +1504,7 @@ - (void)invalidateTransportSchemeForDatacenterId:(NSInteger)datacenterId transpo
  }
  
  - (void)_beginBackupAddressDiscoveryWithDelay:(double)delay {
@@ -888,7 +927,7 @@ index 91d362c64f8a027c24cf38e7413621fda5d030e9..21319044437bb18545ffa257b34d6baf
          __weak MTContext *weakSelf = self;
          _backupAddressListDisposable = [[[_discoverBackupAddressListSignal delay:delay onQueue:[MTQueue mainQueue]] onDispose:^{
              __strong MTContext *strongSelf = weakSelf;
-@@ -1915,6 +1919,10 @@ - (void)updateApiEnvironment:(MTApiEnvironment *(^)(MTApiEnvironment *))f {
+@@ -1915,6 +1921,10 @@ - (void)updateApiEnvironment:(MTApiEnvironment *(^)(MTApiEnvironment *))f {
      [[MTContext contextQueue] dispatchOnQueue:^{
          MTApiEnvironment *apiEnvironment = f(_apiEnvironment);
          if (apiEnvironment != nil) {
@@ -900,7 +939,7 @@ index 91d362c64f8a027c24cf38e7413621fda5d030e9..21319044437bb18545ffa257b34d6baf
              
              NSArray *changeListeners = [[NSArray alloc] initWithArray:_changeListeners];
 diff --git a/submodules/MtProtoKit/Sources/MTDNS.h b/submodules/MtProtoKit/Sources/MTDNS.h
-index 1c9e5c1eed40e4d06351dc5d9c260babfe990f64..f3d51ed6a7c2d259de99aa9c93d2edb0bd7dba45 100644
+index 1c9e5c1..f3d51ed 100644
 --- a/submodules/MtProtoKit/Sources/MTDNS.h
 +++ b/submodules/MtProtoKit/Sources/MTDNS.h
 @@ -7,4 +7,7 @@
@@ -912,7 +951,7 @@ index 1c9e5c1eed40e4d06351dc5d9c260babfe990f64..f3d51ed6a7c2d259de99aa9c93d2edb0
 ++ (MTSignal *)resolveHostname:(NSString *)hostname port:(int32_t)port dohEndpoint:(NSString *)endpoint preference:(NSInteger)preference;
  @end
 diff --git a/submodules/MtProtoKit/Sources/MTDNS.m b/submodules/MtProtoKit/Sources/MTDNS.m
-index d56e426f2864d3fe1247fd5187348bd2d1c7ec9c..0c4b57c7fb26e8add616d9fe2199be5086ce5c52 100644
+index d56e426..0c4b57c 100644
 --- a/submodules/MtProtoKit/Sources/MTDNS.m
 +++ b/submodules/MtProtoKit/Sources/MTDNS.m
 @@ -1,3 +1,8 @@
@@ -1004,7 +1043,7 @@ index d56e426f2864d3fe1247fd5187348bd2d1c7ec9c..0c4b57c7fb26e8add616d9fe2199be50
 +
  @end
 diff --git a/submodules/MtProtoKit/Sources/MTDiscoverConnectionSignals.m b/submodules/MtProtoKit/Sources/MTDiscoverConnectionSignals.m
-index e885caeef302f5f82d7a103bea032ad204f5e635..b62bec1b0d386ba456b866d16f1236a422b59d39 100644
+index e885cae..b62bec1 100644
 --- a/submodules/MtProtoKit/Sources/MTDiscoverConnectionSignals.m
 +++ b/submodules/MtProtoKit/Sources/MTDiscoverConnectionSignals.m
 @@ -1,3 +1,4 @@
@@ -1035,7 +1074,7 @@ index e885caeef302f5f82d7a103bea032ad204f5e635..b62bec1b0d386ba456b866d16f1236a4
      MTSignal *optimalSignal = [[MTSignal mergeSignals:@[optimalTcp4Match, optimalTcp6Match]] take:1];
      
 diff --git a/submodules/MtProtoKit/Sources/MTProto.m b/submodules/MtProtoKit/Sources/MTProto.m
-index f249024d9586fedcfda828ee5896f14f0239f852..161df3f0e5cf052628621c30d5a0c962b9313017 100644
+index f249024..161df3f 100644
 --- a/submodules/MtProtoKit/Sources/MTProto.m
 +++ b/submodules/MtProtoKit/Sources/MTProto.m
 @@ -2808,12 +2808,13 @@ - (void)contextDatacenterPublicKeysUpdated:(MTContext *)context datacenterId:(NS
@@ -1055,7 +1094,7 @@ index f249024d9586fedcfda828ee5896f14f0239f852..161df3f0e5cf052628621c30d5a0c962
              resetConnection = true;
 diff --git a/submodules/MtProtoKit/Sources/MTRGDNSMessage.h b/submodules/MtProtoKit/Sources/MTRGDNSMessage.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..df9efe44def0a9894ed29d4c83365f80d0dd5186
+index 0000000..df9efe4
 --- /dev/null
 +++ b/submodules/MtProtoKit/Sources/MTRGDNSMessage.h
 @@ -0,0 +1,8 @@
@@ -1069,10 +1108,10 @@ index 0000000000000000000000000000000000000000..df9efe44def0a9894ed29d4c83365f80
 +@end
 diff --git a/submodules/MtProtoKit/Sources/MTRGDNSMessage.m b/submodules/MtProtoKit/Sources/MTRGDNSMessage.m
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3c554eab6862f59252f75b10899319d817a7577
+index 0000000..212634a
 --- /dev/null
 +++ b/submodules/MtProtoKit/Sources/MTRGDNSMessage.m
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,160 @@
 +#import "MTRGDNSMessage.h"
 +#import <arpa/inet.h>
 +
@@ -1113,10 +1152,12 @@ index 0000000000000000000000000000000000000000..c3c554eab6862f59252f75b10899319d
 ++ (NSDictionary *)addressesFromResponse:(NSData *)data host:(NSString *)host type:(uint16_t)type {
 +    if (data.length < 12 || data.length > 65535 || (type != 1 && type != 16 && type != 28)) return nil;
 +    const uint8_t *b = data.bytes;
-+    if (rgRead16(b) != 0 || (b[2] & 0x80) == 0 || (b[2] & 0x7a) != 0 || (b[3] & 0x0f) != 0 || rgRead16(b + 4) != 1) return nil;
++    uint8_t rcode = b[3] & 0x0f;
++    if (rgRead16(b) != 0 || (b[2] & 0x80) == 0 || (b[2] & 0x7a) != 0 || (rcode != 0 && !(rcode == 3 && (type == 1 || type == 28))) || rgRead16(b + 4) != 1) return nil;
 +    NSString *name = [[host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
 +    NSUInteger offset = 12; NSString *question = rgName(b, data.length, &offset);
 +    if (![question isEqualToString:name] || offset + 4 > data.length || rgRead16(b + offset) != type || rgRead16(b + offset + 2) != 1) return nil;
++    if (rcode == 3) return @{@"addresses": @[], @"ttl": @0};
 +    offset += 4; NSMutableDictionary *aliases = [NSMutableDictionary dictionary]; NSMutableArray *answers = [NSMutableArray array];
 +    uint16_t count = rgRead16(b + 6); if (count > 1024) return nil;
 +    for (uint16_t i = 0; i < count; i++) {
@@ -1148,7 +1189,9 @@ index 0000000000000000000000000000000000000000..c3c554eab6862f59252f75b10899319d
 +            [addresses addObject:answer[@"address"]]; ttl = MIN(ttl, [answer[@"ttl"] unsignedIntValue]);
 +        }
 +        if (addresses.count) return @{type == 16 ? @"records" : @"addresses": addresses.array, @"ttl": @(ttl)};
-+        NSDictionary *alias = aliases[name]; if (!alias) return nil; ttl = MIN(ttl, [alias[@"ttl"] unsignedIntValue]); name = alias[@"name"];
++        NSDictionary *alias = aliases[name];
++        if (!alias) return (type == 1 || type == 28) ? @{@"addresses": @[], @"ttl": @0} : nil;
++        ttl = MIN(ttl, [alias[@"ttl"] unsignedIntValue]); name = alias[@"name"];
 +    }
 +    return nil;
 +}
@@ -1231,7 +1274,7 @@ index 0000000000000000000000000000000000000000..c3c554eab6862f59252f75b10899319d
 +@end
 diff --git a/submodules/MtProtoKit/Sources/MTRGDoHResolver.h b/submodules/MtProtoKit/Sources/MTRGDoHResolver.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..1f71fcf971abe63f7623c9b226674b347a0ce66f
+index 0000000..1f71fcf
 --- /dev/null
 +++ b/submodules/MtProtoKit/Sources/MTRGDoHResolver.h
 @@ -0,0 +1,9 @@
@@ -1246,10 +1289,10 @@ index 0000000000000000000000000000000000000000..1f71fcf971abe63f7623c9b226674b34
 +@end
 diff --git a/submodules/MtProtoKit/Sources/MTRGDoHResolver.m b/submodules/MtProtoKit/Sources/MTRGDoHResolver.m
 new file mode 100644
-index 0000000000000000000000000000000000000000..4c64de6b70c81fe1df5981e07894918329bb6735
+index 0000000..bc9f91d
 --- /dev/null
 +++ b/submodules/MtProtoKit/Sources/MTRGDoHResolver.m
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,206 @@
 +#import "MTRGDoHResolver.h"
 +#import "MTRGDNSMessage.h"
 +#import <MtProtoKit/MTRGDNSDiagnostics.h>
@@ -1433,7 +1476,8 @@ index 0000000000000000000000000000000000000000..4c64de6b70c81fe1df5981e078949183
 +            if (self.inflight[lookup.key] != lookup) return;
 +            NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)response : nil;
 +            NSURLComponents *expected = [NSURLComponents componentsWithString:provider]; NSURL *final = http.URL;
-+            bool sameEndpoint = [final.scheme.lowercaseString isEqualToString:@"https"] && [final.host.lowercaseString isEqualToString:expected.host.lowercaseString] && [final.path isEqualToString:expected.path] && (final.port ?: @443).integerValue == (expected.port ?: @443).integerValue;
++            NSString *expectedHost = expected.URL.host.lowercaseString ?: expected.host.lowercaseString;
++            bool sameEndpoint = [final.scheme.lowercaseString isEqualToString:@"https"] && [final.host.lowercaseString isEqualToString:expectedHost] && [final.path isEqualToString:expected.path] && (final.port ?: @443).integerValue == (expected.port ?: @443).integerValue;
 +            NSDictionary *answer = !error && http.statusCode == 200 && sameEndpoint ? (wire ? [MTRGDNSMessage addressesFromResponse:data host:lookup.host type:lookup.type] : (lookup.type == 16 ? [MTRGDNSMessage textRecordsFromJSONResponse:data host:lookup.host] : [MTRGDNSMessage addressesFromJSONResponse:data host:lookup.host type:lookup.type])) : nil;
 +            if ([answer[lookup.type == 16 ? @"records" : @"addresses"] count]) {
 +                NSMutableDictionary *metadata = [answer mutableCopy];
@@ -1457,7 +1501,7 @@ index 0000000000000000000000000000000000000000..4c64de6b70c81fe1df5981e078949183
 +@end
 diff --git a/submodules/MtProtoKit/Sources/MTRGIPPolicy.h b/submodules/MtProtoKit/Sources/MTRGIPPolicy.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..8cd1f49dda8819bcb0670dc2498e0d58ccfdb7ea
+index 0000000..8cd1f49
 --- /dev/null
 +++ b/submodules/MtProtoKit/Sources/MTRGIPPolicy.h
 @@ -0,0 +1,11 @@
@@ -1474,7 +1518,7 @@ index 0000000000000000000000000000000000000000..8cd1f49dda8819bcb0670dc2498e0d58
 +NSArray<NSString *> *MTRGOrderIPs(NSArray<NSString *> *addresses, NSInteger policy);
 diff --git a/submodules/MtProtoKit/Sources/MTRGIPPolicy.m b/submodules/MtProtoKit/Sources/MTRGIPPolicy.m
 new file mode 100644
-index 0000000000000000000000000000000000000000..80c6de3a13b4b150a329ec1e2d1d1f69eb738230
+index 0000000..80c6de3
 --- /dev/null
 +++ b/submodules/MtProtoKit/Sources/MTRGIPPolicy.m
 @@ -0,0 +1,27 @@
@@ -1507,7 +1551,7 @@ index 0000000000000000000000000000000000000000..80c6de3a13b4b150a329ec1e2d1d1f69
 +}
 diff --git a/submodules/MtProtoKit/Sources/MTRGProxyConnection.h b/submodules/MtProtoKit/Sources/MTRGProxyConnection.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..13e012350289aaf30d78876cca2949586cbe19d1
+index 0000000..13e0123
 --- /dev/null
 +++ b/submodules/MtProtoKit/Sources/MTRGProxyConnection.h
 @@ -0,0 +1,7 @@
@@ -1520,7 +1564,7 @@ index 0000000000000000000000000000000000000000..13e012350289aaf30d78876cca294958
 +@end
 diff --git a/submodules/MtProtoKit/Sources/MTRGProxyConnection.m b/submodules/MtProtoKit/Sources/MTRGProxyConnection.m
 new file mode 100644
-index 0000000000000000000000000000000000000000..7fea375cb984a6915bfcd80d699055c37ff58b3b
+index 0000000..7fea375
 --- /dev/null
 +++ b/submodules/MtProtoKit/Sources/MTRGProxyConnection.m
 @@ -0,0 +1,190 @@
@@ -1715,7 +1759,7 @@ index 0000000000000000000000000000000000000000..7fea375cb984a6915bfcd80d699055c3
 +}
 +@end
 diff --git a/submodules/MtProtoKit/Sources/MTTcpConnection.m b/submodules/MtProtoKit/Sources/MTTcpConnection.m
-index 6b9bc4d2bab5327de3377d8d05b47070ce75a7d2..e522bea5dca73f92861d6600f9b24820f94466e0 100644
+index 6b9bc4d..dae2aaa 100644
 --- a/submodules/MtProtoKit/Sources/MTTcpConnection.m
 +++ b/submodules/MtProtoKit/Sources/MTTcpConnection.m
 @@ -1,3 +1,4 @@
@@ -1848,12 +1892,39 @@ index 6b9bc4d2bab5327de3377d8d05b47070ce75a7d2..e522bea5dca73f92861d6600f9b24820
                          } else {
                              MTLog(@"[MTTcpConnection#%" PRIxPTR " connecting to %@:%d]", (intptr_t)strongSelf, strongSelf->_scheme.address.ip, (int)strongSelf->_scheme.address.port);
                          }
+@@ -1497,11 +1527,23 @@ - (void)requestSocksConnection {
+     req.Version = 5;
+     req.Cmd = 1;
+     req.Reserved = 0;
+-    req.AddrType = 1;
+     
++    const char *ipString = _scheme.address.ip.UTF8String;
+     struct in_addr ip4;
+-    inet_aton(_scheme.address.ip.UTF8String, &ip4);
+-    req.DestAddr.IPv4 = ip4;
++    struct in6_addr ip6;
++    if (ipString != NULL && inet_pton(AF_INET, ipString, &ip4) == 1) {
++        req.AddrType = 1;
++        req.DestAddr.IPv4 = ip4;
++    } else if (ipString != NULL && inet_pton(AF_INET6, ipString, &ip6) == 1) {
++        req.AddrType = 4;
++        req.DestAddr.IPv6 = ip6;
++    } else {
++        if (MTLogEnabled()) {
++            MTLog(@"***** %s: invalid socks request address", __PRETTY_FUNCTION__);
++        }
++        [self closeAndNotifyWithError:true];
++        return;
++    }
+     req.DestPort = _scheme.address.port;
+     
+     NSMutableData *reqData = [[NSMutableData alloc] init];
 diff --git a/submodules/MtProtoKit/Tests/MTRGDNSMessageTests.m b/submodules/MtProtoKit/Tests/MTRGDNSMessageTests.m
 new file mode 100644
-index 0000000000000000000000000000000000000000..e19e36232876b93d285268c1dda95019f8662345
+index 0000000..aeb2cd3
 --- /dev/null
 +++ b/submodules/MtProtoKit/Tests/MTRGDNSMessageTests.m
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,90 @@
 +#import <Foundation/Foundation.h>
 +#import "MTRGDNSMessage.h"
 +#import "MTRGIPPolicy.h"
@@ -1889,7 +1960,15 @@ index 0000000000000000000000000000000000000000..e19e36232876b93d285268c1dda95019
 +    for (NSUInteger length=0;length<answer.length;length++) NSCAssert([MTRGDNSMessage addressFromResponse:[answer subdataWithRange:NSMakeRange(0,length)] host:host type:1] == nil, @"Truncation rejected");
 +    uint8_t ipv6[16] = {0x20,0x01,0x0d,0xb8,0,0,0,0,0,0,0,0,0,0,0,1};
 +    NSCAssert([[MTRGDNSMessage addressFromResponse:response(host,28,[NSData dataWithBytes:ipv6 length:16]) host:host type:28][@"address"] isEqualToString:@"2001:db8::1"], @"AAAA answer");
-+    uint8_t *b=answer.mutableBytes; b[3]=0x83; NSCAssert([MTRGDNSMessage addressFromResponse:answer host:host type:1] == nil,@"NXDOMAIN rejected");b[3]=0x80;
++    uint8_t *b=answer.mutableBytes; b[3]=0x83; NSCAssert([MTRGDNSMessage addressFromResponse:answer host:host type:1] == nil,@"NXDOMAIN rejected");
++    NSDictionary *wireNXDomain = [MTRGDNSMessage addressesFromResponse:answer host:host type:1];
++    NSCAssert(wireNXDomain != nil && [wireNXDomain[@"addresses"] count] == 0, @"Wire NXDOMAIN yields empty address list");
++    b[3]=0x80;
++    NSMutableData *wireNoData = [[MTRGDNSMessage queryForHost:host type:28] mutableCopy];
++    ((uint8_t *)wireNoData.mutableBytes)[2] = 0x81; ((uint8_t *)wireNoData.mutableBytes)[3] = 0x80; ((uint8_t *)wireNoData.mutableBytes)[7] = 0;
++    NSDictionary *wireNoDataResult = [MTRGDNSMessage addressesFromResponse:wireNoData host:host type:28];
++    NSCAssert(wireNoDataResult != nil && [wireNoDataResult[@"addresses"] count] == 0, @"Wire NODATA yields empty address list");
++    NSCAssert([MTRGDNSMessage addressFromResponse:wireNoData host:host type:28] == nil, @"Wire NODATA single address stays nil");
 +    b[2] |= 2; NSCAssert([MTRGDNSMessage addressFromResponse:answer host:host type:1] == nil,@"Truncated flag rejected");b[2]&=~2;
 +    NSData *query=[MTRGDNSMessage queryForHost:host type:1]; NSUInteger offset=query.length; b=answer.mutableBytes; b[offset]=0xc0;b[offset+1]=(uint8_t)offset;
 +    NSCAssert([MTRGDNSMessage addressFromResponse:answer host:host type:1] == nil,@"Pointer cycle rejected");
@@ -1936,8 +2015,170 @@ index 0000000000000000000000000000000000000000..e19e36232876b93d285268c1dda95019
 +- (void)testWireResponses { XCTAssertEqual(rgRunDNSTests(), 0); }
 +@end
 +#endif
+diff --git a/submodules/Postbox/Sources/MediaBox.swift b/submodules/Postbox/Sources/MediaBox.swift
+index ceb7c2a..773e80c 100644
+--- a/submodules/Postbox/Sources/MediaBox.swift
++++ b/submodules/Postbox/Sources/MediaBox.swift
+@@ -481,8 +481,6 @@ public final class MediaBox {
+                 let paths = self.storePathsForId(resourceId)
+                 if let _ = fileSize(paths.complete) {
+                     subscriber.putNext(.single(.Local))
+-                } else if let size = fileSize(paths.partial), size == resourceSize {
+-                    subscriber.putNext(.single(.Local))
+                 } else {
+                     subscriber.putNext(.single(.Remote(progress: 0.0)) |> then(signal))
+                 }
+@@ -685,7 +683,7 @@ public final class MediaBox {
+                         return fetch(resource, intervals, parameters)
+                     }
+                 }, error: { _ in
+-                    subscriber.putCompletion()
++                    subscriber.putError(.generic)
+                 }, completed: {
+                     subscriber.putCompletion()
+                 })
+@@ -1085,6 +1083,17 @@ public final class MediaBox {
+                                 |> map(Optional.init)
+                             }
+                             |> deliverOn(self.dataQueue)
++                            let moveIntoComplete: (String, String) -> Void = { sourcePath, destinationPath in
++                                if rename(sourcePath, destinationPath) != 0 && errno == EXDEV {
++                                    let fm = FileManager.default
++                                    if fm.fileExists(atPath: destinationPath) {
++                                        try? fm.removeItem(atPath: destinationPath)
++                                    }
++                                    if (try? fm.copyItem(atPath: sourcePath, toPath: destinationPath)) != nil {
++                                        unlink(sourcePath)
++                                    }
++                                }
++                            }
+                             context.disposable.set(signal.startStrict(next: { [weak self, weak context] next in
+                                 guard let strongSelf = self else {
+                                     return
+@@ -1093,13 +1102,13 @@ public final class MediaBox {
+                                     var isDone = false
+                                     switch next {
+                                     case let .temporaryPath(temporaryPath):
+-                                        rename(temporaryPath, paths.complete)
++                                        moveIntoComplete(temporaryPath, paths.complete)
+                                         if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                             cacheStorageBox.update(id: pathData, size: size)
+                                         }
+                                         isDone = true
+                                     case let .tempFile(tempFile):
+-                                        rename(tempFile.path, paths.complete)
++                                        moveIntoComplete(tempFile.path, paths.complete)
+                                         TempBox.shared.dispose(tempFile)
+                                         if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                             cacheStorageBox.update(id: pathData, size: size)
+@@ -1164,6 +1173,18 @@ public final class MediaBox {
+                                         }
+                                     }
+                                 }
++                            }, completed: { [weak self, weak context] in
++                                if let strongSelf = self, let currentContext = strongSelf.cachedRepresentationContexts[key], currentContext === context {
++                                    currentContext.disposable.dispose()
++                                    strongSelf.cachedRepresentationContexts.removeValue(forKey: key)
++                                    let data = MediaResourceData(path: paths.partial, offset: 0, size: 0, complete: false)
++                                    currentContext.currentData = data
++                                    for subscriber in currentContext.dataSubscribers.copyItems() {
++                                        if !subscriber.onlyComplete {
++                                            subscriber.update(data)
++                                        }
++                                    }
++                                }
+                             }))
+                         }
+                     }
+@@ -1824,6 +1845,7 @@ public final class MediaBox {
+                     }
+                 }
+                 
++                var removedIds: [MediaResourceId] = []
+                 for id in ids {
+                     if !force {
+                         if self.fileContexts[id] != nil {
+@@ -1842,6 +1864,7 @@ public final class MediaBox {
+                     unlink(paths.partial)
+                     unlink(paths.partial + ".meta")
+                     self.fileContexts.removeValue(forKey: id)
++                    removedIds.append(id)
+                     count += 3
+                     reportProgress(count)
+                 }
+@@ -1853,11 +1876,13 @@ public final class MediaBox {
+                 }
+                 
+                 if notify {
+-                    for id in ids {
+-                        if let context = self.statusContexts[id] {
+-                            context.status = .Remote(progress: 0.0)
+-                            for f in context.subscribers.copyItems() {
+-                                f(.Remote(progress: 0.0))
++                    self.statusQueue.async {
++                        for id in removedIds {
++                            if let context = self.statusContexts[id] {
++                                context.status = .Remote(progress: 0.0)
++                                for f in context.subscribers.copyItems() {
++                                    f(.Remote(progress: 0.0))
++                                }
+                             }
+                         }
+                     }
+@@ -1958,11 +1983,13 @@ public final class MediaBox {
+                 }
+                 
+                 if notify {
+-                    for id in ids {
+-                        if let context = self.statusContexts[id] {
+-                            context.status = .Remote(progress: 0.0)
+-                            for f in context.subscribers.copyItems() {
+-                                f(.Remote(progress: 0.0))
++                    self.statusQueue.async {
++                        for id in removedIds {
++                            if let context = self.statusContexts[id] {
++                                context.status = .Remote(progress: 0.0)
++                                for f in context.subscribers.copyItems() {
++                                    f(.Remote(progress: 0.0))
++                                }
+                             }
+                         }
+                     }
+diff --git a/submodules/Postbox/Sources/MediaBoxFileContextV2Impl.swift b/submodules/Postbox/Sources/MediaBoxFileContextV2Impl.swift
+index 49ffeda..f917cae 100644
+--- a/submodules/Postbox/Sources/MediaBoxFileContextV2Impl.swift
++++ b/submodules/Postbox/Sources/MediaBoxFileContextV2Impl.swift
+@@ -482,11 +482,11 @@ public final class MediaBoxFileContextV2Impl: MediaBoxFileContext {
+         /// flushed to disk first.
+         private func linkCompleteFileIfFullyWritten() {
+             if !self.isComplete, let truncationSize = self.fileMap.truncationSize, truncationSize == self.fileMap.sum {
+-                self.isComplete = true
+-                
+                 self.destinationFile?.sync()
+                 let linkResult = link(self.partialPath, self.fullPath)
+-                if linkResult != 0 {
++                if linkResult == 0 || (errno == EEXIST && fileSize(self.fullPath) != nil) {
++                    self.isComplete = true
++                } else {
+                     postboxLog("MediaBoxFileContextV2Impl: error while linking \(self.partialPath): \(linkResult)")
+                 }
+             }
+@@ -688,7 +688,12 @@ public final class MediaBoxFileContextV2Impl: MediaBoxFileContext {
+             if self.isComplete {
+                 updatedStatus = .Local
+             } else if let totalSize = self.fileMap.truncationSize ?? request.size {
+-                let progress = Float(self.fileMap.sum) / Float(totalSize)
++                let progress: Float
++                if totalSize > 0 {
++                    progress = min(1.0, max(0.0, Float(self.fileMap.sum) / Float(totalSize)))
++                } else {
++                    progress = 0.0
++                }
+                 if self.pendingFetch != nil {
+                     updatedStatus = .Fetching(isActive: true, progress: progress)
+                 } else {
 diff --git a/submodules/TelegramCore/Package.swift b/submodules/TelegramCore/Package.swift
-index 522a92dbfa7a748d4d4f3fe7ca666196659b8c7d..618b8910e44b657d2610ca701754e17be45af5db 100644
+index 522a92d..618b891 100644
 --- a/submodules/TelegramCore/Package.swift
 +++ b/submodules/TelegramCore/Package.swift
 @@ -18,6 +18,7 @@ let package = Package(
@@ -1959,7 +2200,7 @@ index 522a92dbfa7a748d4d4f3fe7ca666196659b8c7d..618b8910e44b657d2610ca701754e17b
                              .product(name: "MtProtoKit", package: "MtProtoKit", condition: nil),
                             .product(name: "WebProxyTransport", package: "WebProxyTransport", condition: nil),
 diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
-index 510cb791803236ef8b530fee856b569bbc22d814..15dc150a619f42f555929cbe7529f2e23255a181 100644
+index 510cb79..15dc150 100644
 --- a/submodules/TelegramCore/Sources/Account/Account.swift
 +++ b/submodules/TelegramCore/Sources/Account/Account.swift
 @@ -1,4 +1,7 @@
@@ -2003,7 +2244,7 @@ index 510cb791803236ef8b530fee856b569bbc22d814..15dc150a619f42f555929cbe7529f2e2
                                  |> map { [postbox] network -> AccountStateManager? in
                                      Logger.shared.log("StandaloneStateManager", "received network")
 diff --git a/submodules/TelegramCore/Sources/Account/AccountManager.swift b/submodules/TelegramCore/Sources/Account/AccountManager.swift
-index c3c37c555de662b93fa00d8d5cfec50c5ed5f661..14dd53cef4b427def286f7fb4bdec67bba0af9d3 100644
+index c3c37c5..14dd53c 100644
 --- a/submodules/TelegramCore/Sources/Account/AccountManager.swift
 +++ b/submodules/TelegramCore/Sources/Account/AccountManager.swift
 @@ -223,6 +223,10 @@ private var declaredEncodables: Void = {
@@ -2019,7 +2260,7 @@ index c3c37c555de662b93fa00d8d5cfec50c5ed5f661..14dd53cef4b427def286f7fb4bdec67b
      declareEncodable(TelegramMediaStory.self, f: { TelegramMediaStory(decoder: $0) })
 diff --git a/submodules/TelegramCore/Sources/MacOS/RegramConditionalRead.swift b/submodules/TelegramCore/Sources/MacOS/RegramConditionalRead.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..0c2f3c4a15d064b4b1d19d4d5f6554a31e426e52
+index 0000000..0c2f3c4
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/MacOS/RegramConditionalRead.swift
 @@ -0,0 +1,15 @@
@@ -2040,7 +2281,7 @@ index 0000000000000000000000000000000000000000..0c2f3c4a15d064b4b1d19d4d5f6554a3
 +}
 diff --git a/submodules/TelegramCore/Sources/MacOS/RegramMessageHistory.swift b/submodules/TelegramCore/Sources/MacOS/RegramMessageHistory.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..1f8a5bf8ab251aab6f3c1e0f65da6cd19de76268
+index 0000000..1f8a5bf
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/MacOS/RegramMessageHistory.swift
 @@ -0,0 +1,53 @@
@@ -2098,7 +2339,7 @@ index 0000000000000000000000000000000000000000..1f8a5bf8ab251aab6f3c1e0f65da6cd1
 +    }
 +}
 diff --git a/submodules/TelegramCore/Sources/Network/FetchV2.swift b/submodules/TelegramCore/Sources/Network/FetchV2.swift
-index c916f267d9232cea1f3362aa5c365174531b46b4..839229160f13b5fd3337929df634d7ed2cc93a4c 100644
+index c916f26..94a6286 100644
 --- a/submodules/TelegramCore/Sources/Network/FetchV2.swift
 +++ b/submodules/TelegramCore/Sources/Network/FetchV2.swift
 @@ -1,4 +1,7 @@
@@ -2109,7 +2350,32 @@ index c916f267d9232cea1f3362aa5c365174531b46b4..839229160f13b5fd3337929df634d7ed
  import Postbox
  import SwiftSignalKit
  import MtProtoKit
-@@ -503,14 +506,31 @@ private final class FetchImpl {
+@@ -370,12 +373,15 @@ private final class FetchImpl {
+     
+     private final class RefreshingFileReferenceState {
+         let fetchLocation: FetchLocation
++        let completedRanges: RangeSet<Int64>
+         var disposable: Disposable?
+         
+         init(
+-            fetchLocation: FetchLocation
++            fetchLocation: FetchLocation,
++            completedRanges: RangeSet<Int64>
+         ) {
+             self.fetchLocation = fetchLocation
++            self.completedRanges = completedRanges
+         }
+         
+         deinit {
+@@ -439,6 +445,7 @@ private final class FetchImpl {
+         private var cdnHashFailures: Int = 0
+         private var cdnVerificationFailures: Int = 0
+         private var cdnTokenRefreshes: Int = 0
++        private var fileReferenceRefreshes: Int = 0
+         private var cdnReuploadCounts: [Int64: Int] = [:]
+         private var cdnReuploadGenerations: [Int64: Int] = [:]
+         private var state: State?
+@@ -503,14 +510,31 @@ private final class FetchImpl {
              }
              
              self.fastDownloads = network.engineKind == .rust
@@ -2141,7 +2407,63 @@ index c916f267d9232cea1f3362aa5c365174531b46b4..839229160f13b5fd3337929df634d7ed
              
              // The resource id tells concurrent downloads apart; an Api value prints only its constructor name.
              self.loggingIdentifier = resource.id.stringRepresentation
-@@ -935,6 +955,9 @@ private final class FetchImpl {
+@@ -632,9 +656,7 @@ private final class FetchImpl {
+                                     self.commitPendingReadyPart(state: state, partRange: pendingReadyPart.partRange, fetchRange: pendingReadyPart.fetchRange, data: pendingReadyPart.cleanData)
+                                 } else {
+                                     Logger.shared.log("FetchV2", "\(self.loggingIdentifier): unable to find \(pendingReadyPart.fetchRange) hash check failed")
+-                                    if self.fastDownloads {
+-                                        self.cdnVerificationFailures += 1
+-                                    }
++                                    self.cdnVerificationFailures += 1
+                                 }
+                             }
+                         }
+@@ -644,7 +666,7 @@ private final class FetchImpl {
+                     }
+                 }
+                 
+-                if self.fastDownloads, self.cdnVerificationFailures >= maxCdnFailuresBeforeFallback, case let .cdn(cdnData) = state.fetchLocation {
++                if self.cdnVerificationFailures >= maxCdnFailuresBeforeFallback, case let .cdn(cdnData) = state.fetchLocation {
+                     self.fallBackToMaster(sourceDatacenterId: cdnData.sourceDatacenterId, reason: "\(self.cdnVerificationFailures) parts failed hash verification")
+                     self.update()
+                     return
+@@ -817,6 +839,7 @@ private final class FetchImpl {
+                     
+                     if let info = self.parameters?.info as? TelegramCloudMediaResourceFetchInfo, let mediaReferenceRevalidationContext = self.mediaReferenceRevalidationContext {
+                         let fetchLocation = state.fetchLocation
++                        let completedRanges = state.completedRanges
+                         
+                         state.disposable = (revalidateMediaResourceReference(
+                             accountPeerId: self.accountPeerId,
+@@ -836,22 +859,18 @@ private final class FetchImpl {
+                             }
+                             self.resource = validationResult.updatedResource
+                             
+-                            /*if let reference = validationResult.updatedReference {
+-                             strongSelf.resourceReference = .reference(reference)
+-                             } else {
+-                             strongSelf.resourceReference = .empty
+-                             }*/
+-                            
+-                            self.state = .fetching(FetchingState(
++                            let nextState = FetchingState(
+                                 fetchLocation: fetchLocation,
+                                 partSize: self.defaultPartSize,
+                                 minPartSize: 4 * 1024,
+-                                maxPartSize: self.defaultPartSize,
++                                maxPartSize: 1 * 1024 * 1024,
+                                 partAlignment: 4 * 1024,
+                                 partDivision: 1 * 1024 * 1024,
+                                 maxPendingParts: self.masterPendingParts,
+                                 decryptionState: nil
+-                            ))
++                            )
++                            nextState.completedRanges = completedRanges
++                            self.state = .fetching(nextState)
+                             
+                             self.update()
+                         }, error: { [weak self] _ in
+@@ -935,6 +954,9 @@ private final class FetchImpl {
                                  memcpy(bytes.advanced(by: partIvCount - 4), &ivOffset, 4)
                              }
                              
@@ -2151,7 +2473,7 @@ index c916f267d9232cea1f3362aa5c365174531b46b4..839229160f13b5fd3337929df634d7ed
                              let fetchedData = bytes.makeData()
                              guard let decryptedData = MTAesCtrDecrypt(fetchedData, cdnData.encryptionKey, partIv) else {
                                  return .failure
-@@ -995,6 +1018,9 @@ private final class FetchImpl {
+@@ -995,6 +1017,9 @@ private final class FetchImpl {
                              case let .file(fileData):
                                  let bytes = fileData.bytes
                                  throughputMeter.add(bytes: Int64(bytes.size), networkDuration: info.networkDuration, isWifi: info.networkType == .wifi, completedAt: CFAbsoluteTimeGetCurrent())
@@ -2161,8 +2483,139 @@ index c916f267d9232cea1f3362aa5c365174531b46b4..839229160f13b5fd3337929df634d7ed
                                  return .data(data: bytes.makeData(), verifyPartHashData: nil)
                              case let .fileCdnRedirect(fileCdnRedirectData):
                                  let (dcId, fileToken, encryptionKey, encryptionIv, fileHashes) = (fileCdnRedirectData.dcId, fileCdnRedirectData.fileToken, fileCdnRedirectData.encryptionKey.makeData(), fileCdnRedirectData.encryptionIv.makeData(), fileCdnRedirectData.fileHashes)
+@@ -1110,7 +1135,12 @@ private final class FetchImpl {
+                         }
+                         self.fallBackToMaster(sourceDatacenterId: sourceDatacenterId, reason: error, allowRedirect: tokenExpired)
+                     case .fileReferenceExpired:
+-                        self.state = .refreshingFileReference(RefreshingFileReferenceState(fetchLocation: state.fetchLocation))
++                        if self.fileReferenceRefreshes < 5 {
++                            self.fileReferenceRefreshes += 1
++                            self.state = .refreshingFileReference(RefreshingFileReferenceState(fetchLocation: state.fetchLocation, completedRanges: state.completedRanges))
++                        } else {
++                            self.state = .failed
++                        }
+                     case .failure:
+                         self.state = .failed
+                     }
+@@ -1206,6 +1236,11 @@ private final class FetchImpl {
+                             }
+                         }
+                         Logger.shared.log("FetchV2", "\(self.loggingIdentifier): received hashes for \(filledRange)")
++                    } else {
++                        if let hashRange, let index = state.pendingHashRanges.firstIndex(where: { $0 === hashRange }) {
++                            state.pendingHashRanges.remove(at: index)
++                        }
++                        self.cdnVerificationFailures += 1
+                     }
+                     
+                     self.update()
+diff --git a/submodules/TelegramCore/Sources/Network/FetchedMediaResource.swift b/submodules/TelegramCore/Sources/Network/FetchedMediaResource.swift
+index 1a79248..de3a225 100644
+--- a/submodules/TelegramCore/Sources/Network/FetchedMediaResource.swift
++++ b/submodules/TelegramCore/Sources/Network/FetchedMediaResource.swift
+@@ -355,7 +355,7 @@ private enum MediaReferenceRevalidationKey: Hashable {
+ }
+ 
+ private final class MediaReferenceRevalidationItemContext {
+-    let subscribers = Bag<(Any) -> Void>()
++    let subscribers = Bag<(next: (Any) -> Void, error: (RevalidateMediaReferenceError) -> Void)>()
+     let disposable: Disposable
+     
+     init(disposable: Disposable) {
+@@ -370,8 +370,8 @@ private final class MediaReferenceRevalidationItemContext {
+         return self.subscribers.isEmpty
+     }
+     
+-    func addSubscriber(_ f: @escaping (Any) -> Void) -> Int {
+-        return self.subscribers.add(f)
++    func addSubscriber(next: @escaping (Any) -> Void, error: @escaping (RevalidateMediaReferenceError) -> Void) -> Int {
++        return self.subscribers.add((next: next, error: error))
+     }
+     
+     func removeSubscriber(_ index: Int) {
+@@ -393,7 +393,7 @@ private final class MediaReferenceRevalidationContextImpl {
+         self.queue = queue
+     }
+     
+-    func genericItem(key: MediaReferenceRevalidationKey, background: Bool, request: @escaping (@escaping (Any) -> Void, @escaping (RevalidateMediaReferenceError) -> Void) -> Disposable, _ f: @escaping (Any) -> Void) -> Disposable {
++    func genericItem(key: MediaReferenceRevalidationKey, background: Bool, request: @escaping (@escaping (Any) -> Void, @escaping (RevalidateMediaReferenceError) -> Void) -> Disposable, next: @escaping (Any) -> Void, error: @escaping (RevalidateMediaReferenceError) -> Void) -> Disposable {
+         let queue = self.queue
+         
+         let itemKey = MediaReferenceRevalidationKeyAndPlacement(key: key, background: background)
+@@ -413,15 +413,26 @@ private final class MediaReferenceRevalidationContextImpl {
+                     if let current = strongSelf.itemContexts[itemKey], current === context {
+                         strongSelf.itemContexts.removeValue(forKey: itemKey)
+                         for subscriber in current.subscribers.copyItems() {
+-                            subscriber(result)
++                            subscriber.next(result)
++                        }
++                    }
++                }
++            }, { [weak self] err in
++                queue.async {
++                    guard let strongSelf = self else {
++                        return
++                    }
++                    if let current = strongSelf.itemContexts[itemKey], current === context {
++                        strongSelf.itemContexts.removeValue(forKey: itemKey)
++                        for subscriber in current.subscribers.copyItems() {
++                            subscriber.error(err)
+                         }
+                     }
+                 }
+-            }, { _ in
+             }))
+         }
+         
+-        let index = context.addSubscriber(f)
++        let index = context.addSubscriber(next: next, error: error)
+         
+         return ActionDisposable { [weak self, weak context] in
+             queue.async {
+@@ -456,9 +467,11 @@ final class MediaReferenceRevalidationContext {
+         return Signal { subscriber in
+             let disposable = MetaDisposable()
+             self.impl.with { impl in
+-                disposable.set(impl.genericItem(key: key, background: background, request: request, { result in
++                disposable.set(impl.genericItem(key: key, background: background, request: request, next: { result in
+                     subscriber.putNext(result)
+                     subscriber.putCompletion()
++                }, error: { err in
++                    subscriber.putError(err)
+                 }))
+             }
+             return disposable
+diff --git a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
+index 75d6f4f..5656555 100644
+--- a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
++++ b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
+@@ -915,7 +915,7 @@ private final class MultipartFetchManager {
+                 let _ = strongSelf.fetchingParts.removeValue(forKey: downloadRange.lowerBound)
+                 switch error {
+                     case .generic:
+-                        break
++                        strongSelf.finishWithError(.generic)
+                     case .fatal:
+                         strongSelf.finishWithError(.generic)
+                     case .revalidateMediaReference:
+@@ -944,9 +944,15 @@ private final class MultipartFetchManager {
+                                         strongSelf.checkState()
+                                     }
+                                 }, error: { _ in
++                                    if let strongSelf = self {
++                                        strongSelf.revalidatingMediaReference = false
++                                        strongSelf.finishWithError(.generic)
++                                    }
+                                 }))
+                             } else {
+                                 Logger.shared.log("MultipartFetch", "reference invalidation requested, but no valid reference given")
++                                strongSelf.revalidatingMediaReference = false
++                                strongSelf.finishWithError(.generic)
+                             }
+                         }
+                     case let .switchToCdn(id, token, key, iv, partHashes):
 diff --git a/submodules/TelegramCore/Sources/Network/MultipartUpload.swift b/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
-index c9ae018ca466f62b276489b1a25317dc1d77ed71..ac941b044e404515260846a485e5517b034a5e14 100644
+index c9ae018..ac941b0 100644
 --- a/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
 +++ b/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
 @@ -1,4 +1,7 @@
@@ -2187,7 +2640,7 @@ index c9ae018ca466f62b276489b1a25317dc1d77ed71..ac941b044e404515260846a485e5517b
                  case let .download(download):
                      return download.uploadPart(fileId: part.fileId, index: part.index, data: part.data, asBigPart: part.bigPart, bigTotalParts: part.bigTotalParts, useCompression: useCompression, onFloodWaitError: onFloodWaitError)
 diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
-index d0a36f610d35fbb06435168a83d04ac4ccb9455b..a3adb86704777e7eccda4a2705eb45e036a76761 100644
+index d0a36f6..a3adb86 100644
 --- a/submodules/TelegramCore/Sources/Network/Network.swift
 +++ b/submodules/TelegramCore/Sources/Network/Network.swift
 @@ -1,3 +1,6 @@
@@ -2238,7 +2691,7 @@ index d0a36f610d35fbb06435168a83d04ac4ccb9455b..a3adb86704777e7eccda4a2705eb45e0
      private var networkHelper: NetworkHelper?
 diff --git a/submodules/TelegramCore/Sources/Network/RegramDatacenterDiagnostics.swift b/submodules/TelegramCore/Sources/Network/RegramDatacenterDiagnostics.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..f1a27665c8c168ea22b6099d6336828ff0707643
+index 0000000..f1a2766
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/Network/RegramDatacenterDiagnostics.swift
 @@ -0,0 +1,60 @@
@@ -2304,7 +2757,7 @@ index 0000000000000000000000000000000000000000..f1a27665c8c168ea22b6099d6336828f
 +#endif
 diff --git a/submodules/TelegramCore/Sources/Network/RegramNetworkPolicyBinding.swift b/submodules/TelegramCore/Sources/Network/RegramNetworkPolicyBinding.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..c246f53196b67e687463f260e6577cbd3b138e0c
+index 0000000..9248f51
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/Network/RegramNetworkPolicyBinding.swift
 @@ -0,0 +1,40 @@
@@ -2324,7 +2777,7 @@ index 0000000000000000000000000000000000000000..c246f53196b67e687463f260e6577cbd
 +        self.accountId = accountId
 +        self.apply()
 +        self.observer = NotificationCenter.default.addObserver(forName: RegramPreferences.didChange, object: nil, queue: .main) { [weak self] notification in
-+            guard let self, notification.object as? Int64 == self.accountId else { return }
++            guard let self, RegramPreferences.applies(notification, to: self.accountId) else { return }
 +            self.apply()
 +        }
 +    }
@@ -2349,7 +2802,7 @@ index 0000000000000000000000000000000000000000..c246f53196b67e687463f260e6577cbd
 +}
 +#endif
 diff --git a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
-index 5d933383fcc00786e733ad88cf6af28c58b4bb24..b406ed3174108cb3064363663d680579a9d24546 100644
+index 5d93338..b406ed3 100644
 --- a/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
 +++ b/submodules/TelegramCore/Sources/PendingMessages/RequestEditMessage.swift
 @@ -281,23 +281,7 @@ private func requestEditMessageInternal(accountPeerId: PeerId, postbox: Postbox,
@@ -2452,8 +2905,21 @@ index 5d933383fcc00786e733ad88cf6af28c58b4bb24..b406ed3174108cb3064363663d680579
                                              })
                                          }
                                      default:
+diff --git a/submodules/TelegramCore/Sources/Settings/PeerContactSettings.swift b/submodules/TelegramCore/Sources/Settings/PeerContactSettings.swift
+index aa83561..a185be6 100644
+--- a/submodules/TelegramCore/Sources/Settings/PeerContactSettings.swift
++++ b/submodules/TelegramCore/Sources/Settings/PeerContactSettings.swift
+@@ -60,7 +60,7 @@ extension PeerStatusSettings {
+ 
+ public func unarchiveAutomaticallyArchivedPeer(account: Account, peerId: PeerId) {
+     let _ = (account.postbox.transaction { transaction -> Void in
+-        _internal_updatePeerGroupIdInteractively(transaction: transaction, peerId: peerId, groupId: .root)
++        _internal_updatePeerGroupIdInteractively(transaction: transaction, peerId: peerId, groupId: .root, accountPeerId: account.peerId)
+         
+         transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
+             if let currentData = current as? CachedUserData, let currentStatusSettings = currentData.peerStatusSettings {
 diff --git a/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift b/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
-index 60ac9b11d61762bc2b625c709128d55ce051e9c8..da1a259d3e6a0596e8ebfeaac6b4a76eec229414 100644
+index 60ac9b1..da1a259 100644
 --- a/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
 +++ b/submodules/TelegramCore/Sources/State/ApplyUpdateMessage.swift
 @@ -467,7 +467,7 @@ func applyUpdateMessage(postbox: Postbox, stateManager: AccountStateManager, mes
@@ -2475,7 +2941,7 @@ index 60ac9b11d61762bc2b625c709128d55ce051e9c8..da1a259d3e6a0596e8ebfeaac6b4a76e
          }
          for file in sentGifs {
 diff --git a/submodules/TelegramCore/Sources/State/FetchChatList.swift b/submodules/TelegramCore/Sources/State/FetchChatList.swift
-index 9ffb055104435aaa01a947bb2a7f6c6ea0d235de..27bfddf70559d3284c34231b6e66fb2b2c391d5a 100644
+index 9ffb055..27bfddf 100644
 --- a/submodules/TelegramCore/Sources/State/FetchChatList.swift
 +++ b/submodules/TelegramCore/Sources/State/FetchChatList.swift
 @@ -238,6 +238,7 @@ struct FetchedChatList {
@@ -2508,8 +2974,69 @@ index 9ffb055104435aaa01a947bb2a7f6c6ea0d235de..27bfddf70559d3284c34231b6e66fb2b
                      )
                      return resolveUnknownEmojiFiles(postbox: postbox, source: .network(network), messages: storeMessages, reactions: [], result: result)
                      |> mapToSignal { result in
+diff --git a/submodules/TelegramCore/Sources/State/HistoryFillReconciliation.swift b/submodules/TelegramCore/Sources/State/HistoryFillReconciliation.swift
+index 9e7bd27..c262658 100644
+--- a/submodules/TelegramCore/Sources/State/HistoryFillReconciliation.swift
++++ b/submodules/TelegramCore/Sources/State/HistoryFillReconciliation.swift
+@@ -262,7 +262,15 @@ func historyFillReconciliation(transaction: Transaction, peer: Peer, peerInput:
+         storedIds = []
+     }
+     let candidates = storedIds.filter { id in
+-        return id.peerId == peer.id && id.namespace == namespace && filledRange.contains(id.id) && !answerIds.contains(id)
++        guard id.peerId == peer.id && id.namespace == namespace && filledRange.contains(id.id) && !answerIds.contains(id) else {
++            return false
++        }
++        #if os(macOS)
++        if transaction.getMessage(id)?.rgIsRevoked == true {
++            return false
++        }
++        #endif
++        return true
+     }
+     if candidates.isEmpty {
+         return nil
+diff --git a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+index 3dc6c7d..9d2fc44 100644
+--- a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
++++ b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
+@@ -992,6 +992,17 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
+                                         return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: updatedTags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                                     })
+                                 } else {
++                                    #if os(macOS)
++                                    if id.namespace == Namespaces.Message.Cloud {
++                                        if transaction.getMessage(id)?.rgIsRevoked == true {
++                                            continue
++                                        }
++                                        if rgShouldRetainRevokedMessage(accountId: accountPeerId.toInt64(), transaction: transaction, id: id) {
++                                            rgMarkMessageRevoked(transaction: transaction, id: id)
++                                            continue
++                                        }
++                                    }
++                                    #endif
+                                     _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                                     Logger.shared.log("HistoryValidation", "deleting message \(id) in \(id.peerId)")
+                                 }
+@@ -1175,6 +1186,17 @@ private func validateReplyThreadBatch(postbox: Postbox, network: Network, transa
+                 
+                     for id in removedMessageIds {
+                         if !validMessageIds.contains(id) {
++                            #if os(macOS)
++                            if id.namespace == Namespaces.Message.Cloud {
++                                if transaction.getMessage(id)?.rgIsRevoked == true {
++                                    continue
++                                }
++                                if rgShouldRetainRevokedMessage(accountId: accountPeerId.toInt64(), transaction: transaction, id: id) {
++                                    rgMarkMessageRevoked(transaction: transaction, id: id)
++                                    continue
++                                }
++                            }
++                            #endif
+                             _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [id])
+                             Logger.shared.log("HistoryValidation", "deleting thread message \(id) in \(id.peerId)")
+                         }
 diff --git a/submodules/TelegramCore/Sources/State/Holes.swift b/submodules/TelegramCore/Sources/State/Holes.swift
-index 0c03828fbe3031dccb58cb8405e1891cc883f34b..7d532d3f386a072fa4b125386e85dd01bec45a3a 100644
+index 0c03828..7d532d3 100644
 --- a/submodules/TelegramCore/Sources/State/Holes.swift
 +++ b/submodules/TelegramCore/Sources/State/Holes.swift
 @@ -1634,8 +1634,13 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
@@ -2552,7 +3079,7 @@ index 0c03828fbe3031dccb58cb8405e1891cc883f34b..7d532d3f386a072fa4b125386e85dd01
              
              for (peerId, summary) in fetchedChats.mentionTagSummaries {
 diff --git a/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift b/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
-index 7256668bf953823b2c324642f04290174fbf3825..b7466388d6995560430074b998cd4f6da1f858a4 100644
+index 7256668..1842c56 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
 @@ -1,4 +1,7 @@
@@ -2563,29 +3090,30 @@ index 7256668bf953823b2c324642f04290174fbf3825..b7466388d6995560430074b998cd4f6d
  internal import TelegramApi
  import Postbox
  import SwiftSignalKit
-@@ -17,6 +20,9 @@ private final class AccountPresenceManagerImpl {
+@@ -17,6 +20,10 @@ private final class AccountPresenceManagerImpl {
      private var onlineTimer: SignalKitTimer?
      
      private var wasOnline: Bool = false
 +    #if os(macOS)
++    private var lastReportedOnline: Bool?
 +    private var regramObserver: NSObjectProtocol?
 +    #endif
      
      init(queue: Queue, shouldKeepOnlinePresence: Signal<Bool, NoError>, network: Network) {
          self.queue = queue
-@@ -33,6 +39,20 @@ private final class AccountPresenceManagerImpl {
+@@ -33,6 +40,20 @@ private final class AccountPresenceManagerImpl {
                  self.updatePresence(value)
              }
          })
 +        #if os(macOS)
-+        self.regramObserver = NotificationCenter.default.addObserver(forName: RegramPreferences.didChange, object: nil, queue: nil) { [weak self] notification in
-+            guard let self else { return }
++        self.regramObserver = NotificationCenter.default.addObserver(forName: RegramPreferences.didChange, object: nil, queue: nil) { [weak self, weak network] notification in
++            guard let network else { return }
 +            if let id = notification.object as? Int64 {
-+                guard RegramAccountScope.shared.accountId(for: self.network) == id else { return }
++                guard RegramAccountScope.shared.accountId(for: network) == id else { return }
 +            } else if let keys = notification.userInfo?[RegramPreferences.changedKeysUserInfoKey] as? Set<String>, !keys.contains("ghostDontSendOnline") {
 +                return
 +            }
-+            self.queue.async { [weak self] in
++            queue.async { [weak self] in
 +                guard let self else { return }
 +                self.updatePresence(self.wasOnline)
 +            }
@@ -2594,7 +3122,7 @@ index 7256668bf953823b2c324642f04290174fbf3825..b7466388d6995560430074b998cd4f6d
      }
      
      deinit {
-@@ -40,9 +60,20 @@ private final class AccountPresenceManagerImpl {
+@@ -40,9 +61,24 @@ private final class AccountPresenceManagerImpl {
          self.shouldKeepOnlinePresenceDisposable?.dispose()
          self.currentRequestDisposable.dispose()
          self.onlineTimer?.invalidate()
@@ -2611,13 +3139,17 @@ index 7256668bf953823b2c324642f04290174fbf3825..b7466388d6995560430074b998cd4f6d
 +        #if os(macOS)
 +        if RegramAccountScope.shared.settings(for: self.network)["ghostDontSendOnline"].bool {
 +            isOnline = false
++            if self.lastReportedOnline == false {
++                return
++            }
 +        }
++        self.lastReportedOnline = isOnline
 +        #endif
          let request: Signal<Api.Bool, MTRpcError>
          if isOnline {
              let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in
 diff --git a/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift b/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
-index 713bf6f417f5126de698975d6577fdcac694f019..583bb16ee5264eaedd977676deaedda9879d6919 100644
+index 713bf6f..583bb16 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
 @@ -1,4 +1,7 @@
@@ -2652,7 +3184,7 @@ index 713bf6f417f5126de698975d6577fdcac694f019..583bb16ee5264eaedd977676deaedda9
                              _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [entry.messageId])
                          } else {
 diff --git a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
-index e8e08874bb16f409fa0ab474b127f76726745a98..1aebc60549850270032148b70fb75020dc33817a 100644
+index e8e0887..1aebc60 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
 @@ -1,4 +1,7 @@
@@ -2676,7 +3208,7 @@ index e8e08874bb16f409fa0ab474b127f76726745a98..1aebc60549850270032148b70fb75020
          if let peer = transaction.getPeer(peerId) {
              if peerId == accountPeerId {
 diff --git a/submodules/TelegramCore/Sources/State/ManagedRecentStickers.swift b/submodules/TelegramCore/Sources/State/ManagedRecentStickers.swift
-index 4d94548f42fb7e08eb5ed43594202fa84d5c6bdd..250e38a1dd9f17951cf6191a1455ac8fccab241f 100644
+index 4d94548..250e38a 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedRecentStickers.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedRecentStickers.swift
 @@ -32,7 +32,22 @@ private func managedRecentMedia(postbox: Postbox, network: Network, collectionId
@@ -2703,7 +3235,7 @@ index 4d94548f42fb7e08eb5ed43594202fa84d5c6bdd..250e38a1dd9f17951cf6191a1455ac8f
                      }
                  } else {
 diff --git a/submodules/TelegramCore/Sources/State/ManagedSynchronizeGroupedPeersOperations.swift b/submodules/TelegramCore/Sources/State/ManagedSynchronizeGroupedPeersOperations.swift
-index 9dba93663e38e0f62c0ddc70af7c4ee6b6834e28..af7ab0706f036e64cf30dc3a53890fa9092948af 100644
+index 9dba936..af7ab07 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedSynchronizeGroupedPeersOperations.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedSynchronizeGroupedPeersOperations.swift
 @@ -10,31 +10,19 @@ private final class ManagedSynchronizeGroupedPeersOperationsHelper {
@@ -2807,7 +3339,7 @@ index 9dba93663e38e0f62c0ddc70af7c4ee6b6834e28..af7ab0706f036e64cf30dc3a53890fa9
  }
  
 diff --git a/submodules/TelegramCore/Sources/State/ManagedSynchronizePinnedChatsOperations.swift b/submodules/TelegramCore/Sources/State/ManagedSynchronizePinnedChatsOperations.swift
-index 90b23e6167a750e1388a65054563d5ca3964f9db..da25f4c3ce111b50910de6557d1afb63e493a7ae 100644
+index 90b23e6..018c5f2 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedSynchronizePinnedChatsOperations.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedSynchronizePinnedChatsOperations.swift
 @@ -113,14 +113,24 @@ func managedSynchronizePinnedChatsOperations(postbox: Postbox, network: Network,
@@ -2843,7 +3375,7 @@ index 90b23e6167a750e1388a65054563d5ca3964f9db..da25f4c3ce111b50910de6557d1afb63
 +                let placement = RegramChatListPlacement.read(transaction)
 +                resultingItemIds = rgFilterPinnedChatPlacements(transaction: transaction, placement: placement, groupId: groupId, itemIds: resultingItemIds, since: placementRevision)
 +                let latestLocalOrder = transaction.getPinnedItemIds(groupId: groupId)
-+                let localOverflow = rgLocalOverflowPinnedItemIds(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId).intersection(latestLocalOrder).subtracting(resultingItemIds)
++                let localOverflow = rgLocalOverflowPinnedItemIds(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId).intersection(latestLocalOrder).union(latestLocalOrder.filter { !rgIsCloudPinnedItem($0) }).subtracting(resultingItemIds)
 +                let mergedItemIds = rgMergeLocalPinnedItemIds(resultingItemIds, previousOrder: latestLocalOrder, keep: localOverflow)
 +                let resultingSplit = rgSplitPinnedItemIds(mergedItemIds, limit: serverPinnedLimit)
 +                rgSetLocalOverflowPinnedItemIds(transaction: transaction, resultingSplit.overflow, accountPeerId: accountPeerId, groupId: groupId)
@@ -2856,7 +3388,7 @@ index 90b23e6167a750e1388a65054563d5ca3964f9db..da25f4c3ce111b50910de6557d1afb63
                  transaction.updateCurrentPeerNotificationSettings(notificationSettings)
                  
 diff --git a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
-index e38c0f96c77041c97293f8cc2c0386ebf62274ed..b875edf9b7def7decb627ee601fc3e1cb9b73d69 100644
+index e38c0f9..b875edf 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
 @@ -1,4 +1,7 @@
@@ -2881,10 +3413,10 @@ index e38c0f96c77041c97293f8cc2c0386ebf62274ed..b875edf9b7def7decb627ee601fc3e1c
      }
 diff --git a/submodules/TelegramCore/Sources/State/RegramChatListPlacement.swift b/submodules/TelegramCore/Sources/State/RegramChatListPlacement.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..af07edbe11d8875c6bbd155bc17185240980c054
+index 0000000..7ff5a3f
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/State/RegramChatListPlacement.swift
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,125 @@
 +import Postbox
 +
 +private let regramChatListPlacementKey = ValueBoxKey("regram.chatListPlacement")
@@ -2918,6 +3450,7 @@ index 0000000000000000000000000000000000000000..af07edbe11d8875c6bbd155bc1718524
 +        } else {
 +            entries.append(entry)
 +        }
++        prune()
 +        return revision
 +    }
 +
@@ -2934,6 +3467,7 @@ index 0000000000000000000000000000000000000000..af07edbe11d8875c6bbd155bc1718524
 +        self.revision += 1
 +        entries[index].revision = self.revision
 +        entries[index].pending = false
++        prune()
 +        return true
 +    }
 +
@@ -2958,6 +3492,23 @@ index 0000000000000000000000000000000000000000..af07edbe11d8875c6bbd155bc1718524
 +        return true
 +    }
 +
++    mutating func clearHidden(peerId: PeerId) -> Bool {
++        let key = peerId.toInt64()
++        guard let index = entries.firstIndex(where: { $0.peerId == key }), entries[index].hiddenGroupId != nil else { return false }
++        if !entries[index].pending && entries[index].revision == 0 {
++            entries.remove(at: index)
++        } else {
++            entries[index].hiddenGroupId = nil
++        }
++        return true
++    }
++
++    private mutating func prune() {
++        guard entries.count > 256 else { return }
++        let cutoff = revision - 128
++        entries.removeAll { !$0.pending && $0.hiddenGroupId == nil && $0.revision < cutoff }
++    }
++
 +    func restoredGroup(peerId: PeerId) -> PeerGroupId {
 +        if let entry = entries.first(where: { $0.peerId == peerId.toInt64() }),
 +           let groupId = entry.pending ? entry.groupId : entry.hiddenGroupId {
@@ -2976,7 +3527,12 @@ index 0000000000000000000000000000000000000000..af07edbe11d8875c6bbd155bc1718524
 +}
 +
 +func rgRestoreChatListGroup(transaction: Transaction, peerId: PeerId) -> PeerGroupId {
-+    RegramChatListPlacement.read(transaction).restoredGroup(peerId: peerId)
++    var placement = RegramChatListPlacement.read(transaction)
++    let groupId = placement.restoredGroup(peerId: peerId)
++    if placement.clearHidden(peerId: peerId) {
++        placement.store(transaction)
++    }
++    return groupId
 +}
 +
 +func rgFilterPinnedChatPlacements(transaction: Transaction, placement: RegramChatListPlacement, groupId: PeerGroupId, itemIds: [PinnedItemId], since revision: Int64? = nil) -> [PinnedItemId] {
@@ -2988,7 +3544,7 @@ index 0000000000000000000000000000000000000000..af07edbe11d8875c6bbd155bc1718524
 +}
 diff --git a/submodules/TelegramCore/Sources/State/RegramMessageRetention.swift b/submodules/TelegramCore/Sources/State/RegramMessageRetention.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4ea48c4f58d781219fdb8f660adb426583df6d0
+index 0000000..a4ea48c
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/State/RegramMessageRetention.swift
 @@ -0,0 +1,51 @@
@@ -3045,7 +3601,7 @@ index 0000000000000000000000000000000000000000..a4ea48c4f58d781219fdb8f660adb426
 +#endif
 diff --git a/submodules/TelegramCore/Sources/State/RegramRecentStickerPolicy.swift b/submodules/TelegramCore/Sources/State/RegramRecentStickerPolicy.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..023453d92a7b3caefc05d1090febe6e6115e1554
+index 0000000..023453d
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/State/RegramRecentStickerPolicy.swift
 @@ -0,0 +1,13 @@
@@ -3063,7 +3619,7 @@ index 0000000000000000000000000000000000000000..023453d92a7b3caefc05d1090febe6e6
 +    #endif
 +}
 diff --git a/submodules/TelegramCore/Sources/State/ResetState.swift b/submodules/TelegramCore/Sources/State/ResetState.swift
-index deda3e04c7162b8fa4780604fa70219b8f2f9733..c1c2c3b4b66e7c5d8a58f1aa9834eac6b10763d8 100644
+index deda3e0..c1c2c3b 100644
 --- a/submodules/TelegramCore/Sources/State/ResetState.swift
 +++ b/submodules/TelegramCore/Sources/State/ResetState.swift
 @@ -52,8 +52,17 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
@@ -3142,7 +3698,7 @@ index deda3e04c7162b8fa4780604fa70219b8f2f9733..c1c2c3b4b66e7c5d8a58f1aa9834eac6
                  transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: summary.count, maxId: summary.range.maxId)
              }
 diff --git a/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift b/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
-index 7c455601685b98e8d12877146acbc0309a29b014..74f25def89fc208ea3b26012a4cf1e1458440d38 100644
+index 7c45560..858c379 100644
 --- a/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
 +++ b/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
 @@ -6,7 +6,7 @@ import Postbox
@@ -3154,15 +3710,24 @@ index 7c455601685b98e8d12877146acbc0309a29b014..74f25def89fc208ea3b26012a4cf1e14
      var updatedFlags = message.flags
      var updatedLocalTags = message.localTags
      var updatedAttributes = message.attributes
-@@ -25,6 +25,7 @@ func mergedServerMessageUpdate(previous previousMessage: Message, updated messag
-         if previousEntities == updatedEntities, let translation = previousMessage.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute {
+@@ -22,9 +22,15 @@ func mergedServerMessageUpdate(previous previousMessage: Message, updated messag
+     if previousMessage.text == message.text {
+         let previousEntities = previousMessage.textEntitiesAttribute?.entities ?? []
+         let updatedEntities = (message.attributes.first(where: { $0 is TextEntitiesMessageAttribute }) as? TextEntitiesMessageAttribute)?.entities ?? []
+-        if previousEntities == updatedEntities, let translation = previousMessage.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute {
++        let previousRich = previousMessage.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute
++        let updatedRich = message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute
++        let richUnchanged = (previousRich == nil) == (updatedRich == nil)
++            && previousRich?.instantPage.blocks == updatedRich?.instantPage.blocks
++            && previousRich?.fullInstantPage?.blocks == updatedRich?.fullInstantPage?.blocks
++        if previousEntities == updatedEntities, richUnchanged, let translation = previousMessage.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute {
              if message.attributes.firstIndex(where: { $0 is TranslationMessageAttribute }) == nil {
                  updatedAttributes.append(translation)
 +                if let stamp = previousMessage.attributes.first(where: { $0 is RegramTranslationMessageAttribute }) { updatedAttributes.append(stamp) }
              }
          }
      }
-@@ -41,5 +42,11 @@ func mergedServerMessageUpdate(previous previousMessage: Message, updated messag
+@@ -41,5 +47,11 @@ func mergedServerMessageUpdate(previous previousMessage: Message, updated messag
          updatedMedia = previousMessage.media
      }
  
@@ -3174,8 +3739,35 @@ index 7c455601685b98e8d12877146acbc0309a29b014..74f25def89fc208ea3b26012a4cf1e14
 +
      return message.withUpdatedLocalTags(updatedLocalTags).withUpdatedFlags(updatedFlags).withUpdatedAttributes(updatedAttributes).withUpdatedMedia(updatedMedia)
  }
+diff --git a/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift b/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift
+index 49d68a3..f11d09e 100644
+--- a/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift
++++ b/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift
+@@ -268,7 +268,22 @@ func applyStoredMessageConfirmation(transaction: Transaction, accountPeerId: Pee
+         }
+     }
+ 
++    #if os(macOS)
++    var filteredMissingIds: [MessageId] = []
++    for id in missingIds {
++        if transaction.getMessage(id)?.rgIsRevoked == true {
++            continue
++        }
++        if id.namespace == Namespaces.Message.Cloud, rgShouldRetainRevokedMessage(accountId: accountPeerId.toInt64(), transaction: transaction, id: id) {
++            rgMarkMessageRevoked(transaction: transaction, id: id)
++            continue
++        }
++        filteredMissingIds.append(id)
++    }
++    let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, mediaBox: mediaBox, ids: filteredMissingIds)
++    #else
+     let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, mediaBox: mediaBox, ids: missingIds)
++    #endif
+     if !refreshed.isEmpty {
+         updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: confirmation.peers)
+         let _ = transaction.addMessages(refreshed, location: .Random)
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+ChatList.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+ChatList.swift
-index ec282062ed488a1b5b015b0dfad31fe965dde595..9b8720bffba9941ca2e68cfd7e798ebaf74bf2af 100644
+index ec28206..8626c23 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+ChatList.swift
 +++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+ChatList.swift
 @@ -7,8 +7,13 @@ import EncryptionProvider
@@ -3184,7 +3776,7 @@ index ec282062ed488a1b5b015b0dfad31fe965dde595..9b8720bffba9941ca2e68cfd7e798eba
  extension ReplayContext {
 -    func applyUpdatePeerChatInclusion(_ peerId: PeerId, _ groupId: PeerGroupId, _ changedGroup: Bool) {
 +    func applyUpdatePeerChatInclusion(_ peerId: PeerId, _ serverGroupId: PeerGroupId, _ changedGroup: Bool) {
-+        let placement = RegramChatListPlacement.read(transaction)
++        var placement = RegramChatListPlacement.read(transaction)
 +        let groupId = placement.protectedGroup(peerId: peerId, currentGroup: nil) ?? serverGroupId
          if shouldExcludePeerFromChatList(transaction: transaction, peerId: peerId) {
 +            if isPeerHiddenByCollapsedCommunity(transaction: transaction, peerId: peerId) {
@@ -3193,7 +3785,26 @@ index ec282062ed488a1b5b015b0dfad31fe965dde595..9b8720bffba9941ca2e68cfd7e798eba
              transaction.updatePeerChatListInclusion(peerId, inclusion: .notIncluded)
          } else {
              let currentInclusion = transaction.getPeerChatListInclusion(peerId)
-@@ -35,6 +40,10 @@ extension ReplayContext {
+@@ -18,11 +23,18 @@ extension ReplayContext {
+                 case let .ifHasMessagesOrOneOf(currentGroupId, pinningIndex, minTimestamp):
+                     if currentGroupId == groupId {
+                         currentPinningIndex = pinningIndex
++                    } else {
++                        #if os(macOS)
++                        rgRemoveLocalOverflowPinnedItem(transaction: transaction, itemId: .peer(peerId), accountPeerId: accountPeerId, groupId: currentGroupId)
++                        #endif
+                     }
+                     currentMinTimestamp = minTimestamp
+                 default:
+                     break
+             }
++            if changedGroup, placement.clearHidden(peerId: peerId) {
++                placement.store(transaction)
++            }
+             transaction.updatePeerChatListInclusion(peerId, inclusion: .ifHasMessagesOrOneOf(groupId: groupId, pinningIndex: currentPinningIndex, minTimestamp: currentMinTimestamp))
+         }
+         if changedGroup {
+@@ -35,6 +47,10 @@ extension ReplayContext {
              case let .pin(itemId):
                  switch itemId {
                      case let .peer(peerId):
@@ -3204,7 +3815,7 @@ index ec282062ed488a1b5b015b0dfad31fe965dde595..9b8720bffba9941ca2e68cfd7e798eba
                          if transaction.getPeer(peerId) == nil || transaction.getPeerChatListInclusion(peerId) == .notIncluded {
                              addSynchronizePinnedChatsOperation(transaction: transaction, groupId: groupId)
                          } else {
-@@ -46,6 +55,9 @@ extension ReplayContext {
+@@ -46,6 +62,9 @@ extension ReplayContext {
                          }
                  }
              case let .unpin(itemId):
@@ -3214,7 +3825,7 @@ index ec282062ed488a1b5b015b0dfad31fe965dde595..9b8720bffba9941ca2e68cfd7e798eba
                  switch itemId {
                      case let .peer(peerId):
                          var currentItemIds = transaction.getPinnedItemIds(groupId: groupId)
-@@ -58,8 +70,18 @@ extension ReplayContext {
+@@ -58,8 +77,18 @@ extension ReplayContext {
                  }
              case let .reorder(itemIds):
                  let currentItemIds = transaction.getPinnedItemIds(groupId: groupId)
@@ -3235,7 +3846,7 @@ index ec282062ed488a1b5b015b0dfad31fe965dde595..9b8720bffba9941ca2e68cfd7e798eba
                      addSynchronizePinnedChatsOperation(transaction: transaction, groupId: groupId)
                  }
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
-index e8b2bf9d06020b401b38a9bca11a5b02d4e8b432..0e1a5a106538301da8a688b0db03d421a392441c 100644
+index e8b2bf9..0e1a5a1 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
 +++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
 @@ -261,7 +261,7 @@ extension ReplayContext {
@@ -3248,7 +3859,7 @@ index e8b2bf9d06020b401b38a9bca11a5b02d4e8b432..0e1a5a106538301da8a688b0db03d421
              }
          }
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
-index cf1ab15d9cfae956abcb53bf5060db525b32448d..ecde665d2cb6b1253ad1a2f828a0759c7ec6e0d0 100644
+index cf1ab15..ecde665 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
 +++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
 @@ -273,7 +273,23 @@ extension ReplayContext {
@@ -3317,12 +3928,57 @@ index cf1ab15d9cfae956abcb53bf5060db525b32448d..ecde665d2cb6b1253ad1a2f828a0759c
          if let generatedEvent = generatedEvent {
              addedReactionEvents.append(generatedEvent)
          }
+diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift
+index 5b61ddf..19318ab 100644
+--- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift
++++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift
+@@ -135,11 +135,11 @@ extension ReplayContext {
+ 
+         if let peerId = peerId {
+             for id in messageIds {
+-                markMessageContentAsConsumedRemotely(transaction: transaction, messageId: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id), consumeDate: date)
++                markMessageContentAsConsumedRemotely(transaction: transaction, messageId: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id), consumeDate: date, accountPeerId: accountPeerId)
+             }
+         } else {
+             for messageId in transaction.messageIdsForGlobalIds(messageIds) {
+-                markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date)
++                markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date, accountPeerId: accountPeerId)
+             }
+         }
+     }
 diff --git a/submodules/TelegramCore/Sources/State/SynchronizeGroupedPeersOperation.swift b/submodules/TelegramCore/Sources/State/SynchronizeGroupedPeersOperation.swift
-index e9c7ec2531a534db1d1650732ccb18afd9c6b41a..9602ada539de155a8a59de1136cbe04ed0e5e6ff 100644
+index e9c7ec2..875a520 100644
 --- a/submodules/TelegramCore/Sources/State/SynchronizeGroupedPeersOperation.swift
 +++ b/submodules/TelegramCore/Sources/State/SynchronizeGroupedPeersOperation.swift
-@@ -21,14 +21,17 @@ func _internal_updatePeerGroupIdInteractively(transaction: Transaction, peerId:
+@@ -2,9 +2,10 @@ import Foundation
+ import Postbox
+ import SwiftSignalKit
+ 
+-func _internal_updatePeerGroupIdInteractively(transaction: Transaction, peerId: PeerId, groupId: PeerGroupId) {
++func _internal_updatePeerGroupIdInteractively(transaction: Transaction, peerId: PeerId, groupId: PeerGroupId, accountPeerId: PeerId? = nil) {
+     let initialInclusion = transaction.getPeerChatListInclusion(peerId)
+     var updatedInclusion = initialInclusion
++    var previousGroupId: PeerGroupId?
+     switch initialInclusion {
+         case .notIncluded:
+             break
+@@ -12,6 +13,7 @@ func _internal_updatePeerGroupIdInteractively(transaction: Transaction, peerId:
+             if currentGroupId == groupId {
+                 return
+             }
++            previousGroupId = currentGroupId
+             if pinningIndex != nil {
+                 /*let updatedPinnedItems = transaction.getPinnedItemIds(groupId: currentGroupId).filter({ $0 != .peer(peerId) })
+                 transaction.setPinnedItemIds(groupId: currentGroupId, itemIds: updatedPinnedItems)*/
+@@ -19,16 +21,24 @@ func _internal_updatePeerGroupIdInteractively(transaction: Transaction, peerId:
+             updatedInclusion = .ifHasMessagesOrOneOf(groupId: groupId, pinningIndex: nil, minTimestamp: minTimestamp)
+     }
      if initialInclusion != updatedInclusion {
++        #if os(macOS)
++        if let accountPeerId, let previousGroupId {
++            rgRemoveLocalOverflowPinnedItem(transaction: transaction, itemId: .peer(peerId), accountPeerId: accountPeerId, groupId: previousGroupId)
++        }
++        #endif
          transaction.updatePeerChatListInclusion(peerId, inclusion: updatedInclusion)
          if peerId.namespace != Namespaces.Peer.SecretChat {
 -            addSynchronizeGroupedPeersOperation(transaction: transaction, peerId: peerId, groupId: groupId)
@@ -3343,7 +3999,7 @@ index e9c7ec2531a534db1d1650732ccb18afd9c6b41a..9602ada539de155a8a59de1136cbe04e
 +    transaction.operationLogAddEntry(peerId: logPeerId, tag: tag, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: operation)
  }
 diff --git a/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift b/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift
-index fe1b5734c2d43097ab3c8bc98effba71540bdc85..30582440527e719a34536a870cf62fe2d6649b6c 100644
+index fe1b573..3058244 100644
 --- a/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift
 +++ b/submodules/TelegramCore/Sources/State/SynchronizeRecentlyUsedMediaOperations.swift
 @@ -40,7 +40,7 @@ func addSynchronizeRecentlyUsedMediaOperation(transaction: Transaction, category
@@ -3356,7 +4012,7 @@ index fe1b5734c2d43097ab3c8bc98effba71540bdc85..30582440527e719a34536a870cf62fe2
          addSynchronizeRecentlyUsedMediaOperation(transaction: transaction, category: .stickers, operation: .add(id: resource.fileId, accessHash: resource.accessHash, fileReference: fileReference))
      }
 diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_AudioTranscriptionMessageAttribute.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_AudioTranscriptionMessageAttribute.swift
-index beaf799980ba9c20251f597b5187388091365635..ac0f5638e64af05118fc74df1e54b170dc52a49c 100644
+index beaf799..ac0f563 100644
 --- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_AudioTranscriptionMessageAttribute.swift
 +++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_AudioTranscriptionMessageAttribute.swift
 @@ -1,6 +1,13 @@
@@ -3449,7 +4105,7 @@ index beaf799980ba9c20251f597b5187388091365635..ac0f5638e64af05118fc74df1e54b170
      }
  }
 diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_AutoremoveTimeoutMessageAttribute.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_AutoremoveTimeoutMessageAttribute.swift
-index e8cc0f30ef101bc89202e9f43dfed413dfae753b..2b621b5ec690e5247baa5f38dd650e9f38d652c5 100644
+index e8cc0f3..2b621b5 100644
 --- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_AutoremoveTimeoutMessageAttribute.swift
 +++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_AutoremoveTimeoutMessageAttribute.swift
 @@ -11,16 +11,18 @@ public func autoremoveExpiryTimestamp(countdownBeginTime: Int32, timeout: Int32)
@@ -3542,9 +4198,48 @@ index e8cc0f30ef101bc89202e9f43dfed413dfae753b..2b621b5ec690e5247baa5f38dd650e9f
          guard let timeout = self.minAutoremoveOrClearTimeout else {
              return false
          }
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_InstantPage.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_InstantPage.swift
+index 0cec07a..3d23b04 100644
+--- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_InstantPage.swift
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_InstantPage.swift
+@@ -1823,20 +1823,31 @@ private extension InstantPageBlock {
+             } else {
+                 return []
+             }
++        case let .blockQuote(blocks, _, _):
++            var result: [Media] = []
++            for item in blocks {
++                result.append(contentsOf: item.allMedia(mediaDict: mediaDict))
++            }
++            return result
++        case let .postEmbed(_, _, _, _, _, blocks, _):
++            var result: [Media] = []
++            for item in blocks {
++                result.append(contentsOf: item.allMedia(mediaDict: mediaDict))
++            }
++            return result
+         case let .list(items, _):
++            var result: [Media] = []
+             for item in items {
+                 switch item {
+                 case let .blocks(blocks, _, _):
+-                    var result: [Media] = []
+                     for block in blocks {
+                         result.append(contentsOf: block.allMedia(mediaDict: mediaDict))
+                     }
+-                    return result
+                 case .text, .unknown:
+                     break
+                 }
+             }
+-            return []
++            return result
+         case let .slideshow(items, _):
+             var result: [Media] = []
+             for item in items {
 diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGEditHistoryMessageAttribute.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGEditHistoryMessageAttribute.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..1104376d6f12aff17c03dc188e549c11158b71f4
+index 0000000..1104376
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGEditHistoryMessageAttribute.swift
 @@ -0,0 +1,114 @@
@@ -3664,7 +4359,7 @@ index 0000000000000000000000000000000000000000..1104376d6f12aff17c03dc188e549c11
 +}
 diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGRevokedMessageAttribute.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGRevokedMessageAttribute.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..439c3dba1602b2adc928a70468f59aa93b9bdb88
+index 0000000..439c3db
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGRevokedMessageAttribute.swift
 @@ -0,0 +1,44 @@
@@ -3714,7 +4409,7 @@ index 0000000000000000000000000000000000000000..439c3dba1602b2adc928a70468f59aa9
 +}
 diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_RegramTranslationMessageAttribute.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RegramTranslationMessageAttribute.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ca63f4fdc7bc866b5d77ba7a967826abde0edbf
+index 0000000..3ca63f4
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RegramTranslationMessageAttribute.swift
 @@ -0,0 +1,15 @@
@@ -3734,7 +4429,7 @@ index 0000000000000000000000000000000000000000..3ca63f4fdc7bc866b5d77ba7a967826a
 +    }
 +}
 diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
-index 91c5c772f3abbc45895387981e3f960ac2628938..6b6494579bd7f8745e21fe26cb43d7880d933b9e 100644
+index 91c5c77..6b64945 100644
 --- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
 +++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
 @@ -120,6 +120,11 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
@@ -3750,7 +4445,7 @@ index 91c5c772f3abbc45895387981e3f960ac2628938..6b6494579bd7f8745e21fe26cb43d788
                  return
              }
 diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_SynchronizeGroupedPeersOperation.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_SynchronizeGroupedPeersOperation.swift
-index fc4383cc1d74650152d340964400182df65ab961..6dde8add457adce9fdf5450986915c54d09ad570 100644
+index fc4383c..6dde8ad 100644
 --- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_SynchronizeGroupedPeersOperation.swift
 +++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_SynchronizeGroupedPeersOperation.swift
 @@ -3,19 +3,31 @@ import Postbox
@@ -3786,25 +4481,28 @@ index fc4383cc1d74650152d340964400182df65ab961..6dde8add457adce9fdf5450986915c54
      }
  }
 diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift
-index 5ffcebdeff6951bbf1ddfa22375969c3a2059780..1af5e8f0f09b3f76e2df2bb1977991e081fd374a 100644
+index 5ffcebd..e33e9a5 100644
 --- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift
 +++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift
-@@ -169,7 +169,13 @@ public final class TelegramUser: Peer, Equatable {
+@@ -169,7 +169,16 @@ public final class TelegramUser: Peer, Equatable {
      public let botInfo: BotUserInfo?
      public let restrictionInfo: PeerAccessRestrictionInfo?
      public let flags: UserInfoFlags
 -    public let emojiStatus: PeerEmojiStatus?
 +    fileprivate let emojiStatusValue: PeerEmojiStatus?
 +    public var emojiStatus: PeerEmojiStatus? {
++        if let emojiStatusValue {
++            return emojiStatusValue
++        }
 +        #if os(macOS)
 +        if !self.flags.contains(.isPremium), let status = rgLocalPremiumEmojiStatus(peerId: self.id) { return status }
 +        #endif
-+        return emojiStatusValue
++        return nil
 +    }
      public let usernames: [TelegramPeerUsername]
      public let storiesHidden: Bool?
      public let nameColor: PeerColor?
-@@ -290,7 +296,7 @@ public final class TelegramUser: Peer, Equatable {
+@@ -290,7 +299,7 @@ public final class TelegramUser: Peer, Equatable {
          self.botInfo = botInfo
          self.restrictionInfo = restrictionInfo
          self.flags = flags
@@ -3813,7 +4511,7 @@ index 5ffcebdeff6951bbf1ddfa22375969c3a2059780..1af5e8f0f09b3f76e2df2bb1977991e0
          self.usernames = usernames
          self.storiesHidden = storiesHidden
          self.nameColor = nameColor
-@@ -335,7 +341,7 @@ public final class TelegramUser: Peer, Equatable {
+@@ -335,7 +344,7 @@ public final class TelegramUser: Peer, Equatable {
          
          self.flags = UserInfoFlags(rawValue: decoder.decodeInt32ForKey("fl", orElse: 0))
          
@@ -3822,7 +4520,7 @@ index 5ffcebdeff6951bbf1ddfa22375969c3a2059780..1af5e8f0f09b3f76e2df2bb1977991e0
          
          self.usernames = decoder.decodeObjectArrayForKey("uns")
          self.storiesHidden = decoder.decodeOptionalBoolForKey("sth")
-@@ -410,7 +416,7 @@ public final class TelegramUser: Peer, Equatable {
+@@ -410,7 +419,7 @@ public final class TelegramUser: Peer, Equatable {
          
          encoder.encodeInt32(self.flags.rawValue, forKey: "fl")
          
@@ -3831,7 +4529,7 @@ index 5ffcebdeff6951bbf1ddfa22375969c3a2059780..1af5e8f0f09b3f76e2df2bb1977991e0
              encoder.encode(emojiStatus, forKey: "emjs")
          } else {
              encoder.encodeNil(forKey: "emjs")
-@@ -519,7 +525,7 @@ public final class TelegramUser: Peer, Equatable {
+@@ -519,7 +528,7 @@ public final class TelegramUser: Peer, Equatable {
          if lhs.flags != rhs.flags {
              return false
          }
@@ -3840,7 +4538,7 @@ index 5ffcebdeff6951bbf1ddfa22375969c3a2059780..1af5e8f0f09b3f76e2df2bb1977991e0
              return false
          }
          if lhs.usernames != rhs.usernames {
-@@ -553,23 +559,23 @@ public final class TelegramUser: Peer, Equatable {
+@@ -553,23 +562,23 @@ public final class TelegramUser: Peer, Equatable {
      }
      
      public func withUpdatedUsername(_ username: String?) -> TelegramUser {
@@ -3869,7 +4567,7 @@ index 5ffcebdeff6951bbf1ddfa22375969c3a2059780..1af5e8f0f09b3f76e2df2bb1977991e0
      }
      
      public func withUpdatedEmojiStatus(_ emojiStatus: PeerEmojiStatus?) -> TelegramUser {
-@@ -577,27 +583,27 @@ public final class TelegramUser: Peer, Equatable {
+@@ -577,27 +586,27 @@ public final class TelegramUser: Peer, Equatable {
      }
      
      public func withUpdatedFlags(_ flags: UserInfoFlags) -> TelegramUser {
@@ -3903,7 +4601,7 @@ index 5ffcebdeff6951bbf1ddfa22375969c3a2059780..1af5e8f0f09b3f76e2df2bb1977991e0
      }
      
      public init(flatBuffersObject: TelegramCore_TelegramUser) throws {
-@@ -611,7 +617,7 @@ public final class TelegramUser: Peer, Equatable {
+@@ -611,7 +620,7 @@ public final class TelegramUser: Peer, Equatable {
          self.botInfo = try flatBuffersObject.botInfo.flatMap { try BotUserInfo(flatBuffersObject: $0) }
          self.restrictionInfo = try flatBuffersObject.restrictionInfo.flatMap { try PeerAccessRestrictionInfo(flatBuffersObject: $0) }
          self.flags = UserInfoFlags(rawValue: flatBuffersObject.flags)
@@ -3912,7 +4610,7 @@ index 5ffcebdeff6951bbf1ddfa22375969c3a2059780..1af5e8f0f09b3f76e2df2bb1977991e0
          self.usernames = try (0 ..< flatBuffersObject.usernamesCount).map { try TelegramPeerUsername(flatBuffersObject: flatBuffersObject.usernames(at: $0)!) }
          self.storiesHidden = flatBuffersObject.storiesHidden?.value
          if let collectibleColor = try flatBuffersObject.collectibleColor.flatMap(PeerCollectibleColor.init) {
-@@ -659,7 +665,7 @@ public final class TelegramUser: Peer, Equatable {
+@@ -659,7 +668,7 @@ public final class TelegramUser: Peer, Equatable {
              collectibleColorOffset = nil
          }        
          let profileColorOffset = self.profileColor.flatMap { $0.encodeToFlatBuffers(builder: &builder) }
@@ -3922,7 +4620,7 @@ index 5ffcebdeff6951bbf1ddfa22375969c3a2059780..1af5e8f0f09b3f76e2df2bb1977991e0
          let start = TelegramCore_TelegramUser.startTelegramUser(&builder)
          
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
-index fa8e111734d29d0d407e972172df532de1c71ac0..174342f303b5ef5023b09b7284e3319fcdf2fa82 100644
+index fa8e111..174342f 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
 @@ -14,6 +14,30 @@ private final class AccountEmojiStatusRequestDependencyTag: NetworkRequestDepend
@@ -3957,7 +4655,7 @@ index fa8e111734d29d0d407e972172df532de1c71ac0..174342f303b5ef5023b09b7284e3319f
      let postbox = account.postbox
      return account.network.request(Api.functions.account.updateEmojiStatus(emojiStatus: apiEmojiStatus), tag: AccountEmojiStatusRequestDependencyTag())
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Feed/FeedPageStorage.swift b/submodules/TelegramCore/Sources/TelegramEngine/Feed/FeedPageStorage.swift
-index 1257d6ab3399d585aab337b420f2121d56c117d2..9c6009b9dc51c84200d3dac4a5114ae0411ccdcb 100644
+index 1257d6a..9c6009b 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Feed/FeedPageStorage.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Feed/FeedPageStorage.swift
 @@ -22,7 +22,7 @@ func storeFeedMessages(transaction: Transaction, accountPeerId: PeerId, messages
@@ -3970,7 +4668,7 @@ index 1257d6ab3399d585aab337b420f2121d56c117d2..9c6009b9dc51c84200d3dac4a5114ae0
          } else {
              addedMessages.append(storeMessage)
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/EarliestUnseenPersonalMentionMessage.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/EarliestUnseenPersonalMentionMessage.swift
-index da4635e46fd49f65e14cd99dc2d2e840bba2aa19..16459a5badad73a1913840860a8714199e5459e2 100644
+index da4635e..16459a5 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/EarliestUnseenPersonalMentionMessage.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/EarliestUnseenPersonalMentionMessage.swift
 @@ -9,14 +9,14 @@ public enum EarliestUnseenPersonalMentionMessageResult: Equatable {
@@ -3999,8 +4697,70 @@ index da4635e46fd49f65e14cd99dc2d2e840bba2aa19..16459a5badad73a1913840860a871419
              return account.postbox.transaction { transaction -> EarliestUnseenPersonalMentionMessageResult in
                  if let topId = transaction.getTopPeerMessageId(peerId: peerId, namespace: Namespaces.Message.Cloud) {
                      transaction.replaceMessageTagSummary(peerId: peerId, threadId: threadId, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: 0, maxId: topId.id)
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
+index 79f9010..88e61a1 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
+@@ -2,6 +2,9 @@ import Foundation
+ import Postbox
+ internal import TelegramApi
+ import SwiftSignalKit
++#if os(macOS)
++import RegramCore
++#endif
+ 
+ func _internal_markMessageContentAsConsumedInteractively(postbox: Postbox, messageId: MessageId) -> Signal<Void, NoError> {
+     return postbox.transaction { transaction -> Void in
+@@ -173,12 +176,20 @@ func _internal_markReactionsOrPollVotesAsSeenInteractively(postbox: Postbox, mes
+     }
+ }
+ 
+-func markMessageContentAsConsumedRemotely(transaction: Transaction, messageId: MessageId, consumeDate: Int32?) {
++func markMessageContentAsConsumedRemotely(transaction: Transaction, messageId: MessageId, consumeDate: Int32?, accountPeerId: PeerId? = nil) {
+     if let message = transaction.getMessage(messageId) {
+         var updateMessage = false
+         var updatedAttributes = message.attributes
+         var updatedMedia = message.media
+         var updatedTags = message.tags
++        #if os(macOS)
++        let keepSecretMedia: Bool = accountPeerId.map {
++            let settings = RegramPreferences.shared.settings(accountId: $0.toInt64())
++            return settings["antiSelfDestruct"].bool || settings["antiAutoDelete"].bool
++        } ?? false
++        #else
++        let keepSecretMedia = false
++        #endif
+         
+         for i in 0 ..< updatedAttributes.count {
+             if let attribute = updatedAttributes[i] as? ConsumableContentMessageAttribute {
+@@ -202,10 +213,10 @@ func markMessageContentAsConsumedRemotely(transaction: Transaction, messageId: M
+         for i in 0 ..< updatedAttributes.count {
+             if let attribute = updatedAttributes[i] as? AutoremoveTimeoutMessageAttribute {
+                 if (attribute.countdownBeginTime == nil || attribute.countdownBeginTime == 0) && message.containsSecretMedia {
+-                    updatedAttributes[i] = AutoremoveTimeoutMessageAttribute(timeout: attribute.timeout, countdownBeginTime: countdownBeginTime)
++                    updatedAttributes[i] = AutoremoveTimeoutMessageAttribute(timeout: attribute.timeout, countdownBeginTime: countdownBeginTime, rgCountdownPaused: keepSecretMedia)
+                     updateMessage = true
+                                  
+-                    if message.id.peerId.namespace == Namespaces.Peer.SecretChat {
++                    if message.id.peerId.namespace == Namespaces.Peer.SecretChat || keepSecretMedia {
+                     } else {
+                         if attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout) {
+                             for i in 0 ..< updatedMedia.count {
+@@ -226,10 +237,10 @@ func markMessageContentAsConsumedRemotely(transaction: Transaction, messageId: M
+                 }
+             } else if let attribute = updatedAttributes[i] as? AutoclearTimeoutMessageAttribute {
+                 if (attribute.countdownBeginTime == nil || attribute.countdownBeginTime == 0) && message.containsSecretMedia {
+-                    updatedAttributes[i] = AutoclearTimeoutMessageAttribute(timeout: attribute.timeout, countdownBeginTime: countdownBeginTime)
++                    updatedAttributes[i] = AutoclearTimeoutMessageAttribute(timeout: attribute.timeout, countdownBeginTime: countdownBeginTime, rgCountdownPaused: keepSecretMedia)
+                     updateMessage = true
+                     
+-                    if message.id.peerId.namespace == Namespaces.Peer.SecretChat {
++                    if message.id.peerId.namespace == Namespaces.Peer.SecretChat || keepSecretMedia {
+                     } else {
+                         for i in 0 ..< updatedMedia.count {
+                             if attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout) {
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
-index d16a100108bfaf2deb09ce4f631cbee036d4fd9e..3a30e1983d280c106ccf1924a5e0ab93a0d48f32 100644
+index d16a100..3a30e19 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift
 @@ -42,6 +42,9 @@ private struct SearchMessagesPeerState: Equatable {
@@ -4061,7 +4821,7 @@ index d16a100108bfaf2deb09ce4f631cbee036d4fd9e..3a30e1983d280c106ccf1924a5e0ab93
      }
  }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift
-index e74f20743396547ad82771f9c53b97651b29e17f..61a76fbc62635f1cf1cc9fc75990fb711219314d 100644
+index e74f207..18894c8 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift
 @@ -1,4 +1,7 @@
@@ -4084,8 +4844,45 @@ index e74f20743396547ad82771f9c53b97651b29e17f..61a76fbc62635f1cf1cc9fc75990fb71
          return account.postbox.transaction { transaction -> Api.InputPeer? in
              return transaction.getPeer(peerId).flatMap(apiInputPeer)
          }
+@@ -2138,6 +2146,11 @@ func _internal_markStoryAsSeen(account: Account, peerId: PeerId, id: Int32, asPi
+             }
+             
+             #if DEBUG && false
++            #elseif os(macOS)
++            let settings = RegramPreferences.shared.settings(accountId: account.peerId.toInt64())
++            if !settings["ghostDontReadStories"].bool && !settings.isStoryStealthModeEnabled {
++                _internal_addSynchronizeViewStoriesOperation(peerId: peerId, storyId: id, transaction: transaction)
++            }
+             #else
+             _internal_addSynchronizeViewStoriesOperation(peerId: peerId, storyId: id, transaction: transaction)
+             #endif
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/StoryListContext.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/StoryListContext.swift
+index 59d339b..802bcde 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/StoryListContext.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/StoryListContext.swift
+@@ -1065,6 +1065,20 @@ func _internal_storyListCacheSnapshot(transaction: Transaction, peerId: PeerId,
+     return result
+ }
+ 
++public func rgCachedStoryItem(transaction: Transaction, peerId: PeerId, id: Int32) -> Stories.Item? {
++    var found: Stories.Item?
++    _internal_visitStoryListCaches(transaction: transaction, peerId: peerId, id: id) { _, cached in
++        guard found == nil else { return }
++        for stored in cached.items {
++            if case let .item(item) = stored, item.id == id {
++                found = item
++                return
++            }
++        }
++    }
++    return found
++}
++
+ func _internal_transformStoryListCacheItems(transaction: Transaction, peerId: PeerId, id: Int32, transform: (Stories.Item) -> Stories.Item?) {
+     _internal_visitStoryListCaches(transaction: transaction, peerId: peerId, id: id) { cacheId, cached in
+         var changed = false
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
-index 52723ff4eae10a7a801bb8b2789e53e1e8c2b082..229016d50db5fb535750fa57e4e42ab09743030c 100644
+index 52723ff..b36f176 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
 @@ -1,6 +1,9 @@
@@ -4117,18 +4914,59 @@ index 52723ff4eae10a7a801bb8b2789e53e1e8c2b082..229016d50db5fb535750fa57e4e42ab0
                          let _ = clearPeerUnseenPersonalMessagesInteractively(account: account, peerId: peerId, threadId: threadId).start()
                      }
                      return .single(result)
+@@ -850,7 +853,7 @@ public extension TelegramEngine {
+             return _internal_translateTexts(network: self.account.network, texts: texts, toLang: toLang, tone: tone)
+         }
+ 
+-        public func translateRichMessage(messageId: EngineMessage.Id, toLang: String, tone: TranslationTone = .neutral) -> Signal<InstantPage?, TranslationError> {
++        public func translateRichMessage(messageId: EngineMessage.Id, toLang: String, tone: TranslationTone = .neutral, persist: Bool = true) -> Signal<InstantPage?, TranslationError> {
+             let account = self.account
+             return account.postbox.transaction { transaction -> Api.InputPeer? in
+                 return transaction.getPeer(messageId.peerId).flatMap(apiInputPeer)
+@@ -860,7 +863,7 @@ public extension TelegramEngine {
+                 guard let inputPeer else {
+                     return .fail(.generic)
+                 }
+-                return _internal_translateRichMessages(account: account, inputPeer: inputPeer, messageIds: [messageId], toLang: toLang, tone: tone)
++                return _internal_translateRichMessages(account: account, inputPeer: inputPeer, messageIds: [messageId], toLang: toLang, tone: tone, persist: persist)
+                 |> map { pages in
+                     return pages[messageId]
+                 }
 @@ -1805,6 +1808,9 @@ public extension TelegramEngine {
          }
          
          public func markStoryAsSeen(peerId: EnginePeer.Id, id: Int32, asPinned: Bool) -> Signal<Never, NoError> {
 +            #if os(macOS)
-+            if RegramPreferences.shared.settings(accountId: account.peerId.toInt64()).isStoryStealthModeEnabled { return .never() }
++            if RegramPreferences.shared.settings(accountId: account.peerId.toInt64()).isStoryStealthModeEnabled { return .complete() }
 +            #endif
              return _internal_markStoryAsSeen(account: self.account, peerId: peerId, id: id, asPinned: asPinned)
          }
          
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/Translate.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/Translate.swift
+index 42d9968..9dd8e2b 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/Translate.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/Translate.swift
+@@ -235,7 +235,7 @@ public var engineExperimentalInternalTranslationService: ExperimentalInternalTra
+ /// Translates rich messages (those carrying a `RichTextMessageAttribute`) by id via
+ /// `messages.translateRichMessage`, stores each result as a `TranslationMessageAttribute` with the
+ /// translated `InstantPage`, and returns the pages keyed by message id.
+-func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer, messageIds: [EngineMessage.Id], toLang: String, tone: TranslationTone = .neutral) -> Signal<[EngineMessage.Id: InstantPage], TranslationError> {
++func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer, messageIds: [EngineMessage.Id], toLang: String, tone: TranslationTone = .neutral, persist: Bool = true) -> Signal<[EngineMessage.Id: InstantPage], TranslationError> {
+     var flags: Int32 = 0
+     flags |= (1 << 0)
+     if tone != .neutral {
+@@ -265,6 +265,9 @@ func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer,
+                 pages[messageIds[i]] = RichTextMessageAttribute(apiRichMessage: richMessage).instantPage
+             }
+         }
++        guard persist else {
++            return .single(pages)
++        }
+         return account.postbox.transaction { transaction -> [EngineMessage.Id: InstantPage] in
+             for (messageId, page) in pages {
+                 let updatedAttribute = TranslationMessageAttribute(text: "", entities: [], toLang: toLang, instantPage: page)
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift
-index f8aacb5a3ca05f1dad8d2876a66e0e87075af7eb..a963462638bed111b74b738203f24231dcc9b9c6 100644
+index f8aacb5..a963462 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/ChatListFiltering.swift
 @@ -871,8 +871,8 @@ private func requestChatListFilters(accountPeerId: PeerId, postbox: Postbox, net
@@ -4179,7 +5017,7 @@ index f8aacb5a3ca05f1dad8d2876a66e0e87075af7eb..a963462638bed111b74b738203f24231
                              var currentMinTimestamp: Int32?
                              switch currentInclusion {
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/Communities.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/Communities.swift
-index 60e3147ddd0c84cdcb4b69c9ef3d076347e6e853..9d1b448046f0507ca386f4466c95d26b22d1e833 100644
+index 60e3147..9d1b448 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/Communities.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/Communities.swift
 @@ -469,14 +469,15 @@ func _internal_toggleCommunityCollapsedInDialogs(account: Account, communityId:
@@ -4205,7 +5043,7 @@ index 60e3147ddd0c84cdcb4b69c9ef3d076347e6e853..9d1b448046f0507ca386f4466c95d26b
                              ))
                          }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/GroupsInCommon.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/GroupsInCommon.swift
-index 155b71aa8cf49c9c0fb1ba1723946f20c429ce65..101782e4b825ff5214601023c2ec42a31da92bd5 100644
+index 155b71a..101782e 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/GroupsInCommon.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/GroupsInCommon.swift
 @@ -12,6 +12,9 @@ public struct GroupsInCommonState: Equatable {
@@ -4348,7 +5186,7 @@ index 155b71aa8cf49c9c0fb1ba1723946f20c429ce65..101782e4b825ff5214601023c2ec42a3
  }
  
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/SavedMusic.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/SavedMusic.swift
-index 6dd9b9faa62bcc9809358fef70cd836304ce9213..562083b14926e163b29c24a58c72c096696f5145 100644
+index 6dd9b9f..562083b 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/SavedMusic.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/SavedMusic.swift
 @@ -271,6 +271,7 @@ public final class ProfileSavedMusicContext {
@@ -4413,7 +5251,7 @@ index 6dd9b9faa62bcc9809358fef70cd836304ce9213..562083b14926e163b29c24a58c72c096
          self.cacheReadDisposable.set(nil)
          self.cacheDisposable.set(nil)
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift
-index 37441e5cfb64ab149a644e69f70814751cf4f47d..d24a2e455dd638f5cc1a28302e605d1aff9309e2 100644
+index 37441e5..ab41be0 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift
 @@ -893,7 +893,7 @@ public extension TelegramEngine {
@@ -4425,8 +5263,20 @@ index 37441e5cfb64ab149a644e69f70814751cf4f47d..d24a2e455dd638f5cc1a28302e605d1a
              }
          }
  
+@@ -1330,9 +1330,10 @@ public extension TelegramEngine {
+         }
+         
+         public func updatePeersGroupIdInteractively(peerIds: [EnginePeer.Id], groupId: EngineChatList.Group) -> Signal<Never, NoError> {
++            let accountPeerId = self.account.peerId
+             return self.account.postbox.transaction { transaction -> Void in
+                 for peerId in peerIds {
+-                    _internal_updatePeerGroupIdInteractively(transaction: transaction, peerId: peerId, groupId: groupId._asGroup())
++                    _internal_updatePeerGroupIdInteractively(transaction: transaction, peerId: peerId, groupId: groupId._asGroup(), accountPeerId: accountPeerId)
+                 }
+             }
+             |> ignoreValues
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/TogglePeerChatPinned.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/TogglePeerChatPinned.swift
-index aa11e5220c1df03c60f72bf74d9bb43c0df72480..b3e884d7c33f3833007d12cec6206bed6838d876 100644
+index aa11e52..b3e884d 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/TogglePeerChatPinned.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/TogglePeerChatPinned.swift
 @@ -1,4 +1,7 @@
@@ -4479,7 +5329,7 @@ index aa11e5220c1df03c60f72bf74d9bb43c0df72480..b3e884d7c33f3833007d12cec6206bed
              return true
          } else {
 diff --git a/submodules/TelegramCore/Sources/UpdatePeers.swift b/submodules/TelegramCore/Sources/UpdatePeers.swift
-index d90af5f2cb9ba8c2ca6e5c4ea26b0a3fb6372e54..80a6d2bf8f1266819602969afb9f1e4bd6b94f66 100644
+index d90af5f..80a6d2b 100644
 --- a/submodules/TelegramCore/Sources/UpdatePeers.swift
 +++ b/submodules/TelegramCore/Sources/UpdatePeers.swift
 @@ -52,6 +52,9 @@ func shouldExcludePeerFromChatList(transaction: Transaction, peerId: PeerId, pee
@@ -4518,8 +5368,21 @@ index d90af5f2cb9ba8c2ca6e5c4ea26b0a3fb6372e54..80a6d2bf8f1266819602969afb9f1e4b
              pinningIndex: transaction.getPeerChatListIndex(communityId)?.1.pinningIndex,
              minTimestamp: effectiveMinTimestamp
          ))
+diff --git a/submodules/TelegramCore/Sources/Utils/MessageUtils.swift b/submodules/TelegramCore/Sources/Utils/MessageUtils.swift
+index 5e2bce1..6c7673f 100644
+--- a/submodules/TelegramCore/Sources/Utils/MessageUtils.swift
++++ b/submodules/TelegramCore/Sources/Utils/MessageUtils.swift
+@@ -837,7 +837,7 @@ public extension Message {
+             return self.media
+         }
+         if let richText = self.richText {
+-            return richText.instantPage.allMedia()
++            return (richText.fullInstantPage ?? richText.instantPage).allMedia()
+         }
+         return self.media
+     }
 diff --git a/submodules/TelegramCore/Sources/Utils/PeerUtils.swift b/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
-index ef64c4b825107a1b7c551665683457bb653799b1..24c1ce30f374fed61ee25ea291859e6dfb01723b 100644
+index ef64c4b..24c1ce3 100644
 --- a/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
 +++ b/submodules/TelegramCore/Sources/Utils/PeerUtils.swift
 @@ -243,6 +243,9 @@ public extension Peer {
@@ -4534,10 +5397,10 @@ index ef64c4b825107a1b7c551665683457bb653799b1..24c1ce30f374fed61ee25ea291859e6d
              return user.flags.contains(.isPremium)
 diff --git a/submodules/TelegramCore/Sources/Utils/RGEditHistory.swift b/submodules/TelegramCore/Sources/Utils/RGEditHistory.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..db8e9e633e9bab59c621dd59afc3889326cbd420
+index 0000000..6d0f3b2
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/Utils/RGEditHistory.swift
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,133 @@
 +#if os(macOS)
 +import Foundation
 +import Postbox
@@ -4559,24 +5422,90 @@ index 0000000000000000000000000000000000000000..db8e9e633e9bab59c621dd59afc38893
 +    return attributes
 +}
 +
++private func rgEditHistoryRichPlainText(_ blocks: [InstantPageBlock], depth: Int = 0) -> String {
++    guard depth < 64 else { return "" }
++    func join(_ parts: [String], separator: String = "\n") -> String {
++        parts.filter { !$0.isEmpty }.joined(separator: separator)
++    }
++    return join(blocks.map { block -> String in
++        switch block {
++        case let .title(text), let .subtitle(text), let .header(text), let .subheader(text), let .paragraph(text), let .footer(text), let .kicker(text), let .thinking(text):
++            return text.plainText
++        case let .heading(text, _), let .preformatted(text, _), let .authorDate(text, _):
++            return text.plainText
++        case let .formula(latex):
++            return latex
++        case let .blockQuote(inner, caption, _):
++            return join([rgEditHistoryRichPlainText(inner, depth: depth + 1), caption.plainText])
++        case let .pullQuote(text, caption):
++            return join([text.plainText, caption.plainText])
++        case let .cover(inner):
++            return rgEditHistoryRichPlainText([inner], depth: depth + 1)
++        case let .list(items, _):
++            return join(items.map { item -> String in
++                switch item {
++                case let .text(text, _, _): return text.plainText
++                case let .blocks(inner, _, _): return rgEditHistoryRichPlainText(inner, depth: depth + 1)
++                case .unknown: return ""
++                }
++            })
++        case let .table(title, rows, _, _, _):
++            let rowTexts = rows.map { row in
++                row.cells.compactMap { $0.text?.plainText }.filter { !$0.isEmpty }.joined(separator: "\t")
++            }
++            return join([title.plainText] + rowTexts)
++        case let .details(title, inner, _):
++            return join([title.plainText, rgEditHistoryRichPlainText(inner, depth: depth + 1)])
++        case let .postEmbed(_, _, _, _, _, inner, caption), let .collage(inner, caption), let .slideshow(inner, caption):
++            return join([rgEditHistoryRichPlainText(inner, depth: depth + 1), caption.text.plainText, caption.credit.plainText])
++        case let .image(_, caption, _, _, _), let .video(_, caption, _, _, _), let .audio(_, caption), let .document(_, caption), let .webEmbed(_, _, _, caption, _, _, _), let .map(_, _, _, _, caption):
++            return join([caption.text.plainText, caption.credit.plainText])
++        case let .buttonRow(_, buttons):
++            return join(buttons.map { $0.text.plainText }, separator: " ")
++        case let .relatedArticles(title, articles):
++            let articleTexts = articles.map { join([$0.title ?? "", $0.description ?? ""]) }
++            return join([title.plainText] + articleTexts)
++        default:
++            return ""
++        }
++    })
++}
++
++private func rgEditHistoryDisplayText(text: String, rich: RichTextMessageAttribute?) -> String {
++    guard let rich else { return text }
++    let richText = rgEditHistoryRichPlainText((rich.fullInstantPage ?? rich.instantPage).blocks)
++    if text.isEmpty { return richText }
++    if richText.isEmpty { return text }
++    return text + "\n" + richText
++}
++
 +private func rgEditHistoryPreviousVersion(previousMessage: Message, updatedText: String, updatedAttributes: [MessageAttribute], updatedMedia: [Media], mediaBox: MediaBox, cachedPeerData: CachedPeerData?) -> RGEditHistoryEntry? {
 +    let previousEntities = previousMessage.textEntitiesAttribute?.entities ?? []
 +    let previousEditDate = (previousMessage.attributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute)?.date
++    let previousRich = previousMessage.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute
++    let updatedRich = updatedAttributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute
++    let previousDisplayText = rgEditHistoryDisplayText(text: previousMessage.text, rich: previousRich)
++    let updatedDisplayText = rgEditHistoryDisplayText(text: updatedText, rich: updatedRich)
 +    let oldImage = previousMessage.media.compactMap { $0 as? TelegramMediaImage }.first
++        ?? previousRich.flatMap { ($0.fullInstantPage ?? $0.instantPage).allMedia().compactMap { $0 as? TelegramMediaImage }.first }
 +    let newImage = updatedMedia.compactMap { $0 as? TelegramMediaImage }.first
++        ?? updatedRich.flatMap { ($0.fullInstantPage ?? $0.instantPage).allMedia().compactMap { $0 as? TelegramMediaImage }.first }
 +    let spoilerChanged = previousMessage.attributes.contains { $0 is MediaSpoilerMessageAttribute } != updatedAttributes.contains { $0 is MediaSpoilerMessageAttribute }
 +    let imageChanged = oldImage?.imageId != newImage?.imageId || (oldImage != nil && spoilerChanged)
-+    if previousMessage.text == updatedText && !imageChanged {
++    if previousDisplayText == updatedDisplayText && !imageChanged {
 +        let updatedEntities = (updatedAttributes.first(where: { $0 is TextEntitiesMessageAttribute }) as? TextEntitiesMessageAttribute)?.entities ?? []
 +        let updatedEditDate = (updatedAttributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute)?.date
-+        guard previousEntities != updatedEntities, let updatedEditDate, updatedEditDate > (previousEditDate ?? 0) else {
++        let richChanged = (previousRich == nil) != (updatedRich == nil)
++            || previousRich?.instantPage.blocks != updatedRich?.instantPage.blocks
++            || previousRich?.fullInstantPage?.blocks != updatedRich?.fullInstantPage?.blocks
++        guard (previousEntities != updatedEntities || richChanged), let updatedEditDate, updatedEditDate > (previousEditDate ?? 0) else {
 +            return nil
 +        }
 +    }
 +    let privateCopyProtected = (cachedPeerData as? CachedUserData).map { $0.flags.contains(.copyProtectionEnabled) || $0.flags.contains(.myCopyProtectionEnabled) } ?? false
 +    let retainImage = previousMessage.id.peerId.namespace != Namespaces.Peer.SecretChat && !previousMessage.containsSecretMedia && !previousMessage.isCopyProtected() && !privateCopyProtected
 +    let image = retainImage ? oldImage : nil
-+    return RGEditHistoryEntry(text: previousMessage.text, entities: previousEntities, date: previousEditDate ?? previousMessage.timestamp, image: image, imageData: image.flatMap { rgEditHistoryCachedImageData(image: $0, mediaBox: mediaBox) }, imageHasSpoiler: previousMessage.attributes.contains { $0 is MediaSpoilerMessageAttribute })
++    return RGEditHistoryEntry(text: previousDisplayText, entities: previousRich == nil ? previousEntities : [], date: previousEditDate ?? previousMessage.timestamp, image: image, imageData: image.flatMap { rgEditHistoryCachedImageData(image: $0, mediaBox: mediaBox) }, imageHasSpoiler: previousMessage.attributes.contains { $0 is MediaSpoilerMessageAttribute })
 +}
 +
 +public func rgEditHistoryCachedImageData(image: TelegramMediaImage, mediaBox: MediaBox) -> Data? {
@@ -4607,15 +5536,15 @@ index 0000000000000000000000000000000000000000..db8e9e633e9bab59c621dd59afc38893
 +#endif
 diff --git a/submodules/TelegramCore/Sources/Utils/RGLocalPinnedChats.swift b/submodules/TelegramCore/Sources/Utils/RGLocalPinnedChats.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..81ba1384302111e77d0ecee9eecc23bce595c014
+index 0000000..5357572
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/Utils/RGLocalPinnedChats.swift
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,150 @@
 +import Foundation
 +import Postbox
 +
 +
-+private func rgIsCloudPinnedItem(_ itemId: PinnedItemId) -> Bool {
++func rgIsCloudPinnedItem(_ itemId: PinnedItemId) -> Bool {
 +    switch itemId {
 +    case let .peer(peerId):
 +        return peerId.namespace != Namespaces.Peer.SecretChat
@@ -4728,13 +5657,25 @@ index 0000000000000000000000000000000000000000..81ba1384302111e77d0ecee9eecc23bc
 +    }
 +}
 +
++func rgRemoveLocalOverflowPinnedItem(transaction: Transaction, itemId: PinnedItemId, accountPeerId: PeerId, groupId: PeerGroupId) {
++    let existing = rgLocalOverflowPinnedOrder(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId)
++    let filtered = existing.filter { $0 != itemId }
++    if filtered.count != existing.count {
++        rgSetLocalOverflowPinnedItemIds(transaction: transaction, filtered, accountPeerId: accountPeerId, groupId: groupId)
++    }
++}
++
 +func rgSetServerPinnedItemIds(transaction: Transaction, accountPeerId: PeerId, groupId: PeerGroupId, itemIds: [PinnedItemId], restoringState: Bool = false) {
 +    let previousOrder = transaction.getPinnedItemIds(groupId: groupId)
++    let placement = RegramChatListPlacement.read(transaction)
 +    let overflow = rgLocalOverflowPinnedOrder(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId).filter { itemId in
 +        switch itemId {
 +        case let .peer(peerId):
-+            guard transaction.getPeer(peerId) != nil else { return false }
++            guard transaction.getPeer(peerId) != nil, !shouldExcludePeerFromChatList(transaction: transaction, peerId: peerId) else { return false }
 +            let currentGroup = transaction.getPeerChatListInclusion(peerId).groupId
++            if let protectedGroup = placement.protectedGroup(peerId: peerId, currentGroup: currentGroup), protectedGroup != groupId {
++                return false
++            }
 +            return currentGroup == groupId || (restoringState && currentGroup == nil)
 +        }
 +    }
@@ -4751,10 +5692,10 @@ index 0000000000000000000000000000000000000000..81ba1384302111e77d0ecee9eecc23bc
 +}
 diff --git a/submodules/TelegramCore/Sources/Utils/RegramLocalPremium.swift b/submodules/TelegramCore/Sources/Utils/RegramLocalPremium.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..f6227cc0d5d20bac0b6174fcdb573a65d66522c0
+index 0000000..15b366d
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/Utils/RegramLocalPremium.swift
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,48 @@
 +#if os(macOS)
 +import Foundation
 +import Postbox
@@ -4779,9 +5720,16 @@ index 0000000000000000000000000000000000000000..f6227cc0d5d20bac0b6174fcdb573a65
 +public func rgStoreLocalPremiumEmojiStatus(peerId: PeerId, status: PeerEmojiStatus?) {
 +    guard rgIsLocalPremiumPeerId(peerId) else { return }
 +    RegramPreferences.shared.update(accountId: peerId.toInt64()) { settings in
-+        var values: [String: String] = [:]
++        var values: [String: String]
++        if case let .dictionary(existing) = settings["localPremiumEmojiStatus"] {
++            values = existing
++        } else {
++            values = [:]
++        }
 +        if let status, let data = try? JSONEncoder().encode(status), let encoded = String(data: data, encoding: .utf8) {
 +            values[String(peerId.toInt64())] = encoded
++        } else {
++            values.removeValue(forKey: String(peerId.toInt64()))
 +        }
 +        settings["localPremiumEmojiStatus"] = .dictionary(values)
 +    }
@@ -4798,7 +5746,7 @@ index 0000000000000000000000000000000000000000..f6227cc0d5d20bac0b6174fcdb573a65
 +#endif
 diff --git a/submodules/TelegramCore/Tests/RegramPortTests.swift b/submodules/TelegramCore/Tests/RegramPortTests.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..bbd3e9f625114d726aff9709ea224269b8de95f1
+index 0000000..bbd3e9f
 --- /dev/null
 +++ b/submodules/TelegramCore/Tests/RegramPortTests.swift
 @@ -0,0 +1,115 @@
@@ -4918,10 +5866,10 @@ index 0000000000000000000000000000000000000000..bbd3e9f625114d726aff9709ea224269
 +    }
 +}
 diff --git a/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift b/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift
-index d9cc47c895ea1e79bcb78f21195be34fd0861feb..e9d3ba319d5f294c4e2d0598c952540934bba492 100644
+index d9cc47c..a917d63 100644
 --- a/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift
 +++ b/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift
-@@ -31,6 +31,17 @@ final class ServerMessageMergeTests: XCTestCase {
+@@ -31,6 +31,35 @@ final class ServerMessageMergeTests: XCTestCase {
          XCTAssertFalse(merged.attributes.contains(where: { $0 is TranslationMessageAttribute }))
      }
  
@@ -4933,6 +5881,24 @@ index d9cc47c895ea1e79bcb78f21195be34fd0861feb..e9d3ba319d5f294c4e2d0598c9525409
 +        XCTAssertEqual(refreshed.text, "Hello")
 +        XCTAssertEqual(refreshed.attributes.compactMap { $0 as? RegramTranslationMessageAttribute }.first?.quickToLang, "de")
 +        let edited = mergedServerMessageUpdate(previous: previous, updated: self.fromServer(text: "New text", media: []))
++        XCTAssertFalse(edited.attributes.contains { $0 is RegramTranslationMessageAttribute })
++    }
++
++    func testRichTranslationIsDroppedWhenRichBlocksChange() {
++        let pageA = InstantPage(blocks: [.paragraph(.plain("Original"))], media: [:], isComplete: true, rtl: false, url: "", views: nil)
++        let pageB = InstantPage(blocks: [.paragraph(.plain("Edited"))], media: [:], isComplete: true, rtl: false, url: "", views: nil)
++        let richA = RichTextMessageAttribute(instantPage: pageA, fullInstantPage: nil)
++        let richB = RichTextMessageAttribute(instantPage: pageB, fullInstantPage: nil)
++        let translation = TranslationMessageAttribute(text: "", entities: [], toLang: "de", instantPage: InstantPage(blocks: [.paragraph(.plain("Ursprünglich"))], media: [:], isComplete: true, rtl: false, url: "", views: nil))
++        let quick = RegramTranslationMessageAttribute(configuration: "fixture", quickToLang: "de")
++        let previous = self.stored(text: "", attributes: [richA, translation, quick], media: [])
++        let sameServer = self.fromServer(text: "", media: []).withUpdatedAttributes([richA])
++        let refreshed = mergedServerMessageUpdate(previous: previous, updated: sameServer)
++        XCTAssertTrue(refreshed.attributes.contains { $0 is TranslationMessageAttribute })
++        XCTAssertTrue(refreshed.attributes.contains { $0 is RegramTranslationMessageAttribute })
++        let editedServer = self.fromServer(text: "", media: []).withUpdatedAttributes([richB])
++        let edited = mergedServerMessageUpdate(previous: previous, updated: editedServer)
++        XCTAssertFalse(edited.attributes.contains { $0 is TranslationMessageAttribute })
 +        XCTAssertFalse(edited.attributes.contains { $0 is RegramTranslationMessageAttribute })
 +    }
 +

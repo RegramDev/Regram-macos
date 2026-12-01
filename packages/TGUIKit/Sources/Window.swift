@@ -1165,6 +1165,9 @@ open class Window: NSWindow {
     }
 
     private var isInTitlebarDoubleClickZoom: Bool {
+        guard let application = NSApp, let event = application.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp, event.clickCount >= 2 else {
+            return false
+        }
         for symbol in Thread.callStackSymbols {
             if symbol.contains("_zoomToScreen") || symbol.contains("_handlePossibleDoubleClickForEvent") {
                 return true

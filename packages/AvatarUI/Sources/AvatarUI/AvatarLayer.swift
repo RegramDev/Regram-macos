@@ -215,16 +215,16 @@ final class AvatarImageRenderer {
                 switch state {
                 case let .PeerAvatar(peer, letters, representation, nameColor, message, size, isForum, cornerRadius):
                     _disableForum = !isForum
+                    updatedSize = size ?? host.avatarHostSize
                     if let peer = peer as? TelegramUser, peer.firstName == nil && peer.lastName == nil {
                         photo = nil
-                        self.setState(account: account, state: .Empty)
                         let icon = theme.icons.deletedAccount
-                        self.setSignal(generateEmptyPhoto(updatedSize, type: .icon(colors: theme.colors.peerColors(Int(peer.id.id._internalGetInt64Value() % 7)), icon: icon, iconSize: icon.backingSize.aspectFitted(NSMakeSize(min(50, updatedSize.width - 20), min(updatedSize.height - 20, 50))), cornerRadius: nil), bubble: peer.isMonoForum) |> map {($0, false)})
+                        let maxDim = NSMakeSize(max(8, min(50, updatedSize.width - 20)), max(8, min(50, updatedSize.height - 20)))
+                        self.setSignal(generateEmptyPhoto(updatedSize, type: .icon(colors: theme.colors.peerColors(Int(peer.id.id._internalGetInt64Value() % 7)), icon: icon, iconSize: icon.backingSize.aspectFitted(maxDim), cornerRadius: nil), bubble: peer.isMonoForum) |> map {($0, false)}, force: false)
                         return
                     } else {
                         photo = .peer(peer, representation, nameColor, letters, message, cornerRadius)
                     }
-                    updatedSize = size ?? host.avatarHostSize
                 case .Empty:
                     photo = nil
                     _disableForum = disableForum
@@ -243,7 +243,20 @@ final class AvatarImageRenderer {
             }
         } else {
             self.state = .Empty
+            self.disposable.set(nil)
+            self.imageContents = nil
+            self.contentScale = 0
+            self.displaySuspended = false
         }
+    }
+
+    func handleSizeChanged() {
+        layoutCommunityLayers()
+        guard let host, host.avatarHostSize.width > 0, host.avatarHostSize.height > 0, self.state != .Empty else {
+            return
+        }
+        contentScale = 0
+        updateBacking()
     }
 
     func setSignal(_ signal: Signal<(CGImage?, Bool), NoError>, force: Bool = true) {
@@ -253,6 +266,7 @@ final class AvatarImageRenderer {
         }
         self.disposable.set((signal |> deliverOnMainQueue).start(next: { [weak self] image, animated in
             if let strongSelf = self {
+                strongSelf.displaySuspended = false
                 strongSelf.imageContents = image
                 if animated {
                     strongSelf.host?.avatarHostLayer?.animateContents()
@@ -350,7 +364,7 @@ open class AvatarControl: NSView, AvatarImageRenderHost {
             let updateImage = !value.size.equalTo(super.frame.size)
             super.frame = value
             if updateImage {
-                renderer.layoutCommunityLayers()
+                renderer.handleSizeChanged()
             }
             if updateImage && !renderer.displaySuspended {
                 self.needsDisplay = true

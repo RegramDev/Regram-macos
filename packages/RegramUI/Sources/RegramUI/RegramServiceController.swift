@@ -69,7 +69,28 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
     let promise = ValuePromise(initial, ignoreRepeated: true)
     let request = MetaDisposable()
     var requestGeneration = UUID()
+    let credentialQueue = Queue(name: "regram.credentials.save")
+    let credentialSaveTimer = MetaDisposable()
+    let pendingAPIKey = Atomic<String?>(value: nil)
     var credentialSaveFailed = false
+
+    func flushAPIKey() {
+        credentialSaveTimer.set(nil)
+        guard let value = pendingAPIKey.swap(nil) else { return }
+        credentialQueue.async {
+            do {
+                try RegramCredentials.shared.write(value, purpose: purpose.credentialPurpose)
+                Queue.mainQueue().async { credentialSaveFailed = false }
+            } catch {
+                Queue.mainQueue().async {
+                    if !credentialSaveFailed {
+                        alert(for: context.window, header: regramString(purpose == .transcription ? "RG.STTSaveFailed" : "LLMTranslation.Title"), info: purpose == .transcription ? regramServiceErrorDescription(error) : regramString("LLMTranslation.KeySaveFailed"))
+                    }
+                    credentialSaveFailed = true
+                }
+            }
+        }
+    }
 
     func update(_ transform: (inout ServiceDraft) -> Void, persist: Bool = false) {
         let before = state.with { $0 }
@@ -88,13 +109,10 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
         }
         if persist {
             if before.fields["APIKey"] != next.fields["APIKey"] {
-                do {
-                    try RegramCredentials.shared.write(next.fields["APIKey"] ?? "", purpose: purpose.credentialPurpose)
-                    credentialSaveFailed = false
-                } catch {
-                    if !credentialSaveFailed { alert(for: context.window, header: regramString(purpose == .transcription ? "RG.STTSaveFailed" : "LLMTranslation.Title"), info: purpose == .transcription ? regramServiceErrorDescription(error) : regramString("LLMTranslation.KeySaveFailed")) }
-                    credentialSaveFailed = true
-                }
+                _ = pendingAPIKey.swap(next.fields["APIKey"] ?? "")
+                credentialSaveTimer.set((Signal<Void, NoError>.single(()) |> delay(0.35, queue: Queue.mainQueue())).start(next: {
+                    flushAPIKey()
+                }))
             }
             RegramPreferences.shared.update(accountId: accountId) { value in
                 var configurationChanged = false
@@ -287,9 +305,9 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
         }, persist: true)
         return .fail(.none)
     }, removeAfterDisappear: false, hasDone: false, identifier: "regram." + page)
-    controller.afterDisappear = { cancel() }
-    controller.willDisappear = { _ in cancel() }
-    controller.onDeinit = { request.dispose() }
+    controller.afterDisappear = { flushAPIKey(); cancel() }
+    controller.willDisappear = { _ in flushAPIKey(); cancel() }
+    controller.onDeinit = { flushAPIKey(); credentialSaveTimer.dispose(); request.dispose() }
     regramFocusSettings(controller, page: page, item: focusSetting)
     return controller
 }

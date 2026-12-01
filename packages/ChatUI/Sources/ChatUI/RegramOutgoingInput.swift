@@ -6,9 +6,9 @@ import InputView
 import RegramCore
 
 private func regramPanguInput(_ input: ChatTextInputState) -> ChatTextInputState {
-    let protected = input.messageTextEntities().compactMap { entity -> Range<Int>? in
+    let protected = input.messageTextEntities([.Links, .Mentions, .Hashtags, .Commands]).compactMap { entity -> Range<Int>? in
         switch entity.type {
-        case .Code, .Pre, .TextUrl, .TextMention, .Mention, .CustomEmoji, .BlockQuote, .FormattedDate: return entity.range
+        case .Code, .Pre, .Url, .Email, .TextUrl, .TextMention, .Mention, .Hashtag, .BotCommand, .CustomEmoji, .BlockQuote, .FormattedDate: return entity.range
         default: return nil
         }
     }

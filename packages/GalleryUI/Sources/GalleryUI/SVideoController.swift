@@ -790,6 +790,7 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
                 
                 fullScreenRestoreState = (rect: view.frame, view: view.superview!)
                 fullScreenWindow = Window(contentRect: NSMakeRect(view.frame.minX, screen.frame.height - view.frame.maxY, view.frame.width, view.frame.height), styleMask: [.fullSizeContentView, .borderless], backing: .buffered, defer: true, screen: screen)
+                fullScreenWindow?.isReleasedWhenClosed = false
                 
                 setHandlersOn(window: fullScreenWindow!)
                 window?.removeAllHandlers(for: self)

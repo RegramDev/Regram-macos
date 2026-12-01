@@ -1034,12 +1034,14 @@ class MainViewController: TelegramGenericViewController<MainController_View> {
     }
 
     func showPreferences() {
-        if self.context.layout != .minimisize {
-            if self.context.layout == .single {
-                self.navigationController?.close()
-            }
-            self.tabController.select(index:settingsIndex)
+        if context.layout == .minimisize {
+            context.bindings.needFullsize()
         }
+        guard context.layout != .minimisize else { return }
+        if context.layout == .single {
+            navigationController?.close()
+        }
+        tabController.select(index: settingsIndex)
     }
 
     func showCalls() {

@@ -447,6 +447,7 @@ public class ChatPollItem: ChatRowItem {
 
         self.attachedMedia = poll.attachedMedia
 
+        let isCopyProtected = !regramCanSaveMessage(object.message!, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
         if let map = poll.attachedMedia as? TelegramMediaMap {
             let resource = MapSnapshotMediaResource(latitude: map.latitude, longitude: map.longitude, width: 320 * 2, height: 120 * 2, zoom: 15)
             self.mediaParameters = ChatMediaMapLayoutParameters(map: map, resource: resource, presentation: .make(for: object.message!, account: context.account, renderType: object.renderType, theme: theme), automaticDownload: true, execute: { [weak self] in
@@ -455,7 +456,7 @@ public class ChatPollItem: ChatRowItem {
             })
         } else if let file = poll.attachedMedia as? TelegramMediaFile, !file.isVideo {
             let presentation: ChatMediaPresentation = .make(for: object.message!, account: context.account, renderType: object.renderType, theme: theme)
-            self.mediaParameters = ChatMediaLayoutParameters.layout(for: file, isWebpage: false, chatInteraction: chatInteraction, presentation: presentation, automaticDownload: downloadSettings.isDownloable(object.message!), isIncoming: object.message!.isIncoming(context.account, object.renderType == .bubble), isFile: true, autoplayMedia: object.autoplayMedia, isChatRelated: true, isCopyProtected: object.message!.isCopyProtected(cachedData: chatInteraction.presentation.cachedData))
+            self.mediaParameters = ChatMediaLayoutParameters.layout(for: file, isWebpage: false, chatInteraction: chatInteraction, presentation: presentation, automaticDownload: downloadSettings.isDownloable(object.message!), isIncoming: object.message!.isIncoming(context.account, object.renderType == .bubble), isFile: true, autoplayMedia: object.autoplayMedia, isChatRelated: true, isCopyProtected: isCopyProtected)
         } else if let media = poll.attachedMedia {
             self.mediaParameters = ChatMediaGalleryParameters(showMedia: { [weak self] message in
                 guard let self = self else { return }
@@ -463,6 +464,15 @@ public class ChatPollItem: ChatRowItem {
                     self.openGallery(firstIndex: idx)
                 }
             }, isWebpage: false, presentation: .make(for: object.message!, account: context.account, renderType: object.renderType, theme: theme), media: media, automaticDownload: true)
+        }
+        self.mediaParameters?.isProtected = isCopyProtected
+        self.mediaParameters?.cancelOperation = { [weak context] message, media in
+            guard let context else { return }
+            if let file = media as? TelegramMediaFile {
+                messageMediaFileCancelInteractiveFetch(context: context, messageId: message.id, file: file)
+            } else if let image = media as? TelegramMediaImage {
+                chatMessagePhotoCancelInteractiveFetch(account: context.account, photo: image)
+            }
         }
         self.mediaParameters?.bubbleCorners = { [weak self] in
             guard let self else {
@@ -476,10 +486,11 @@ public class ChatPollItem: ChatRowItem {
             let image = solution.media as? TelegramMediaImage
             let file = solution.media as? TelegramMediaFile
             let fakeContent = TelegramMediaWebpageLoadedContent(url: "", displayUrl: "", hash: 0, type: nil, websiteName: strings().chatPollExplanation, title: nil, text: solution.text, embedUrl: nil, embedType: nil, embedSize: nil, duration: nil, author: nil, isMediaLargeByDefault: nil, imageIsVideoCover: false, image: image, file: file, story: nil, attributes: [], instantPage: nil)
+            let mayCopySolutionText = regramCanCopyMessageText(object.message!, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
             if file != nil || image != nil {
-                self.explanationLayout = WPMediaLayout(with: fakeContent, context: context, chatInteraction: chatInteraction, parent: object.message!, fontSize: theme.fontSize, presentation: wpPresentation, approximateSynchronousValue: false, downloadSettings: downloadSettings, autoplayMedia: object.autoplayMedia, theme: theme, mayCopyText: true, entities: solution.entities)
+                self.explanationLayout = WPMediaLayout(with: fakeContent, context: context, chatInteraction: chatInteraction, parent: object.message!, fontSize: theme.fontSize, presentation: wpPresentation, approximateSynchronousValue: false, downloadSettings: downloadSettings, autoplayMedia: object.autoplayMedia, theme: theme, mayCopyText: mayCopySolutionText, entities: solution.entities)
             } else {
-                self.explanationLayout = WPArticleLayout(with: fakeContent, context: context, chatInteraction: chatInteraction, parent: object.message!, fontSize: theme.fontSize, presentation: wpPresentation, approximateSynchronousValue: false, downloadSettings: downloadSettings, autoplayMedia: object.autoplayMedia, theme: theme, mayCopyText: true, entities: solution.entities)
+                self.explanationLayout = WPArticleLayout(with: fakeContent, context: context, chatInteraction: chatInteraction, parent: object.message!, fontSize: theme.fontSize, presentation: wpPresentation, approximateSynchronousValue: false, downloadSettings: downloadSettings, autoplayMedia: object.autoplayMedia, theme: theme, mayCopyText: mayCopySolutionText, entities: solution.entities)
             }
         }
 

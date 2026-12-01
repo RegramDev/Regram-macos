@@ -182,12 +182,12 @@ public extension String {
         let tokens:[String] = ["B", "KB", "MB", "GB", "TB"]
         
         if round {
-            while converted >= 1000 {
+            while converted >= 1000 && factor < tokens.count - 1 {
                 converted /= 1000
                 factor += 1
             }
         } else {
-            while converted >= 1024.0 {
+            while converted >= 1024.0 && factor < tokens.count - 1 {
                 converted /= 1024.0
                 factor += 1
             }

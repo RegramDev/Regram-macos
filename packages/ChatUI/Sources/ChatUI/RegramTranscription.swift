@@ -7,8 +7,8 @@ import SwiftSignalKit
 import RegramCore
 import RegramServices
 
-func regramCanTranscribe(_ message: Message, settings: RegramAccountSettings) -> Bool {
-    ["apple", "openAICompatible"].contains(settings["transcriptionBackend"].string) && message.id.namespace == Namespaces.Message.Cloud && message.id.peerId.namespace != Namespaces.Peer.SecretChat && !message.containsSecretMedia && !message.isCopyProtected() && !message.attributes.contains(where: { $0 is AutoclearTimeoutMessageAttribute })
+func regramCanTranscribe(_ message: Message, settings: RegramAccountSettings, cachedData: CachedPeerData? = nil) -> Bool {
+    ["apple", "openAICompatible"].contains(settings["transcriptionBackend"].string) && message.id.namespace == Namespaces.Message.Cloud && message.id.peerId.namespace != Namespaces.Peer.SecretChat && !message.containsSecretMedia && !message.isCopyProtected(cachedData: cachedData) && !message.attributes.contains(where: { $0 is AutoclearTimeoutMessageAttribute })
 }
 
 private func regramDownloadAudio(account: Account, message: Message, file: TelegramMediaFile) -> Signal<String, RGTranscriptionError> {
@@ -24,25 +24,48 @@ private func regramDownloadAudio(account: Account, message: Message, file: Teleg
     } |> timeout(90, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.download))
 }
 
+private func regramAppleLocaleIdentifier(_ language: String) -> String {
+    let trimmed = language.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "_", with: "-")
+    if trimmed.isEmpty || trimmed.lowercased() == "auto" {
+        return Locale.current.identifier
+    }
+    return trimmed
+}
+
 private func regramAppleTranscription(url: URL, language: String) -> Signal<String, RGTranscriptionError> {
     requestSpeechRecognitionPermission() |> castError(RGTranscriptionError.self) |> mapToSignal { granted in
         guard granted else { return .fail(.configuration("Speech recognition permission is required.")) }
         return Signal { subscriber in
-            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: getGTranslateLang(language))), recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
+            let identifier = regramAppleLocaleIdentifier(language)
+            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: identifier)), recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
                 subscriber.putError(.configuration("On-device speech recognition is unavailable for this language."))
                 return EmptyDisposable
             }
             let request = SFSpeechURLRecognitionRequest(url: url)
             request.requiresOnDeviceRecognition = true
             request.shouldReportPartialResults = false
+            let completed = Atomic(value: false)
             let task = recognizer.recognitionTask(with: request) { result, error in
                 if let result, result.isFinal {
+                    guard !completed.swap(true) else { return }
                     let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
                     if text.isEmpty { subscriber.putError(.noSpeech) }
                     else { subscriber.putNext(text); subscriber.putCompletion() }
-                } else if error != nil { subscriber.putError(.noSpeech) }
+                } else if let error {
+                    guard !completed.swap(true) else { return }
+                    let nsError = error as NSError
+                    if nsError.domain == "kAFAssistantErrorDomain" && [203, 1110].contains(nsError.code) {
+                        subscriber.putError(.noSpeech)
+                    } else {
+                        subscriber.putError(.network(error.localizedDescription))
+                    }
+                }
             }
-            return ActionDisposable { task.cancel(); withExtendedLifetime(recognizer) {} }
+            return ActionDisposable {
+                _ = completed.swap(true)
+                task.cancel()
+                withExtendedLifetime(recognizer) {}
+            }
         }
     }
 }
@@ -96,7 +119,8 @@ private func regramPerformTranscription(account: Account, message: Message, sett
     return regramDownloadAudio(account: account, message: message, file: file)
     |> mapToSignal { path in rgPrepareTranscriptionAudio(path: path) }
     |> mapToSignal { audio -> Signal<String, RGTranscriptionError> in
-        let recognition = configuration.map { RGOpenAITranscriptionProvider.transcribe(configuration: $0, audioURL: audio.url) } ?? regramAppleTranscription(url: audio.url, language: language)
+        let appleLanguage = settings["sttLanguage"].string.isEmpty ? language : settings["sttLanguage"].string
+        let recognition = configuration.map { RGOpenAITranscriptionProvider.transcribe(configuration: $0, audioURL: audio.url) } ?? regramAppleTranscription(url: audio.url, language: appleLanguage)
         return recognition |> afterDisposed { withExtendedLifetime(audio) {} }
     }
     |> timeout(180, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.timeout))

@@ -5,13 +5,48 @@ import SwiftSignalKit
 public enum RegramBranding {
     public static let didChange = Notification.Name("Regram.NativeAppIcon.DidChange")
     static let telegramIconName = "AppIcon"
-    public static let defaultIcon = "RGCatOrange"
-    public static let icons = [defaultIcon, "RGCatCalico", "RGCatSiamese", "RGCatTuxedo", "RGConversation", "RGAzure", "RGIris", "RGMint", "RGGathering", "RGAmber", "RGNebula", "RGJade", "RGSilver", "RGClassic", telegramIconName]
+    public static let defaultIcon = "RGCatFluffyMint"
+    public static let icons = [
+        defaultIcon,
+        "RGCatFluffySky",
+        "RGCatFluffyNight",
+        "RGCatSitOrange",
+        "RGCatSitSilver",
+        "RGCatSitBlack",
+        "RGCatSitCalico",
+        "RGCatSitMidnight",
+        "RGCatLoafCalico",
+        "RGCatLoafSiamese",
+        "RGCatLoafWhite",
+        "RGCatLoafOrange",
+        "RGCatLoafBlack",
+        "RGCatOrange",
+        "RGCatCalico",
+        "RGCatSiamese",
+        "RGCatTuxedo",
+        "RGConversation",
+        "RGAzure",
+        "RGIris",
+        "RGMint",
+        "RGGathering",
+        "RGAmber",
+        "RGNebula",
+        "RGJade",
+        "RGSilver",
+        "RGClassic",
+        telegramIconName
+    ]
     private static let iconKey = "RegramNativeApplicationIcon"
     private static let iconCache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 4
         cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
+    private static let renderedCache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 64
+        cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
 
@@ -29,8 +64,37 @@ public enum RegramBranding {
     }
 
     public static func titleKey(_ name: String) -> String {
-        let names = [defaultIcon: "orangeTabby", "RGCatCalico": "calico", "RGCatSiamese": "siamese", "RGCatTuxedo": "tuxedo", "RGConversation": "conversation", "RGAzure": "azure", "RGIris": "iris", "RGMint": "mint", "RGGathering": "gathering", "RGAmber": "amber", "RGNebula": "nebula", "RGJade": "jade", "RGClassic": "classic", "RGSilver": "silver", telegramIconName: "telegram"]
-        return "AppIcon.Name." + (names[name] ?? "orangeTabby")
+        let names = [
+            defaultIcon: "fluffyGingerMint",
+            "RGCatFluffySky": "fluffyGingerSky",
+            "RGCatFluffyNight": "fluffyGingerNight",
+            "RGCatSitOrange": "sitOrange",
+            "RGCatSitSilver": "sitSilver",
+            "RGCatSitBlack": "sitBlack",
+            "RGCatSitCalico": "sitCalico",
+            "RGCatSitMidnight": "sitMidnight",
+            "RGCatLoafCalico": "loafCalico",
+            "RGCatLoafSiamese": "loafSiamese",
+            "RGCatLoafWhite": "loafWhite",
+            "RGCatLoafOrange": "loafOrange",
+            "RGCatLoafBlack": "loafBlack",
+            "RGCatOrange": "orangeTabby",
+            "RGCatCalico": "calico",
+            "RGCatSiamese": "siamese",
+            "RGCatTuxedo": "tuxedo",
+            "RGConversation": "conversation",
+            "RGAzure": "azure",
+            "RGIris": "iris",
+            "RGMint": "mint",
+            "RGGathering": "gathering",
+            "RGAmber": "amber",
+            "RGNebula": "nebula",
+            "RGJade": "jade",
+            "RGClassic": "classic",
+            "RGSilver": "silver",
+            telegramIconName: "telegram"
+        ]
+        return "AppIcon.Name." + (names[name] ?? "fluffyGingerMint")
     }
 
     public static func image(_ name: String, dark: Bool) -> NSImage? {
@@ -38,19 +102,32 @@ public enum RegramBranding {
         if name == telegramIconName {
             return Bundle.main.image(forResource: name)
         }
-        let filename = name == "RGSilver" ? name : name + (dark ? "-dark" : "-light")
         let suffix = name == "RGSilver" ? "jpg" : "png"
-        guard let url = Bundle.module.url(forResource: filename, withExtension: suffix, subdirectory: "Branding") ?? Bundle.module.url(forResource: filename, withExtension: suffix) else { return nil }
-        return NSImage(contentsOf: url)
+        let candidates = name == "RGSilver" ? [name] : [name + (dark ? "-dark" : "-light"), name]
+        for filename in candidates {
+            if let url = Bundle.module.url(forResource: filename, withExtension: suffix, subdirectory: "Branding") ?? Bundle.module.url(forResource: filename, withExtension: suffix) {
+                return NSImage(contentsOf: url)
+            }
+        }
+        return nil
     }
 
     public static func renderedIcon(_ name: String, dark: Bool, pixelSize: Int) -> CGImage? {
+        let key = "\(name):\(dark ? "d" : "l"):\(pixelSize)" as NSString
+        if let cached = renderedCache.object(forKey: key) { return cached }
+        let rendered: CGImage?
         if name == telegramIconName {
             var rect = CGRect(x: 0, y: 0, width: pixelSize, height: pixelSize)
-            return image(name, dark: dark)?.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+            rendered = image(name, dark: dark)?.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+        } else if let image = image(name, dark: dark), let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            rendered = RegramApplicationIconRenderer.render(source, pixelSize: pixelSize)
+        } else {
+            rendered = nil
         }
-        guard let image = image(name, dark: dark), let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        return RegramApplicationIconRenderer.render(source, pixelSize: pixelSize)
+        if let rendered {
+            renderedCache.setObject(rendered, forKey: key, cost: max(1, pixelSize * pixelSize * 4))
+        }
+        return rendered
     }
 
     public static func applicationIcon(_ name: String, dark: Bool) -> NSImage? {

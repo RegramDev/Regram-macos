@@ -154,4 +154,12 @@ final class RegramFontTests: XCTestCase {
         let attributes = CTRunGetAttributes(run) as NSDictionary
         return try XCTUnwrap(attributes[kCTFontAttributeName] as? NSFont) as CTFont
     }
+
+    func testUnzipPatternEscapesBracketedFontMemberNames() {
+        XCTAssertEqual(
+            RegramFontStore.escapedUnzipPattern("GoogleSans/GoogleSans[GRAD,opsz,wght].ttf"),
+            "GoogleSans/GoogleSans[[]GRAD,opsz,wght].ttf"
+        )
+        XCTAssertEqual(RegramFontStore.escapedUnzipPattern("a*b?c.ttf"), "a[*]b[?]c.ttf")
+    }
 }

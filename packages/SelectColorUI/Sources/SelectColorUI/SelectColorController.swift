@@ -1779,22 +1779,30 @@ public func SelectColorController(context: any AccountContextProtocol, peer: Pee
     let giftsSignal = context.engine.payments.cachedStarGifts()
     let peerSignal = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peer.id))
     
-    actionsDisposable.add(combineLatest(peerSignal, giftsSignal, regramLocalAppearanceState(context: context)).start(next: { peer, gifts, local in
-        let peer = peer.map { regramLocalAppearancePeer(context: context, peer: $0, localState: local) }
+    let localAppearanceSignal: Signal<RGLocalGiftsState, NoError> = isLocalAccount ? regramLocalAppearanceState(context: context) : .single(RGLocalGiftsState())
+    var didApplyInitialPeer = false
+    actionsDisposable.add(combineLatest(peerSignal, giftsSignal, localAppearanceSignal).start(next: { peer, gifts, local in
+        let peer = peer.map { isLocalAccount ? regramLocalAppearancePeer(context: context, peer: $0, localState: local) : $0 }
+        let applySelection = !didApplyInitialPeer && peer != nil
+        if applySelection {
+            didApplyInitialPeer = true
+        }
         updateState { current in
             var current = current
             if let peer {
                 current.peer = peer
-                current.emojiStatus = peer.emojiStatus
-                switch peer.emojiStatus?.content {
-                case let .starGift(_, _, _, _, _, innerColor, _, _, _):
-                    current.selected_profile = .preset(.other(innerColor))
-                default:
-                    current.selected_profile = peer.profileColor.flatMap { .preset($0) }
+                if applySelection {
+                    current.emojiStatus = peer.emojiStatus
+                    switch peer.emojiStatus?.content {
+                    case let .starGift(_, _, _, _, _, innerColor, _, _, _):
+                        current.selected_profile = .preset(.other(innerColor))
+                    default:
+                        current.selected_profile = peer.profileColor.flatMap { .preset($0) }
+                    }
+                    current.selected = peer.nameColor
+                    current.backgroundEmojiId_profile = peer.profileBackgroundEmojiId
+                    current.backgroundEmojiId = peer.backgroundEmojiId
                 }
-                current.selected = peer.nameColor
-                current.backgroundEmojiId_profile = peer.profileBackgroundEmojiId
-                current.backgroundEmojiId = peer.backgroundEmojiId
                 
                 current.collections = gifts?.compactMap { $0.generic }.filter { $0.title != nil }.map { .collection(value: $0) } ?? []
             }

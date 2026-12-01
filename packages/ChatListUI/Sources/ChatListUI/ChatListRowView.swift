@@ -379,7 +379,7 @@ public final class ChatListTopicNameAndTextLayout {
             let perSymbol = titleSize.width / CGFloat(title.length)
             let maxCount = (width - 10) / perSymbol
             
-            _ = attr.append(string: title.prefixWithDots(Int(maxCount - 3)), color: theme.colors.text, font: .normal(.text))
+            _ = attr.append(string: title.prefixWithDots(max(0, Int(maxCount - 3))), color: theme.colors.text, font: .normal(.text))
             
             let range = attr.string.nsstring.range(of: clown)
             if range.location != NSNotFound {

@@ -131,12 +131,18 @@ public func RegramRuleController(context: any AccountContextProtocol, rule: RGMe
         var result = rule
         result.pattern = (data[identifier]?.stringValue ?? rule.pattern).trimmingCharacters(in: .whitespacesAndNewlines)
         guard result.isValid else { return .fail(.fields([identifier: .shake])) }
+        var duplicate = false
         RegramPreferences.shared.update(accountId: context.peerId.toInt64()) { settings in
             var rules = settings.filterRules
-            guard !rules.contains(where: { $0.id != rule.id && $0.hasSameDefinition(as: result) }), let index = rules.firstIndex(where: { $0.id == rule.id }) else { return }
+            if rules.contains(where: { $0.id != rule.id && $0.hasSameDefinition(as: result) }) {
+                duplicate = true
+                return
+            }
+            guard let index = rules.firstIndex(where: { $0.id == rule.id }) else { return }
             rules[index].pattern = result.pattern
             settings.filterRules = rules
         }
+        if duplicate { return .fail(.fields([identifier: .shake])) }
         return .success(.navigationBack)
     }, identifier: "regram.messageFilter.rule")
 }

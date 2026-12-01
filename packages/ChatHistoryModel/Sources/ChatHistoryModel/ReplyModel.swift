@@ -71,7 +71,7 @@ public class ReplyModel: ChatAccessoryModel {
             make(with: initial, display: false)
             nodeReady.set(combineLatest(messageViewSignal, session.changes(for: scope.scope), preferences) |> deliverOnMainQueue
             |> map { message, _, _ -> Message? in
-                guard let message else { return nil }
+                guard let message = message ?? replyMessage else { return nil }
                 scope.prepare([message], accountPeerId: accountPeerId)
                 return session.replyPreview(message, accountPeerId: accountPeerId, scope: scope.scope)
             }
@@ -226,17 +226,20 @@ public class ReplyModel: ChatAccessoryModel {
                 
                 
                 if let updateImageSignal = updateImageSignal {
-                    
-                    imageHost.setAccessoryCachedSignal(cachedMedia(media: updatedMedia, arguments: arguments, scale: System.backingScale))
-
+                    let bypassSharedCache = message.isMediaSpoilered
+                    if !bypassSharedCache {
+                        imageHost.setAccessoryCachedSignal(cachedMedia(media: updatedMedia, arguments: arguments, scale: view.accessoryScale))
+                    } else {
+                        imageHost.setAccessoryCachedSignal(.single(nil))
+                    }
                     
                     imageHost.setAccessorySignal(updateImageSignal, cacheImage: { [weak updatedMedia] result in
-                        if let updatedMedia = updatedMedia {
-                            cacheMedia(result, media: updatedMedia, arguments: arguments, scale: System.backingScale)
+                        if !bypassSharedCache, let updatedMedia = updatedMedia {
+                            cacheMedia(result, media: updatedMedia, arguments: arguments, scale: view.accessoryScale)
                         }
                     })
                     
-                    if let media = updatedMedia as? TelegramMediaImage {
+                    if self.autodownload, !message.isMediaSpoilered, let media = updatedMedia as? TelegramMediaImage {
                         self.fetchDisposable.set(chatMessagePhotoInteractiveFetched(account: self.context.account, imageReference: ImageMediaReference.message(message: MessageReference(message), media: media)).start())
                     }
                     
@@ -315,8 +318,13 @@ public class ReplyModel: ChatAccessoryModel {
             var resetEntities: Bool = true
             
             var text: NSAttributedString
-            if let translate = self.translate, let translateText = message.translationAttribute(toLang: translate.toLang)?.text  {
-                text = .initialize(string: translateText, color: theme.colors.text, font: .normal(.text))
+            if let translate = self.translate, let attr = message.translationAttribute(toLang: translate.toLang) {
+                let translateText = attr.instantPage.map(regramRichPlainText) ?? attr.text
+                if !translateText.isEmpty {
+                    text = .initialize(string: translateText, color: theme.colors.text, font: .normal(.text))
+                } else {
+                    text = chatListText(account: context.account, for: message, isPremium: context.isPremium, isReplied: true, innerSubject: self.innerSubject ?? parent?.replyAttribute?.innerSubject)
+                }
             } else {
                 if let quote = quote {
                     let quoteText = messageReplyQuoteText(quote)

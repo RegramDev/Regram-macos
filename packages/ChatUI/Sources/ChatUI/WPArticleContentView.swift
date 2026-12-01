@@ -329,6 +329,8 @@ public class WPArticleContentView: WPContentView {
                 }
             } else if layout.isTheme, let file = layout.content.file {
                 fetchDisposable.set(fetchedMediaResource(mediaBox: mediaBox, userLocation: .peer(layout.parent.id.peerId), userContentType: .other, reference: MediaResourceReference.wallpaper(wallpaper: layout.wallpaperReference, resource: file.resource)).start())
+            } else if let file = layout.content.file {
+                fetchDisposable.set(fetchedMediaResource(mediaBox: mediaBox, userLocation: .peer(layout.parent.id.peerId), userContentType: .file, reference: FileMediaReference.webPage(webPage: WebpageReference(layout.webPage), media: file).resourceReference(file.resource)).start())
             }
         }
     }
@@ -339,7 +341,7 @@ public class WPArticleContentView: WPContentView {
                 fileCancelInteractiveFetch(account: layout.context.account, file: file)
             } else if let image = layout.content.image {
                 chatMessagePhotoCancelInteractiveFetch(account: layout.context.account, photo: image)
-            } else if layout.isTheme, let file = layout.content.file {
+            } else if let file = layout.content.file {
                 fileCancelInteractiveFetch(account: layout.context.account, file: file)
             }
             fetchDisposable.set(nil)
@@ -388,21 +390,21 @@ public class WPArticleContentView: WPContentView {
                         groupedContents[i].removeFromSuperview()
                     }
                     groupedContents = groupedContents.subarray(with: NSMakeRange(0, layoutCount))
-                    
-                    for i in 0 ..< groupedContents.count {
-                        if !groupedContents[i].isKind(of: groupLayout.contentNode(for: i))  {
-                            let node = groupLayout.contentNode(for: i)
-                            let view = node.init(frame:NSZeroRect)
-                            replaceSubview(groupedContents[i], with: view)
-                            groupedContents[i] = view
-                        }
-                    }
                 } else if groupedContents.count < groupLayout.count {
                     let contentCount = groupedContents.count
                     for i in contentCount ..< groupLayout.count {
                         let node = groupLayout.contentNode(for: i)
                         let view = node.init(frame:NSZeroRect)
                         groupedContents.append(view)
+                    }
+                }
+                
+                for i in 0 ..< groupedContents.count {
+                    if !groupedContents[i].isKind(of: groupLayout.contentNode(for: i)) {
+                        let node = groupLayout.contentNode(for: i)
+                        let view = node.init(frame: NSZeroRect)
+                        groupedContents[i].removeFromSuperview()
+                        groupedContents[i] = view
                     }
                 }
                 
@@ -452,13 +454,14 @@ public class WPArticleContentView: WPContentView {
                     }
                 }))
             } else {
+                loadingStatusDisposable.set(nil)
                 progressIndicator?.animates = false
                 progressIndicator?.removeFromSuperview()
                 progressIndicator = nil
             }
             
             var image = layout.groupLayout == nil ? layout.content.image : nil
-            if layout.content.image == nil, let file = layout.content.file, let dimension = layout.imageSize {
+            if layout.groupLayout == nil, layout.content.image == nil, let file = layout.content.file, let dimension = layout.imageSize {
                 var representations: [TelegramMediaImageRepresentation] = []
                 representations.append(contentsOf: file.previewRepresentations)
                 representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(dimension), resource: file.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
@@ -482,9 +485,9 @@ public class WPArticleContentView: WPContentView {
                     updateImageSignal = chatWallpaper(account: layout.context.account, representations: image.representations, file: layout.content.file, webpage: layout.webPage, mode: .thumbnail, isPattern: isPattern, autoFetchFullSize: true, scale: backingScaleFactor, isBlurred: false, synchronousLoad: false)
                 } else {
                     if layout.parent.adAttribute != nil {
-                        updateImageSignal = chatWebpageSnippetPhoto(account: layout.context.account, imageReference: ImageMediaReference.message(message: MessageReference(layout.parent), media: image), scale: backingScaleFactor, small: layout.smallThumb)
+                        updateImageSignal = chatWebpageSnippetPhoto(account: layout.context.account, imageReference: ImageMediaReference.message(message: MessageReference(layout.parent), media: image), scale: backingScaleFactor, small: layout.smallThumb, autoFetchFullSize: layout.isAutoDownloable)
                     } else {
-                        updateImageSignal = chatWebpageSnippetPhoto(account: layout.context.account, imageReference: ImageMediaReference.webPage(webPage: WebpageReference(layout.webPage), media: image), scale: backingScaleFactor, small: layout.smallThumb)
+                        updateImageSignal = chatWebpageSnippetPhoto(account: layout.context.account, imageReference: ImageMediaReference.webPage(webPage: WebpageReference(layout.webPage), media: image), scale: backingScaleFactor, small: layout.smallThumb, autoFetchFullSize: layout.isAutoDownloable)
                     }
                 }
                 
@@ -585,17 +588,19 @@ public class WPArticleContentView: WPContentView {
                 
                 
                 if let arguments = layout.imageArguments, let imageView = imageView {
+                   let scale = backingScaleFactor
                    imageView.set(arguments: arguments)
-                   imageView.setSignal(signal: cachedMedia(media: image, arguments: arguments, scale: backingScaleFactor), clearInstantly: newLayout)
+                   imageView.setSignal(signal: cachedMedia(media: image, arguments: arguments, scale: scale), clearInstantly: newLayout)
                     
                     if let updateImageSignal = updateImageSignal, !imageView.isFullyLoaded {
                         imageView.setSignal(updateImageSignal, animate: true, cacheImage: { result in
-                            cacheMedia(result, media: image, arguments: arguments, scale: System.backingScale)
+                            cacheMedia(result, media: image, arguments: arguments, scale: scale)
                         })
                     }
                 }
                 
             } else if let palette = layout.content.crossplatformPalette, let wallpaper = layout.content.crossplatformWallpaper, let settings = layout.content.themeSettings {
+                statusDisposable.set(nil)
                 updateImageSignal = crossplatformPreview(accountContext: layout.context, palette: palette, wallpaper: wallpaper, mode: .thumbnail)
                 
                 
@@ -609,16 +614,18 @@ public class WPArticleContentView: WPContentView {
                 }
                 
                 if let arguments = layout.imageArguments, let imageView = imageView {
+                    let scale = backingScaleFactor
                     imageView.set(arguments: arguments)
-                    imageView.setSignal(signal: cachedMedia(media: settings, arguments: arguments, scale: backingScaleFactor), clearInstantly: newLayout)
+                    imageView.setSignal(signal: cachedMedia(media: settings, arguments: arguments, scale: scale), clearInstantly: newLayout)
                     
                     if let updateImageSignal = updateImageSignal, !imageView.isFullyLoaded {
                         imageView.setSignal(updateImageSignal, animate: true, cacheImage: { result in
-                            cacheMedia(result, media: settings, arguments: arguments, scale: System.backingScale)
+                            cacheMedia(result, media: settings, arguments: arguments, scale: scale)
                         })
                     }
                 }
             } else {
+                statusDisposable.set(nil)
                 
                 var removeImageView: Bool = true
                 var removeGradientView: Bool = true

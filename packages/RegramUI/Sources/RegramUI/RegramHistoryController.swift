@@ -41,8 +41,9 @@ public func RegramEditHistoryController(context: any AccountContextProtocol, mes
     let expectedVersion = Atomic(value: message.stableVersion)
     var photoRequests: [Int: DisposableSet] = [:]
     let currentDate = message.attributes.compactMap { ($0 as? EditedMessageAttribute)?.date }.first ?? message.timestamp
-    let currentImage = message.containsSecretMedia ? nil : message.media.compactMap { $0 as? TelegramMediaImage }.first
-    var versions = [HistoryVersion(index: history.entries.count, text: message.text, date: currentDate, current: true, original: false, image: currentImage, data: nil, spoiler: message.attributes.contains { $0 is MediaSpoilerMessageAttribute })]
+    let currentRichImage = regramRichTranslationPage(message)?.media.values.compactMap { $0._asMedia() as? TelegramMediaImage }.first
+    let currentImage = message.containsSecretMedia ? nil : (message.media.compactMap { $0 as? TelegramMediaImage }.first ?? currentRichImage)
+    var versions = [HistoryVersion(index: history.entries.count, text: regramMessageText(message), date: currentDate, current: true, original: false, image: currentImage, data: nil, spoiler: message.attributes.contains { $0 is MediaSpoilerMessageAttribute })]
     for (index, entry) in history.entries.enumerated().reversed() {
         versions.append(HistoryVersion(index: index, text: entry.text, date: entry.date, current: false, original: index == 0 && entry.date == message.timestamp, image: entry.image, data: entry.imageData, spoiler: entry.imageHasSpoiler))
     }
@@ -262,7 +263,7 @@ public func RegramRetainedMessagesController(context: any AccountContextProtocol
         }))
     }
     let signal = combineLatest(statePromise.get(), appearanceSignal) |> map { state, _ -> InputDataSignalValue in
-        let visible = state.messages.filter { state.query.isEmpty || $0.text.localizedCaseInsensitiveContains(state.query) }
+        let visible = state.messages.filter { state.query.isEmpty || regramMessageText($0).localizedCaseInsensitiveContains(state.query) }
         var rows: [InputDataEntry] = [
             .sectionId(0, type: .normal),
             .general(sectionId: 1, index: 0, value: .none, error: nil, identifier: InputDataIdentifier("revokedMessages.selectChat"), data: .init(name: state.title.isEmpty ? regramString("ChatPreferences.SelectChat") : state.title, color: theme.colors.text, type: .next, viewType: .firstItem, action: {
@@ -282,7 +283,8 @@ public func RegramRetainedMessagesController(context: any AccountContextProtocol
         for (index, message) in visible.enumerated() {
             let date = DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(message.timestamp)), dateStyle: .medium, timeStyle: .none)
             let viewType: GeneralViewType = visible.count == 1 ? .singleItem : index == 0 ? .firstItem : index == visible.count - 1 ? .lastItem : .innerItem
-            rows.append(.general(sectionId: 2, index: Int32(index + 3), value: .none, error: nil, identifier: InputDataIdentifier("retained_\(message.id.namespace)_\(message.id.id)"), data: .init(name: String((message.text.isEmpty ? regramString("Revoked.Media") : message.text).prefix(400)), color: theme.colors.text, type: .next, viewType: viewType, description: date, action: { RegramUIHooks.shared.openMessage(context, message.id, message.threadId) })))
+            let text = regramMessageText(message)
+            rows.append(.general(sectionId: 2, index: Int32(index + 3), value: .none, error: nil, identifier: InputDataIdentifier("retained_\(message.id.namespace)_\(message.id.id)"), data: .init(name: String((text.isEmpty ? regramString("Revoked.Media") : text).prefix(400)), color: theme.colors.text, type: .next, viewType: viewType, description: date, action: { RegramUIHooks.shared.openMessage(context, message.id, message.threadId) })))
         }
         if state.peerId != nil {
             rows.append(.sectionId(2, type: .normal))

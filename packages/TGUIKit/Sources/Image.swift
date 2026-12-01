@@ -66,88 +66,79 @@ private func decodedBitmapImage(_ image: CGImage) -> CGImage? {
 
 public func roundImage(_ data:Data, _ s:NSSize, cornerRadius:CGFloat = -1, reversed:Bool = false, scale:CGFloat = 1.0, bubble: Bool = false) -> CGImage? {
     return autoreleasepool {
-        let image:CGImageSource? = CGImageSourceCreateWithData(data as CFData, nil)
-        
+        guard s.width > 0 && s.height > 0 && scale > 0 else {
+            return nil
+        }
+        guard let img = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
         let size = NSMakeSize(s.width * scale, s.height * scale)
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(size.width, size.height),
+            kCGImageSourceShouldCache: false
+        ]
+        guard let c = CGImageSourceCreateThumbnailAtIndex(img, 0, thumbOptions as CFDictionary) else {
+            return nil
+        }
         
         let context = DrawingContext(size: size, scale: 1)
-      
-        
         context.withContext { ctx in
             ctx.clear(size.bounds)
-            if let img = image {
-                // Decode straight to the target pixel size via ImageIO's
-                // thumbnail path instead of decoding full size and letting
-                // CGContextDrawImage downscale. For a 4000×3000 avatar
-                // source rendered at 60pt @2x (120 px), this turns ~10ms of
-                // decode+downscale into ~1ms of decode at target.
-                let thumbOptions: [CFString: Any] = [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceThumbnailMaxPixelSize: max(size.width, size.height),
-                    kCGImageSourceShouldCache: false
-                ]
-                let cimage = CGImageSourceCreateThumbnailAtIndex(img, 0, thumbOptions as CFDictionary)
-                if let c = cimage {
+            if bubble {
+                let rect = CGRect(origin: CGPoint(), size: size)
+                ctx.translateBy(x: rect.midX, y: rect.midY)
+                ctx.scaleBy(x: 1.0, y: -1.0)
+                ctx.translateBy(x: -rect.midX, y: -rect.midY)
+                addAvatarBubblePath(context: ctx, rect: rect)
+                ctx.translateBy(x: rect.midX, y: rect.midY)
+                ctx.scaleBy(x: 1.0, y: -1.0)
+                ctx.translateBy(x: -rect.midX, y: -rect.midY)
+                ctx.clip()
+            } else {
+                if cornerRadius == -1 {
+                    var startAngle: Float = Float(2 * Double.pi)
+                    var endAngle: Float = 0.0
+                    let radius:Float = Float(size.width/2.0)
+                    let center = NSMakePoint(size.width/2.0, size.height/2.0)
                     
-                    if bubble {
-                        let rect = CGRect(origin: CGPoint(), size: size)
-                        ctx.translateBy(x: rect.midX, y: rect.midY)
-                        ctx.scaleBy(x: 1.0, y: -1.0)
-                        ctx.translateBy(x: -rect.midX, y: -rect.midY)
-                        addAvatarBubblePath(context: ctx, rect: rect)
-                        ctx.translateBy(x: rect.midX, y: rect.midY)
-                        ctx.scaleBy(x: 1.0, y: -1.0)
-                        ctx.translateBy(x: -rect.midX, y: -rect.midY)
-                        ctx.clip()
-                    } else {
-                        if cornerRadius == -1 {
-                            var startAngle: Float = Float(2 * Double.pi)
-                            var endAngle: Float = 0.0
-                            let radius:Float = Float(size.width/2.0)
-                            let center = NSMakePoint(size.width/2.0, size.height/2.0)
-                            
-                            startAngle = startAngle - Float(Double.pi / 2)
-                            endAngle = endAngle - Float(Double.pi / 2)
-                            ctx.addArc(center: center, radius: CGFloat(radius), startAngle: CGFloat(startAngle), endAngle: CGFloat(endAngle), clockwise: false)
-                        } else if cornerRadius > 0 {
-                            var cornerRadius = cornerRadius * System.backingScale
-                            let minx:CGFloat = 0, midx = size.width/2.0, maxx = size.width
-                            let miny:CGFloat = 0, midy = size.height/2.0, maxy = size.height
-                            
-                            if size.width < 40, cornerRadius / 2 == size.width / 3 {
-                                cornerRadius = size.width / 3
-                            }
-                            
-                            ctx.move(to: NSMakePoint(minx, midy))
-                            ctx.addArc(tangent1End: NSMakePoint(minx, miny), tangent2End: NSMakePoint(midx, miny), radius: cornerRadius)
-                            ctx.addArc(tangent1End: NSMakePoint(maxx, miny), tangent2End: NSMakePoint(maxx, midy), radius: cornerRadius)
-                            ctx.addArc(tangent1End: NSMakePoint(maxx, maxy), tangent2End: NSMakePoint(midx, maxy), radius: cornerRadius)
-                            ctx.addArc(tangent1End: NSMakePoint(minx, maxy), tangent2End: NSMakePoint(minx, midy), radius: cornerRadius)
-                        }
-                        
-                        if cornerRadius > 0 || cornerRadius == -1 {
-                            ctx.closePath()
-                            ctx.clip()
-                        }
+                    startAngle = startAngle - Float(Double.pi / 2)
+                    endAngle = endAngle - Float(Double.pi / 2)
+                    ctx.addArc(center: center, radius: CGFloat(radius), startAngle: CGFloat(startAngle), endAngle: CGFloat(endAngle), clockwise: false)
+                } else if cornerRadius > 0 {
+                    var cornerRadius = cornerRadius * scale
+                    let minx:CGFloat = 0, midx = size.width/2.0, maxx = size.width
+                    let miny:CGFloat = 0, midy = size.height/2.0, maxy = size.height
+                    
+                    if size.width < 40, cornerRadius / 2 == size.width / 3 {
+                        cornerRadius = size.width / 3
                     }
                     
-                   
-                    if reversed {
-                        ctx.translateBy(x: size.width/2.0, y: size.height/2.0)
-                        ctx.scaleBy(x: 1.0, y: -1.0)
-                        ctx.translateBy(x: -(size.width/2.0), y: -(size.height/2.0))
-
-                    }
-                    // The thumbnail above was decoded at ~target size, so this
-                    // draw is near 1:1 — `.low` is visually identical to
-                    // `.default` (CoreGraphics' medium-ish) but ~3× cheaper.
-                    ctx.interpolationQuality = .low
-                    if s.width != s.height {
-                        ctx.draw(c, in: size.bounds.focus(size.aspectFilled(c.systemSize.aspectFitted(size))))
-                    } else {
-                        ctx.draw(c, in: size.bounds)
-                    }
+                    ctx.move(to: NSMakePoint(minx, midy))
+                    ctx.addArc(tangent1End: NSMakePoint(minx, miny), tangent2End: NSMakePoint(midx, miny), radius: cornerRadius)
+                    ctx.addArc(tangent1End: NSMakePoint(maxx, miny), tangent2End: NSMakePoint(maxx, midy), radius: cornerRadius)
+                    ctx.addArc(tangent1End: NSMakePoint(maxx, maxy), tangent2End: NSMakePoint(midx, maxy), radius: cornerRadius)
+                    ctx.addArc(tangent1End: NSMakePoint(minx, maxy), tangent2End: NSMakePoint(minx, midy), radius: cornerRadius)
                 }
+                
+                if cornerRadius > 0 || cornerRadius == -1 {
+                    ctx.closePath()
+                    ctx.clip()
+                }
+            }
+            
+            if reversed {
+                ctx.translateBy(x: size.width/2.0, y: size.height/2.0)
+                ctx.scaleBy(x: 1.0, y: -1.0)
+                ctx.translateBy(x: -(size.width/2.0), y: -(size.height/2.0))
+            }
+            ctx.interpolationQuality = .low
+            if s.width != s.height {
+                let imageSize = NSSize(width: CGFloat(c.width), height: CGFloat(c.height))
+                ctx.draw(c, in: size.bounds.focus(size.aspectFilled(imageSize.aspectFitted(size))))
+            } else {
+                ctx.draw(c, in: size.bounds)
             }
         }
         return context.generateImage()

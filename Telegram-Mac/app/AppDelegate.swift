@@ -132,13 +132,11 @@ private struct AutologinToken : Equatable {
     }
 
     func applyTo(_ link: String, isTestServer: Bool) -> String? {
-        let url = URL(string: link)
-        if let url = url, let host = url.host, domains.contains(host) {
+        if var urlComps = URLComponents(string: link), let host = urlComps.host, domains.contains(host) {
             var queryItems = [URLQueryItem(name: "autologin_token", value: self.token)]
             if isTestServer {
                 queryItems.append(URLQueryItem(name: "_test", value: "1"))
             }
-            var urlComps = URLComponents(string: link)!
             urlComps.queryItems = (urlComps.queryItems ?? []) + queryItems
             return urlComps.url?.absoluteString
         }

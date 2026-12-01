@@ -141,19 +141,10 @@ public final class MediaInkView : Control {
         }
                 
         
-        let signal = chatSecretPhoto(account: context.account, imageReference: imageReference, scale: System.backingScale, synchronousLoad: synchronousLoad)
+        let signal = chatSecretPhoto(account: context.account, imageReference: imageReference, scale: backingScaleFactor, synchronousLoad: synchronousLoad)
         let arguments = TransformImageArguments(corners: .init(), imageSize: size, boundingSize: size, intrinsicInsets: .init())
         
-        
-        self.preview.setSignal(signal: cachedMedia(media: imageReference.media, arguments: arguments, scale: System.backingScale), clearInstantly: updated)
-        
-        if !self.preview.isFullyLoaded {
-            self.preview.setSignal(signal, cacheImage: { result in
-                cacheMedia(result, media: imageReference.media, arguments: arguments, scale: System.backingScale)
-            })
-        }
-        
-        
+        self.preview.setSignal(signal, clearInstantly: updated)
         self.preview.set(arguments: arguments)
         
 

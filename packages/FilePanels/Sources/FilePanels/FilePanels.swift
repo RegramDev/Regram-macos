@@ -88,6 +88,37 @@ public func selectFolder(for window:Window, analyticsContext: AnalyticsContext?,
     })
 }
 
+private func atomicCopyFileForSavePanel(sourcePath: String, destinationURL: URL, completion: @escaping (Result<Void, Error>) -> Void) {
+    let sourceURL = URL(fileURLWithPath: sourcePath).resolvingSymlinksInPath()
+    if sourceURL.standardizedFileURL == destinationURL.standardizedFileURL {
+        completion(.success(()))
+        return
+    }
+    DispatchQueue.global(qos: .userInitiated).async {
+        let manager = FileManager.default
+        do {
+            let replacementDir = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destinationURL, create: true)
+            defer {
+                try? manager.removeItem(at: replacementDir)
+            }
+            let temporary = replacementDir.appendingPathComponent(destinationURL.lastPathComponent)
+            try manager.copyItem(at: sourceURL, to: temporary)
+            if (try? manager.attributesOfItem(atPath: destinationURL.path)) != nil {
+                _ = try manager.replaceItemAt(destinationURL, withItemAt: temporary)
+            } else {
+                try manager.moveItem(at: temporary, to: destinationURL)
+            }
+            DispatchQueue.main.async {
+                completion(.success(()))
+            }
+        } catch {
+            DispatchQueue.main.async {
+                completion(.failure(error))
+            }
+        }
+    }
+}
+
 public func savePanel(file:String, ext:String, for window:Window, defaultName: String? = nil, completion:((String?)->Void)? = nil) {
     savePanel(file: file, ext: ext, for: window, defaultName: defaultName, analyticsContext: nil, completion: completion)
 }
@@ -100,28 +131,41 @@ public func savePanel(file:String, ext:String, for window:Window, defaultName: S
         let savePanel:NSSavePanel = NSSavePanel()
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        savePanel.nameFieldStringValue = defaultName ?? "\(dateFormatter.string(from: Date())).\(ext)"
+        let trimmedDefault = defaultName?.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        if let name = trimmedDefault, !name.isEmpty {
+            if name.nsstring.pathExtension.isEmpty && !ext.isEmpty {
+                savePanel.nameFieldStringValue = "\(name).\(ext)"
+            } else {
+                savePanel.nameFieldStringValue = name
+            }
+        } else {
+            savePanel.nameFieldStringValue = ext.isEmpty ? dateFormatter.string(from: Date()) : "\(dateFormatter.string(from: Date())).\(ext)"
+        }
         
         let wLevel = window.level
-       // if wLevel == .screenSaver {
-            window.level = .normal
-        //}
+        window.level = .normal
         
         Analytics.shared.screens.showStandalone(.systemFileSave, owner: savePanel, context: analyticsContext)
         savePanel.begin { (result) in
             defer { analyticsPresentation.end() }
             Analytics.shared.screens.hideStandalone(owner: savePanel)
+            window.level = wLevel
             if result == NSApplication.ModalResponse.OK, let saveUrl = savePanel.url {
-                try? FileManager.default.removeItem(atPath: saveUrl.path)
-                try? FileManager.default.copyItem(atPath: file, toPath: saveUrl.path)
-                completion?(saveUrl.path)
-                delay(0.3, closure: {
-                    FilePanelsHooks.shared?.showSavedPathSuccess(saveUrl.path)
-                })
+                atomicCopyFileForSavePanel(sourcePath: file, destinationURL: saveUrl) { copyResult in
+                    switch copyResult {
+                    case .success:
+                        completion?(saveUrl.path)
+                        delay(0.3, closure: {
+                            FilePanelsHooks.shared?.showSavedPathSuccess(saveUrl.path)
+                        })
+                    case let .failure(error):
+                        completion?(nil)
+                        NSAlert(error: error).beginSheetModal(for: window)
+                    }
+                }
             } else {
                 completion?(nil)
             }
-            window.level = wLevel
         }
         
     })
@@ -137,17 +181,22 @@ public func savePanel(file:String, named:String, for window:Window, analyticsCon
     let analyticsPresentation = analyticsContext.beginPresentation()
     delay(0.01, closure: {
         let savePanel:NSSavePanel = NSSavePanel()
-        _ = DateFormatter()
-
-        savePanel.nameFieldStringValue = named
+        let sanitized = named.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        savePanel.nameFieldStringValue = sanitized.isEmpty ? "file" : sanitized
         Analytics.shared.screens.showStandalone(.systemFileSave, owner: savePanel, context: analyticsContext)
         savePanel.beginSheetModal(for: window, completionHandler: {(result) in
             defer { analyticsPresentation.end() }
             Analytics.shared.screens.hideStandalone(owner: savePanel)
             
             if result == NSApplication.ModalResponse.OK, let saveUrl = savePanel.url {
-                try? FileManager.default.copyItem(atPath: file, toPath: saveUrl.path)
-                completion?(saveUrl.path)
+                atomicCopyFileForSavePanel(sourcePath: file, destinationURL: saveUrl) { copyResult in
+                    switch copyResult {
+                    case .success:
+                        completion?(saveUrl.path)
+                    case let .failure(error):
+                        NSAlert(error: error).beginSheetModal(for: window)
+                    }
+                }
             }
         })
     })

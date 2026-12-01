@@ -126,6 +126,9 @@ fileprivate final class GalleryNavigationButton : ImageButton {
 
 fileprivate class GMagnifyView : MagnifyView  {
     private var progressView: RadialProgressView?
+    private var currentStatus: MediaResourceStatus?
+    private var fetchAction: (() -> Void)?
+    private var cancelAction: (() -> Void)?
 
     private var recognitionView: NSView?
     public var recognition: GalleryRecognition? {
@@ -141,6 +144,7 @@ fileprivate class GMagnifyView : MagnifyView  {
     public override func layout() {
         super.layout()
         recognitionView?.frame = contentView.frame
+        progressView?.center()
     }
     
     fileprivate let statusDisposable = MetaDisposable()
@@ -164,22 +168,42 @@ fileprivate class GMagnifyView : MagnifyView  {
         }
     }
     
-    public func updateStatus(_ status: Signal<MediaResourceStatus, NoError>) {
+    public func updateStatus(_ status: Signal<MediaResourceStatus, NoError>, fetch: (() -> Void)? = nil, cancel: (() -> Void)? = nil) {
+        self.fetchAction = fetch
+        self.cancelAction = cancel
         statusDisposable.set((status |> deliverOnMainQueue).start(next: { [weak self] status in
             self?.updateProgress(status)
         }))
     }
-    private func updateProgress(_ status: MediaResourceStatus) {
-        
-        switch status {
-        case let .Fetching(_, progress), let .Paused(progress):
-            let existed = self.progressView != nil
-            if self.progressView == nil {
-                self.progressView = RadialProgressView()
-                self.addSubview(self.progressView!)
-                self.progressView!.center()
+    private func ensureProgressView() -> RadialProgressView {
+        if let progressView = self.progressView {
+            return progressView
+        }
+        let progressView = RadialProgressView()
+        progressView.fetchControls = FetchControls(fetch: { [weak self] in
+            guard let self, let currentStatus = self.currentStatus else { return }
+            switch currentStatus {
+            case .Remote, .Paused:
+                self.fetchAction?()
+            case .Fetching:
+                self.cancelAction?()
+            case .Local:
+                break
             }
-            progressView?.setState(.ImpossibleFetching(progress: progress, force: false), animated: existed)
+        })
+        self.progressView = progressView
+        self.addSubview(progressView)
+        progressView.center()
+        return progressView
+    }
+    private func updateProgress(_ status: MediaResourceStatus) {
+        self.currentStatus = status
+        switch status {
+        case let .Fetching(_, progress):
+            let existed = self.progressView != nil
+            let progressView = self.ensureProgressView()
+            let state: RadialProgressState = self.cancelAction != nil ? .Fetching(progress: progress, force: false) : .ImpossibleFetching(progress: progress, force: false)
+            progressView.setState(state, animated: existed)
         case .Local:
 
             if let progressView = self.progressView {
@@ -191,14 +215,10 @@ fileprivate class GMagnifyView : MagnifyView  {
                     }
                 })
             }
-        case .Remote:
+        case .Remote, .Paused:
             let existed = self.progressView != nil
-            if self.progressView == nil {
-                self.progressView = RadialProgressView()
-                self.addSubview(self.progressView!)
-                self.progressView!.center()
-            }
-            progressView?.setState(.Remote, animated: existed)
+            let progressView = self.ensureProgressView()
+            progressView.setState(.Remote, animated: existed)
         }
         
         progressView?.userInteractionEnabled = status != .Local
@@ -698,6 +718,7 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
             
             var items:[MGalleryItem] = controller.arrangedObjects as! [MGalleryItem]
             items = reversed ? items.reversed() : items
+            var hasUpdated = false
             while !queuedTransitions.isEmpty {
                 let transition = queuedTransitions[0]
                 
@@ -726,11 +747,16 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
                     items.insert(item, at: min(idx, items.count))
                 }
                 for (idx,item) in transition.updated {
-                    let item = searchItem(item.stableId, items) ?? item
-                    identifiers[item.identifier] = item
-                    cache.removeObject(forKey: item.identifier as AnyObject)
                     if idx < items.count {
+                        let oldItem = items[idx]
+                        if oldItem.identifier != item.identifier {
+                            identifiers.removeValue(forKey: oldItem.identifier)
+                            cache.removeObject(forKey: oldItem.identifier as AnyObject)
+                        }
+                        identifiers[item.identifier] = item
+                        cache.removeObject(forKey: item.identifier as AnyObject)
                         items[idx] = item
+                        hasUpdated = true
                     }
                 }
                 queuedTransitions.removeFirst()
@@ -738,7 +764,7 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
             
             items = reversed ? items.reversed() : items
             
-            if self.items != items {
+            if self.items != items || hasUpdated {
                 
                 if items.count > 0 {
                     
@@ -769,7 +795,11 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
                 }
             }
             if let item = selectedItem {
-                (controller.selectedViewController?.view as? GMagnifyView)?.updateStatus(item.status)
+                (controller.selectedViewController?.view as? GMagnifyView)?.updateStatus(item.status, fetch: { [weak item] in
+                    item?.fetch()
+                }, cancel: { [weak item] in
+                    item?.cancel()
+                })
             }
             afterTransaction?()
 
@@ -926,6 +956,9 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
             item.size.set(.single(item.sizeValue))
             
             item.view.set(.single(view.contentView))
+            if hasInited {
+                item.request()
+            }
             
 //            smartUpdaterDisposable.set(view.smartUpdaterValue.start(next: { size in
 //                item.size.set(.single(size))
@@ -978,6 +1011,13 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
         }
         
         let item = self.item(at: pageController.selectedIndex)
+        if hasInited {
+            item.request()
+            if items.count > 1 {
+                items[min(max(pageController.selectedIndex - 1, 0), items.count - 1)].request()
+                items[min(max(pageController.selectedIndex + 1, 0), items.count - 1)].request()
+            }
+        }
         if let text = item.caption {
             text.measure(width: min(item.sizeValue.width + 240, min(item.pagerSize.width - 200, 600)))
             textView.update(layout: text, animated: false)
@@ -1224,6 +1264,9 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
     
     public func pageController(_ pageController: NSPageController, viewControllerForIdentifier identifier: NSPageController.ObjectIdentifier) -> NSViewController {
         if let controller = cache.object(forKey: identifier as AnyObject)   {
+            if hasInited, let item = identifiers[identifier] {
+                item.request()
+            }
             return controller
         } else {
             let controller = NSViewController()
@@ -1258,7 +1301,11 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
             if hasInited {
                 item.request()
             }
-            magnify.updateStatus(item.status)
+            magnify.updateStatus(item.status, fetch: { [weak item] in
+                item?.fetch()
+            }, cancel: { [weak item] in
+                item?.cancel()
+            })
             cache.setObject(controller, forKey: identifier as AnyObject)
             
             return controller
@@ -1371,7 +1418,7 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
 
                 }))
             } else {
-                ioDisposabe.set((item.image.get() |> take(1)).start(next: { [weak self, weak selectedView] image in
+                ioDisposabe.set((item.image.get() |> take(1) |> timeout(0.7, queue: Queue.mainQueue(), alternate: .single(GPreviewValueClass(.image(nil, nil))))).start(next: { [weak self, weak selectedView] image in
                     if let selectedView = selectedView {
                         selectedView.isHidden = false
                         selectedView.swapView(selectedView.contentView)

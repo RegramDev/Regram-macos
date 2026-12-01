@@ -337,6 +337,8 @@ public final class RGAdSampleStore {
             if projection.disposition == .hide { sample.mediaLabel = .ad }
             try write(sample)
             recordingFailed = false
+        } catch RGAdSampleError.invalid {
+            throw RGAdSampleError.invalid
         } catch {
             recordingFailed = true
             throw error

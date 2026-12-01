@@ -1,5 +1,6 @@
 import Cocoa
 import RegramCore
+import RegramSignals
 import TGUIKit
 import ColorPalette
 import ComponentsUI
@@ -1752,8 +1753,9 @@ public class NStickersViewController<Context: AccountContextProtocol>: TelegramG
             }
         }
         
-        let transition = combineLatest(queue: prepareQueue, appearanceSignal, signal)
-             |> map { appearance, data -> (TableUpdateTransition, TableUpdateTransition, [AppearanceWrapperEntry<PackEntry>], StickerPacksUpdateData) in
+        let recentLimitChanges = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["recentStickerLimit"])
+        let transition = combineLatest(queue: prepareQueue, appearanceSignal, signal, recentLimitChanges)
+             |> map { appearance, data, _ -> (TableUpdateTransition, TableUpdateTransition, [AppearanceWrapperEntry<PackEntry>], StickerPacksUpdateData) in
                 
                 _ = foundPacks.swap(data.searchData)
                 

@@ -10,7 +10,7 @@ import TelegramContext
 import TelegramUtils
 import TelegramMediaResources
 
-private func fetchCategoryForFile(_ file: TelegramMediaFile) -> FetchManagerCategory {
+func fetchCategoryForFile(_ file: TelegramMediaFile) -> FetchManagerCategory {
     if file.isVoice || file.isInstantVideo {
         return .voice
     } else if file.isAnimated {
@@ -41,5 +41,5 @@ public func toggleInteractiveFetchPaused(context: any AccountContextProtocol, fi
 }
 
 public func messageMediaFileStatus(context: any AccountContextProtocol, messageId: MessageId, fileReference: FileMediaReference) -> Signal<MediaResourceStatus, NoError> {
-    return context.fetchManager.fetchStatus(category: .file, location: .chat(messageId.peerId), locationKey: .messageId(messageId), resource: fileReference.media.resource)
+    return context.fetchManager.fetchStatus(category: fetchCategoryForFile(fileReference.media), location: .chat(messageId.peerId), locationKey: .messageId(messageId), resource: fileReference.media.resource)
 }

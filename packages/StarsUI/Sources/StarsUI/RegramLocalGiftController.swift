@@ -95,7 +95,14 @@ final class RegramLocalGiftDetails {
         guard isActive else { return false }
         guard let current = current(), case let .unique(gift) = current.gift else { unavailable(window: window); return false }
         if !wear {
-            guard let raw = context.myPeer, case let .starGift(id, _, _, _, _, _, _, _, _)? = regramLocalAppearancePeer(context: context, peer: EnginePeer(raw)).emojiStatus?.content, id == gift.id else { return false }
+            let isProfileGift = RGLocalGiftsStore.shared.state(account: regramLocalGiftsAccount(context: context)).profileGiftId == purchaseId
+            let isWornStatus: Bool
+            if let raw = context.myPeer, case let .starGift(id, _, _, _, _, _, _, _, _)? = regramLocalAppearancePeer(context: context, peer: EnginePeer(raw)).emojiStatus?.content, id == gift.id {
+                isWornStatus = true
+            } else {
+                isWornStatus = false
+            }
+            guard isProfileGift || isWornStatus else { return false }
         }
         guard regramWearLocalGift(context: context, gift: gift, wear: wear, expectedGift: initialGift, expectedGiftId: purchaseId) else { unavailable(window: window); return false }
         return true

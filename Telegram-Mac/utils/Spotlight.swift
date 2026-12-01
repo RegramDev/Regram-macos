@@ -165,7 +165,7 @@ public final class SpotlightContext {
 public func parseSpotlightIdentifier(_ unique: String) -> SpotlightIdentifier? {
     let (vars, _) = urlVars(with: unique)
     
-    if let source = vars["source"], let rawAccountId = vars["accountId"], let int64AccountId = Int64(rawAccountId)  {
+    if let source = vars["source"], let rawAccountId = vars["accountid"] ?? vars["accountId"], let int64AccountId = Int64(rawAccountId)  {
         let accountId = AccountRecordId(rawValue: int64AccountId)
         let sourceComponents = source.components(separatedBy: ":")
         if sourceComponents.count == 2 {

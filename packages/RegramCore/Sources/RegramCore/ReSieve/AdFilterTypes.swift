@@ -120,3 +120,38 @@ func rgAdBoundaries(_ text: String) -> Set<Int> {
 func rgAdValid(_ range: RGAdRange, boundaries: Set<Int>) -> Bool {
     range.lower >= 0 && range.upper > range.lower && boundaries.contains(range.lower) && boundaries.contains(range.upper)
 }
+
+public func rgAdSanitizeEntities(_ entities: [RGAdEntity], in text: String) -> [RGAdEntity] {
+    guard !entities.isEmpty else { return [] }
+    let sorted = rgAdBoundaries(text).sorted()
+    guard let maxOffset = sorted.last, maxOffset > 0 else { return [] }
+    let boundarySet = Set(sorted)
+    func snapDown(_ value: Int) -> Int {
+        if boundarySet.contains(value) { return value }
+        var low = 0
+        var high = sorted.count - 1
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if sorted[mid] <= value { low = mid } else { high = mid - 1 }
+        }
+        return sorted[low]
+    }
+    func snapUp(_ value: Int) -> Int {
+        if boundarySet.contains(value) { return value }
+        var low = 0
+        var high = sorted.count - 1
+        while low < high {
+            let mid = (low + high) / 2
+            if sorted[mid] >= value { high = mid } else { low = mid + 1 }
+        }
+        return sorted[low]
+    }
+    return entities.compactMap { entity in
+        let clampedLower = max(0, min(entity.range.lower, maxOffset))
+        let clampedUpper = max(0, min(entity.range.upper, maxOffset))
+        let lower = snapDown(clampedLower)
+        let upper = snapUp(clampedUpper)
+        guard upper > lower else { return nil }
+        return RGAdEntity(range: RGAdRange(lower, upper), kind: entity.kind, value: entity.value)
+    }
+}

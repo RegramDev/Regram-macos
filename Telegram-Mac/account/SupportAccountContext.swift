@@ -106,7 +106,7 @@ final class SupportAccountContext {
         
         context.bindings = AccountContextBindings(rootNavigation: { [weak navigation] () -> MajorNavigationController in
             guard let navigation else {
-                fatalError()
+                return parent.bindings.rootNavigation()
             }
             return navigation
         }, mainController: { () -> MainViewController in

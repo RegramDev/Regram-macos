@@ -24,17 +24,31 @@ private struct RegramMediaDetail: Codable, Equatable {
     let source: String
 }
 
+func regramMessageInspectableMedia(_ message: Message) -> [Media] {
+    var result = message.media
+    if let rich = message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute {
+        let page = rich.fullInstantPage ?? rich.instantPage
+        let richMedia = page.media.sorted { lhs, rhs in
+            if lhs.key.namespace != rhs.key.namespace { return lhs.key.namespace < rhs.key.namespace }
+            return lhs.key.id < rhs.key.id
+        }.map { $0.value._asMedia() }
+        result.append(contentsOf: richMedia)
+    }
+    return result
+}
+
 private struct RegramMediaDetailsRequest {
     var values: [RegramMediaDetail] = []
     var path: String?
 
     init(message: Message, context: any AccountContextProtocol) {
-        if let image = message.media.compactMap({ $0 as? TelegramMediaImage }).first,
+        let allMedia = regramMessageInspectableMedia(message)
+        if let image = allMedia.compactMap({ $0 as? TelegramMediaImage }).first,
            let representation = image.representations.max(by: { Int64($0.dimensions.width) * Int64($0.dimensions.height) < Int64($1.dimensions.width) * Int64($1.dimensions.height) }) {
             values.append(.init(field: "resolution", value: "\(representation.dimensions.width) × \(representation.dimensions.height)", source: "declared"))
             if let size = representation.resource.size { values.append(.init(field: "size", value: "\(size)", source: "declared")) }
             path = context.account.postbox.mediaBox.completedResourcePath(representation.resource)
-        } else if let file = message.media.compactMap({ $0 as? TelegramMediaFile }).first {
+        } else if let file = allMedia.compactMap({ $0 as? TelegramMediaFile }).first {
             values.append(.init(field: "format", value: file.mimeType, source: "declared"))
             if let size = file.size { values.append(.init(field: "size", value: "\(size)", source: "declared")) }
             if let dimensions = file.dimensions { values.append(.init(field: "resolution", value: "\(dimensions.width) × \(dimensions.height)", source: "declared")) }
@@ -149,6 +163,85 @@ func regramMessageWebURL(_ message: Message) -> URL? {
         guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil, url.user == nil, url.password == nil else { return nil }
         return url
     }
+    func fromAction(_ action: ReplyMarkupButtonAction) -> URL? {
+        switch action {
+        case let .url(value), let .urlAuth(value, _), let .openWebView(value, _): return valid(value)
+        default: return nil
+        }
+    }
+    func fromRichText(_ rich: RichText, depth: Int = 0) -> URL? {
+        guard depth <= 32 else { return nil }
+        switch rich {
+        case let .url(inner, url, _): return valid(url) ?? fromRichText(inner, depth: depth + 1)
+        case let .textAutoUrl(inner): return valid(inner.plainText) ?? fromRichText(inner, depth: depth + 1)
+        case let .textButton(button): return fromAction(button.action) ?? fromRichText(button.text, depth: depth + 1)
+        case let .concat(values):
+            for value in values { if let url = fromRichText(value, depth: depth + 1) { return url } }
+            return nil
+        case let .bold(v), let .italic(v), let .underline(v), let .strikethrough(v), let .fixed(v),
+             let .subscript(v), let .superscript(v), let .marked(v), let .textSpoiler(v),
+             let .anchor(v, _), let .email(v, _), let .phone(v, _), let .textDate(v, _, _):
+            return fromRichText(v, depth: depth + 1)
+        default: return nil
+        }
+    }
+    func fromBlocks(_ blocks: [InstantPageBlock], depth: Int = 0) -> URL? {
+        guard depth <= 32 else { return nil }
+        for block in blocks {
+            switch block {
+            case let .title(t), let .subtitle(t), let .header(t), let .subheader(t), let .paragraph(t),
+                 let .footer(t), let .kicker(t), let .thinking(t), let .heading(t, _), let .authorDate(t, _):
+                if let url = fromRichText(t) { return url }
+            case let .blockQuote(inner, caption, _):
+                if let url = fromBlocks(inner, depth: depth + 1) ?? fromRichText(caption) { return url }
+            case let .pullQuote(t, caption):
+                if let url = fromRichText(t) ?? fromRichText(caption) { return url }
+            case let .cover(inner):
+                if let url = fromBlocks([inner], depth: depth + 1) { return url }
+            case let .details(title, inner, _):
+                if let url = fromRichText(title) ?? fromBlocks(inner, depth: depth + 1) { return url }
+            case let .list(items, _):
+                for item in items {
+                    switch item {
+                    case let .text(t, _, _): if let url = fromRichText(t) { return url }
+                    case let .blocks(inner, _, _): if let url = fromBlocks(inner, depth: depth + 1) { return url }
+                    case .unknown: break
+                    }
+                }
+            case let .table(title, rows, _, _, _):
+                if let url = fromRichText(title) { return url }
+                for row in rows {
+                    for cell in row.cells {
+                        if let t = cell.text, let url = fromRichText(t) { return url }
+                    }
+                }
+            case let .image(_, caption, url, _, _):
+                if let value = url, let found = valid(value) { return found }
+                if let found = fromRichText(caption.text) ?? fromRichText(caption.credit) { return found }
+            case let .webEmbed(url, _, _, caption, _, _, _):
+                if let value = url, let found = valid(value) { return found }
+                if let found = fromRichText(caption.text) ?? fromRichText(caption.credit) { return found }
+            case let .postEmbed(url, _, _, _, _, inner, caption):
+                if let found = valid(url) ?? fromBlocks(inner, depth: depth + 1) ?? fromRichText(caption.text) ?? fromRichText(caption.credit) { return found }
+            case let .collage(inner, caption), let .slideshow(inner, caption):
+                if let found = fromBlocks(inner, depth: depth + 1) ?? fromRichText(caption.text) ?? fromRichText(caption.credit) { return found }
+            case let .video(_, caption, _, _, _), let .audio(_, caption), let .document(_, caption), let .map(_, _, _, _, caption):
+                if let found = fromRichText(caption.text) ?? fromRichText(caption.credit) { return found }
+            case let .buttonRow(_, buttons):
+                for button in buttons {
+                    if let found = fromAction(button.action) ?? fromRichText(button.text) { return found }
+                }
+            case let .relatedArticles(title, articles):
+                if let found = fromRichText(title) { return found }
+                for article in articles {
+                    if let found = valid(article.url) { return found }
+                }
+            default:
+                break
+            }
+        }
+        return nil
+    }
     for media in message.media {
         if let webpage = media as? TelegramMediaWebpage, case let .Loaded(content) = webpage.content, let url = valid(content.url) { return url }
     }
@@ -157,6 +250,9 @@ func regramMessageWebURL(_ message: Message) -> URL? {
             for entity in entities.entities {
                 if case let .TextUrl(value) = entity.type, let url = valid(value) { return url }
             }
+        } else if let rich = attribute as? RichTextMessageAttribute {
+            let page = rich.fullInstantPage ?? rich.instantPage
+            if let url = valid(page.url) ?? fromBlocks(page.blocks) { return url }
         }
     }
     let range = NSRange(message.text.startIndex..., in: message.text)

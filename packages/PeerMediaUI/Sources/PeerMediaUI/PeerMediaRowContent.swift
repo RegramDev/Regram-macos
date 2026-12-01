@@ -13,6 +13,7 @@ import MessageUtils
 import TelegramContext
 import TelegramMediaUtils
 import TelegramTheme
+import ChatHistoryModel
 
 
 public class PeerMediaRowItem: GeneralRowItem {
@@ -33,7 +34,7 @@ public class PeerMediaRowItem: GeneralRowItem {
     public let context: any AccountContextProtocol
     public let galleryType: GalleryAppearType
     public let gallery: (Message, GalleryAppearType)->Void
-    public init(_ initialSize:NSSize, _ interface:ChatInteraction, _ object: PeerMediaSharedEntry, galleryType: GalleryAppearType = .history, gallery: @escaping(Message, GalleryAppearType)->Void, viewType: GeneralViewType = .legacy, inset: NSEdgeInsets = NSEdgeInsetsZero, customTheme: GeneralRowItem.Theme? = nil) {
+    public init(_ initialSize:NSSize, _ interface:ChatInteraction, _ object: PeerMediaSharedEntry, galleryType: GalleryAppearType = .history, gallery: @escaping(Message, GalleryAppearType)->Void, viewType: GeneralViewType = .legacy, inset: NSEdgeInsets = NSEdgeInsetsZero, customTheme: GeneralRowItem.Theme? = nil, stableId: AnyHashable? = nil) {
         self.entry = object
         self.interface = interface
         self.galleryType = galleryType
@@ -46,7 +47,7 @@ public class PeerMediaRowItem: GeneralRowItem {
             fatalError("entry haven't message")
         }
 
-        super.init(initialSize, stableId: object.stableId, viewType: viewType, inset: inset, customTheme: customTheme, fullSize: true)
+        super.init(initialSize, stableId: stableId ?? object.stableId, viewType: viewType, inset: inset, customTheme: customTheme, fullSize: true)
     }
     
     public override func menuItems(in location: NSPoint) -> Signal<[ContextMenuItem], NoError> {
@@ -64,11 +65,18 @@ public class PeerMediaRowItem: GeneralRowItem {
         let interface = self.interface
         let messageId = self.message.id
         let mode = self.galleryType
+        let cachedDataSignal: Signal<CachedPeerData?, NoError>
+        if let existing = interface.presentation.cachedData {
+            cachedDataSignal = .single(existing)
+        } else {
+            cachedDataSignal = context.account.postbox.transaction { transaction -> CachedPeerData? in
+                return transaction.getPeerCachedData(peerId: message.id.peerId)
+            }
+        }
                 
-        return resourceData
-        |> take(1)
+        return combineLatest(resourceData |> take(1), cachedDataSignal)
         |> deliverOnMainQueue
-        |> map { resourceData in
+        |> map { resourceData, cachedData in
             
             var items:[ContextMenuItem] = []
             
@@ -80,8 +88,8 @@ public class PeerMediaRowItem: GeneralRowItem {
             
             
 
-            let isCopyProtected = message.isCopyProtected() || message.peers[message.id.peerId]?.isCopyProtected(cachedData: interface.presentation.cachedData) == true
-            if let resourceData = resourceData, !isCopyProtected {
+            let canSave = regramCanSaveMessage(message, accountId: context.peerId.toInt64(), cachedData: cachedData)
+            if let resourceData = resourceData, canSave {
                 firstBlock.append(ContextMenuItem(strings().contextSaveMedia, handler: {
                     saveAs(resourceData.0, context: context, message: message)
                 }, itemImage: MenuAnimation.menu_save_as.value))

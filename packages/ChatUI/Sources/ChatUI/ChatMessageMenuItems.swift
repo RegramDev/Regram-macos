@@ -337,7 +337,7 @@ private func copyRichTextMessage(_ message: Message, text: String, page: Instant
         NSPasteboard.general.addTypes([.kRichTextMessage], owner: nil)
         NSPasteboard.general.setData(data, forType: .kRichTextMessage)
     }
-    if !page.media.isEmpty {
+    if !page.media.isEmpty, !rgAdMessageWasFiltered(message) {
         let ref = "\(message.id.peerId.toInt64()):\(message.id.namespace):\(message.id.id)"
         if let data = ref.data(using: .utf8) {
             NSPasteboard.general.addTypes([.kRichTextMessageRef], owner: nil)
@@ -382,21 +382,23 @@ public func messageFileSaveMenuItem(file: TelegramMediaFile, context: any Accoun
                 })
             })
         }
-        if context.isPremium, let size = file.size {
-            downloadMenu.addItem(ContextMenuItem(strings().galleryContextOriginal + " (\(String.prettySized(with: size)))", handler: {
+        if context.isPremium {
+            let sizeSuffix = file.size.map { " (\(String.prettySized(with: $0)))" } ?? ""
+            downloadMenu.addItem(ContextMenuItem(strings().galleryContextOriginal + sizeSuffix, handler: {
                 downloadOrShow(file)
             }))
         }
         for (key, value) in quality.qualityFiles.sorted(by: { $0.key < $1.key }) {
-            let quality = "\(ChatNavigationHooks.shared.roundToStandardQuality(key))p"
-            if let size = value.media.size {
-                downloadMenu.addItem(ContextMenuItem(quality + " (\(String.prettySized(with: size)))", handler: {
-                    downloadOrShow(value.media)
-                }))
-            }
+            let qualityLabel = "\(ChatNavigationHooks.shared.roundToStandardQuality(key))p"
+            let sizeSuffix = value.media.size.map { " (\(String.prettySized(with: $0)))" } ?? ""
+            downloadMenu.addItem(ContextMenuItem(qualityLabel + sizeSuffix, handler: {
+                downloadOrShow(value.media)
+            }))
         }
-        download.submenu = downloadMenu
-        return download
+        if !downloadMenu.items.isEmpty {
+            download.submenu = downloadMenu
+            return download
+        }
     }
     return ContextMenuItem(title, handler: {
         saveAs(file, context: context, message: message)
@@ -522,7 +524,7 @@ public func chatMenuItems(for message: Message, entry: ChatHistoryEntry?, textLa
                         }
                     }, itemImage: MenuAnimation.menu_copy.value).regramAction(.copy))
                 } else if let richAttribute = data.message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute {
-                    let (text, _) = richTextPlainPreview(from: richAttribute.instantPage)
+                    let (text, _) = richTextPlainPreview(from: richAttribute.fullInstantPage ?? richAttribute.instantPage)
                     if !text.isEmpty {
                         items.append(ContextMenuItem(strings().chatContextCopyText, handler: {
                             copyToClipboard(text)
@@ -976,14 +978,15 @@ public func chatMenuItems(for message: Message, entry: ChatHistoryEntry?, textLa
         }
         
         if let richAttribute = message.attributes.compactMap({ $0 as? RichTextMessageAttribute }).first, mode.customChatContents == nil {
-            let (text, entities) = richTextPlainPreview(from: richAttribute.instantPage)
+            let sourcePage = richAttribute.fullInstantPage ?? richAttribute.instantPage
+            let (text, entities) = richTextPlainPreview(from: sourcePage)
             let language = Translate.detectLanguage(for: text)
             if !text.isEmpty, RegramChatLanguagePolicy.canTranslateMessage(source: language, interfaceLanguage: translationTarget, configured: ignoredTranslationLanguages), !muteTranslate, !isService, canShowTranslation {
                 thirdBlock.append(ContextMenuItem(strings().chatContextTranslate, handler: {
                     let translationContext = messageTranslationAnalyticsContext(data.message, chatInteraction: data.chatInteraction, inherited: translationOrigin)
                     let presentation = translationContext.beginPresentation()
                     defer { presentation.end() }
-                    showModal(with: ChatHistoryUIHooks.shared.makeTranslateModalObserved(context, language, translationTarget, text, entities, source: .richMessage(message.id, richAttribute.instantPage), analyticsContext: translationContext, onToneChanged: { tone in
+                    showModal(with: ChatHistoryUIHooks.shared.makeTranslateModalObserved(context, language, translationTarget, text, entities, source: .richMessage(message.id, sourcePage), analyticsContext: translationContext, onToneChanged: { tone in
                         data.chatInteraction.setTranslateTone(tone)
                     }, translateEntireChat: {
                         data.chatInteraction.translateTo(translationTarget)
@@ -1469,7 +1472,7 @@ public func chatMenuItems(for message: Message, entry: ChatHistoryEntry?, textLa
      
         
         let photoMessages = selectedMessages.isEmpty ? data.groupped ?? [] : selectedMessages
-        let photos = ChatPhotoSaveAction.items(from: photoMessages, cachedData: data.cachedData)
+        let photos = ChatPhotoSaveAction.items(from: photoMessages, accountId: context.peerId.toInt64(), cachedData: data.cachedData)
         if photos.count > 1 {
             let title = selectedMessages.isEmpty ? strings().chatContextSaveAllPhotos : strings().chatContextSaveSelectedPhotos
             thirdBlock.append(ContextMenuItem(title, handler: {
@@ -1477,8 +1480,10 @@ public func chatMenuItems(for message: Message, entry: ChatHistoryEntry?, textLa
             }, itemImage: MenuAnimation.menu_save_as.value).regramAction(.saveMedia))
         }
 
-        if let resourceData = data.resourceData, !protected {
+        let canSaveMedia = !data.message.containsSecretMedia && regramCanSaveMessage(data.message, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
+        if let resourceData = data.resourceData, !protected || canSaveMedia {
             if let file = data.file {
+                if !protected {
                 if file.isVideo && file.isAnimated {
                     if data.recentMedia.contains(where: {$0.media.id == file.fileId}) {
                         thirdBlock.append(ContextMenuItem(strings().messageContextRemoveGif, handler: {
@@ -1556,8 +1561,9 @@ public func chatMenuItems(for message: Message, entry: ChatHistoryEntry?, textLa
                         }
                     }
                 }
+                }
 
-                if !data.isMediaStory, data.message.pendingProcessingAttribute == nil {
+                if canSaveMedia, !data.isMediaStory, data.message.pendingProcessingAttribute == nil {
                     let saveMediaItem = messageFileSaveMenuItem(file: file, context: context, message: message, title: strings().chatContextSaveMedia, keyEquivalent: .cmds)
                     thirdBlock.append(saveMediaItem.regramAction(.saveMedia))
                     if saveMediaItem.submenu == nil {
@@ -1572,7 +1578,7 @@ public func chatMenuItems(for message: Message, entry: ChatHistoryEntry?, textLa
                     }
                 }
 
-            } else if let image = data.image, !data.isMediaStory {
+            } else if let image = data.image, canSaveMedia, !data.isMediaStory {
                 if let resourceData = data.resourceData, resourceData.complete {
                     let text = strings().chatContextCopyMedia
                     thirdBlock.append(ContextMenuItem(text, handler: {

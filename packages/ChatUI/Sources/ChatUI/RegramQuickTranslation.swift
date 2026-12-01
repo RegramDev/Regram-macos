@@ -22,20 +22,30 @@ private func quickTranslationKey(_ message: Message) -> RGBookmarkMessageId {
 }
 
 private func quickTranslationSourceText(_ message: Message) -> String {
-    if let page = regramRichTranslationPage(message) { return richTextPlainPreview(from: page).text }
+    if let page = regramRichTranslationPage(message) { return regramRichPlainText(from: page) }
     return message.text
 }
 
+private func regramQuickTranslationIsActive(_ item: ChatRowItem, message: Message, settings: RegramAccountSettings) -> Bool {
+    if regramQuickTranslationLanguage(message, settings: settings) != nil { return true }
+    if case .complete = item.entry.additionalData.translate { return true }
+    return false
+}
+
 private func regramQuickTranslationCanProcess(_ item: ChatRowItem) -> Bool {
-    guard let message = item.message, message.id.namespace == Namespaces.Message.Cloud,
-          message.id.peerId.namespace != Namespaces.Peer.SecretChat, !quickTranslationSourceText(message).isEmpty,
-          message.adAttribute == nil, !message.containsSecretMedia, !message.isCopyProtected(cachedData: item.chatInteraction.presentation.cachedData),
-          !message.media.contains(where: { $0 is TelegramMediaAction || $0 is TelegramMediaExpiredContent || $0 is TelegramMediaPaidContent }) else { return false }
+    guard let rawMessage = item.message, !rgAdTextWasFiltered(rawMessage) else { return false }
+    let message = rgAdOriginalMessage(rawMessage)
+    guard message.id.namespace == Namespaces.Message.Cloud,
+          regramSupportsSelectedTranslationProvider(message, cachedData: item.chatInteraction.presentation.cachedData),
+          !quickTranslationSourceText(message).isEmpty,
+          message.adAttribute == nil,
+          !message.media.contains(where: { $0 is TelegramMediaAction }) else { return false }
     return true
 }
 
 func regramQuickTranslationIsAvailable(_ item: ChatRowItem) -> Bool {
-    guard let message = item.message, item.isIncoming, regramQuickTranslationCanProcess(item) else { return false }
+    guard let rawMessage = item.message, item.isIncoming, regramQuickTranslationCanProcess(item) else { return false }
+    let message = rgAdOriginalMessage(rawMessage)
     let accountId = item.context.peerId.toInt64()
     let settings = RegramPreferences.shared.settings(accountId: accountId)
     if regramQuickTranslationLanguage(message, settings: settings) != nil || RegramQuickTranslationTasks.shared.task(accountId: accountId, messageId: quickTranslationKey(message)) != nil { return true }
@@ -48,7 +58,8 @@ func regramQuickTranslationIsAvailable(_ item: ChatRowItem) -> Bool {
 }
 
 func regramToggleQuickTranslation(_ item: ChatRowItem) {
-    guard let message = item.message else { return }
+    guard let rawMessage = item.message else { return }
+    let message = rgAdOriginalMessage(rawMessage)
     let interaction = item.chatInteraction
     let context = item.context
     let accountId = context.peerId.toInt64()
@@ -60,7 +71,7 @@ func regramToggleQuickTranslation(_ item: ChatRowItem) {
         interaction.regramQuickTranslationRequests.removeValue(forKey: message.id)?.dispose()
         return
     }
-    if regramQuickTranslationLanguage(message, settings: settings) != nil {
+    if regramQuickTranslationIsActive(item, message: message, settings: settings) {
         _ = context.account.postbox.transaction { transaction in
             transaction.updateMessage(message.id) { current in
                 var attributes = current.attributes.filter { !($0 is RegramTranslationMessageAttribute) }
@@ -97,16 +108,14 @@ func regramToggleQuickTranslation(_ item: ChatRowItem) {
         })
         return context.account.postbox.transaction { transaction -> [String]? in
             guard let current = transaction.getMessage(message.id), current.stableVersion == message.stableVersion,
-                  !current.containsSecretMedia, !current.isCopyProtected(cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)),
-                  !current.media.contains(where: { $0 is TelegramMediaPaidContent || $0 is TelegramMediaExpiredContent }) else { return nil }
+                  regramSupportsSelectedTranslationProvider(current, cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)) else { return nil }
             return regramLLMTranslationContext(transaction: transaction, message: current, settings: configuration)
         } |> castError(TranslateFetchError.self) |> mapToSignal { history -> Signal<(String, [MessageTextEntity]), TranslateFetchError> in
         guard let history, isCurrent() else { return .fail(.outdated) }
         return regramProtectedTranslation(text: message.text, to: target, accountId: accountId, settings: configuration, ranges: ranges, protectedIds: protected, context: history, permitsNetworkFallback: {
             context.account.postbox.transaction { transaction -> Bool in
                 guard isCurrent(), let current = transaction.getMessage(message.id), current.stableVersion == message.stableVersion,
-                      !current.containsSecretMedia, !current.isCopyProtected(cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)),
-                      !current.media.contains(where: { $0 is TelegramMediaPaidContent || $0 is TelegramMediaExpiredContent }) else { return false }
+                      regramSupportsSelectedTranslationProvider(current, cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)) else { return false }
                 return true
             }
         }) |> map { result in
@@ -139,7 +148,8 @@ func regramToggleQuickTranslation(_ item: ChatRowItem) {
         return postbox.transaction { transaction -> Bool in
             var applied = false
             transaction.updateMessage(message.id) { current in
-                guard current.stableVersion == message.stableVersion, isCurrent(), !current.isCopyProtected(cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)) else { return .skip }
+                guard current.stableVersion == message.stableVersion, isCurrent(),
+                      regramSupportsSelectedTranslationProvider(current, cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)) else { return .skip }
                 var attributes = current.attributes.filter { !($0 is TranslationMessageAttribute || $0 is RegramTranslationMessageAttribute) }
                 attributes.append(TranslationMessageAttribute(text: text, entities: entities, toLang: target))
                 attributes.append(RegramTranslationMessageAttribute(configuration: configuration, quickToLang: target))
@@ -170,6 +180,8 @@ private func regramToggleRichQuickTranslation(_ item: ChatRowItem, message: Mess
     let key = quickTranslationKey(message)
     let tasks = RegramQuickTranslationTasks.shared
     let settings = RegramPreferences.shared.settings(accountId: accountId)
+    let originalPage = regramRichTranslationPage(message)
+    let originalEdited = message.editedAttribute
     let viaProvider: (RegramAccountSettings) -> Signal<InstantPage, TranslateFetchError> = { settings in
         regramTranslateRichMessage(account: context.account, messageId: message.id, to: target, settings: settings, isCurrent: isCurrent)
     }
@@ -177,13 +189,14 @@ private func regramToggleRichQuickTranslation(_ item: ChatRowItem, message: Mess
     fallback["translationBackend"] = .string("google")
     let translated: Signal<InstantPage, TranslateFetchError>
     if settings["translationBackend"].string == "default" {
-        translated = context.engine.messages.translateRichMessage(messageId: message.id, toLang: target)
+        translated = context.engine.messages.translateRichMessage(messageId: message.id, toLang: RegramChatLanguagePolicy.targetCode(target), persist: false)
         |> mapError { _ in TranslateFetchError.network }
+        |> `catch` { _ -> Signal<InstantPage?, TranslateFetchError> in .single(nil) }
         |> mapToSignal { page -> Signal<InstantPage, TranslateFetchError> in
-            page.map { .single($0) } ?? viaProvider(fallback)
-        }
-        |> `catch` { error -> Signal<InstantPage, TranslateFetchError> in
-            if case .outdated = error { return .fail(error) }
+            guard isCurrent() else { return .fail(.outdated) }
+            if let page {
+                return .single(originalPage.map { regramMergeRichTranslationMedia(translated: page, original: $0) } ?? page)
+            }
             return viaProvider(fallback)
         }
     } else {
@@ -195,7 +208,10 @@ private func regramToggleRichQuickTranslation(_ item: ChatRowItem, message: Mess
         return postbox.transaction { transaction -> Bool in
             var applied = false
             transaction.updateMessage(message.id) { current in
-                guard current.stableVersion == message.stableVersion, isCurrent(), !current.isCopyProtected(cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)) else { return .skip }
+                guard isCurrent(),
+                      regramSupportsSelectedTranslationProvider(current, cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)),
+                      regramRichTranslationPage(current) == originalPage,
+                      current.editedAttribute?.date == originalEdited?.date else { return .skip }
                 var attributes = current.attributes.filter { !($0 is TranslationMessageAttribute || $0 is RegramTranslationMessageAttribute) }
                 attributes.append(TranslationMessageAttribute(text: "", entities: [], toLang: target, instantPage: page))
                 attributes.append(RegramTranslationMessageAttribute(configuration: configuration, quickToLang: target))
@@ -237,10 +253,11 @@ final class RegramQuickTranslationButton: ImageButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func update(_ item: ChatRowItem) {
-        guard let message = item.message else { return }
+        guard let rawMessage = item.message else { return }
+        let message = rgAdOriginalMessage(rawMessage)
         let accountId = item.context.peerId.toInt64()
         let loading = RegramQuickTranslationTasks.shared.task(accountId: accountId, messageId: quickTranslationKey(message)) != nil
-        let active = regramQuickTranslationLanguage(message, settings: RegramPreferences.shared.settings(accountId: accountId)) != nil
+        let active = regramQuickTranslationIsActive(item, message: message, settings: RegramPreferences.shared.settings(accountId: accountId))
         backgroundColor = item.presentation.colors.grayBackground
         set(image: item.presentation.icons.chat_translate, for: .Normal)
         imageView.isHidden = loading

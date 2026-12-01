@@ -78,9 +78,10 @@ private func regramSearchRichBlocks(_ blocks: [InstantPageBlock], reveal: Bool, 
         }.joined(separator: " ")
         case let .table(title, rows, _, _, _): return ([rich(title)] + rows.prefix(16).map { $0.cells.compactMap { $0.text.map(rich) }.joined(separator: " ") }).joined(separator: " ")
         case let .details(title, blocks, _): return rich(title) + " " + nested(blocks)
-        case let .collage(blocks, caption), let .slideshow(blocks, caption): return nested(blocks) + " " + rich(caption.text)
-        case let .image(_, caption, _, _, _), let .video(_, caption, _, _, _), let .audio(_, caption), let .document(_, caption): return rich(caption.text)
+        case let .postEmbed(_, _, _, _, _, blocks, caption), let .collage(blocks, caption), let .slideshow(blocks, caption): return nested(blocks) + " " + rich(caption.text) + " " + rich(caption.credit)
+        case let .image(_, caption, _, _, _), let .video(_, caption, _, _, _), let .audio(_, caption), let .document(_, caption), let .webEmbed(_, _, _, caption, _, _, _), let .map(_, _, _, _, caption): return rich(caption.text) + " " + rich(caption.credit)
         case let .buttonRow(_, buttons): return buttons.map { rich($0.text) }.joined(separator: " ")
+        case let .relatedArticles(title, articles): return ([rich(title)] + articles.prefix(16).map { [$0.title ?? "", $0.description ?? ""].joined(separator: " ") }).joined(separator: " ")
         default: return ""
         }
     }.joined(separator: " ")

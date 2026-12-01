@@ -62,11 +62,11 @@ private struct State : Equatable {
     var inProgressItems: [DownloadItem]
 }
 
-private func _id_recent(_ messageId: MessageId) -> InputDataIdentifier {
-    return .init("_id_recent_\(messageId.string)")
+private func _id_recent(_ messageId: MessageId, _ resourceId: String) -> InputDataIdentifier {
+    return .init("_id_recent_\(messageId.string)_\(resourceId)")
 }
-private func _id_downloading(_ messageId: MessageId) -> InputDataIdentifier {
-    return .init("_id_downloading\(messageId.string)")
+private func _id_downloading(_ messageId: MessageId, _ resourceId: String) -> InputDataIdentifier {
+    return .init("_id_downloading_\(messageId.string)_\(resourceId)")
 }
 
 private let _id_recent_separator = InputDataIdentifier("_id_recent_separator")
@@ -85,8 +85,8 @@ private func entries(_ state: State, arguments: Arguments) -> [InputDataEntry] {
 
     if !state.inProgressItems.isEmpty {
         for item in state.inProgressItems {
-            entries.append(.custom(sectionId: sectionId, index: index, value: .none, identifier: _id_downloading(item.message.id), equatable: .init(item), comparable: nil, item: { initialSize, stableId in
-                return PeerMediaFileRowItem(initialSize, arguments.interaction, .messageEntry(item.message, [], .defaultSettings, viewType), galleryType: .recentDownloaded, gallery: arguments.gallery, viewType: viewType, customTheme: clearTheme)
+            entries.append(.custom(sectionId: sectionId, index: index, value: .none, identifier: _id_downloading(item.message.id, item.resourceId.stringRepresentation), equatable: .init(item), comparable: nil, item: { initialSize, stableId in
+                return PeerMediaFileRowItem(initialSize, arguments.interaction, .messageEntry(item.message, [], .defaultSettings, viewType), galleryType: .recentDownloaded, gallery: arguments.gallery, viewType: viewType, customTheme: clearTheme, stableId: stableId)
             }))
             index += 1
         }
@@ -101,8 +101,8 @@ private func entries(_ state: State, arguments: Arguments) -> [InputDataEntry] {
 
 
         for item in state.doneItems {
-            entries.append(.custom(sectionId: sectionId, index: index, value: .none, identifier: _id_recent(item.message.id), equatable: .init(item), comparable: nil, item: { initialSize, stableId in
-                return PeerMediaFileRowItem(initialSize, arguments.interaction, .messageEntry(item.message, [], .defaultSettings, viewType), galleryType: .recentDownloaded, gallery: arguments.gallery, viewType: viewType, customTheme: clearTheme)
+            entries.append(.custom(sectionId: sectionId, index: index, value: .none, identifier: _id_recent(item.message.id, item.resourceId), equatable: .init(item), comparable: nil, item: { initialSize, stableId in
+                return PeerMediaFileRowItem(initialSize, arguments.interaction, .messageEntry(item.message, [], .defaultSettings, viewType), galleryType: .recentDownloaded, gallery: arguments.gallery, viewType: viewType, customTheme: clearTheme, stableId: stableId)
             }))
             index += 1
         }
@@ -184,11 +184,46 @@ public func DownloadsController<Context: AccountContextProtocol>(context: Contex
         showModal(with: ChatListUIHooks.shared.makeForwardMessagesModal(context, messages), for: context.window)
     }
     interaction.deleteMessages = { ids, _ in
-        let signal = context.account.postbox.transaction { transaction -> [Message] in
-            return ids.compactMap { transaction.getMessage($0) }
-        } |> mapToSignal { messages ->Signal<Float, NoError> in
-            let ids = messages.compactMap { $0.file?.resource.id }
-            return context.account.postbox.mediaBox.removeCachedResources(ids, force: true, notify: true)
+        let idSet = Set(ids)
+        let stateSnapshot = stateValue.with { $0 }
+        var activeResourceIds = Set<MediaResourceId>()
+        for item in stateSnapshot.inProgressItems where idSet.contains(item.message.id) {
+            activeResourceIds.insert(item.resourceId)
+        }
+        var knownResourceIds = activeResourceIds
+        for item in stateSnapshot.doneItems where idSet.contains(item.message.id) {
+            knownResourceIds.insert(MediaResourceId(item.resourceId))
+        }
+        for resourceId in activeResourceIds {
+            context.fetchManager.cancelInteractiveFetches(resourceId: resourceId.stringRepresentation)
+        }
+        let signal = context.account.postbox.transaction { transaction -> [MediaResourceId] in
+            var resourceIds = knownResourceIds
+            let recentEntries = transaction.getOrderedListItems(collectionId: Namespaces.OrderedItemList.RecentDownloads)
+            for entry in recentEntries {
+                if let item = entry.contents.get(RecentDownloadItem.self), idSet.contains(item.messageId) {
+                    resourceIds.insert(MediaResourceId(item.resourceId))
+                    transaction.removeOrderedItemListItem(collectionId: Namespaces.OrderedItemList.RecentDownloads, itemId: entry.id)
+                }
+            }
+            for messageId in ids {
+                if let message = transaction.getMessage(messageId) {
+                    for media in message.effectiveMedia {
+                        if let file = media as? TelegramMediaFile {
+                            resourceIds.insert(file.resource.id)
+                            for alternative in file.alternativeRepresentations {
+                                resourceIds.insert(alternative.resource.id)
+                            }
+                        }
+                    }
+                }
+            }
+            return Array(resourceIds)
+        } |> mapToSignal { resourceIds -> Signal<Float, NoError> in
+            if resourceIds.isEmpty {
+                return .single(1.0)
+            }
+            return context.account.postbox.mediaBox.removeCachedResources(resourceIds, force: true, notify: true)
         }
         _ = signal.start()
     }
@@ -278,18 +313,24 @@ public func DownloadsController<Context: AccountContextProtocol>(context: Contex
     
     actionsDisposable.add(combineLatest(queue: .mainQueue(), searchValue, downloadItems).start(next: { search, values in
         
-        let sf:(TelegramMediaFile)->Bool = { file -> Bool in
-            if let filename = file.fileName {
-                return filename.lowercased().hasPrefix(search.lowercased())
-            } else {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matches: (Message) -> Bool = { message in
+            if query.isEmpty {
                 return true
             }
+            if let filename = message.file?.fileName?.lowercased(), filename.contains(query) {
+                return true
+            }
+            if !message.text.isEmpty, message.text.lowercased().contains(query) {
+                return true
+            }
+            return false
         }
         
         updateState { current in
             var current = current
-            current.doneItems = values.doneItems.filter { $0.message.file != nil }.filter { sf($0.message.file!) }
-            current.inProgressItems = values.inProgressItems.filter { $0.message.file != nil }.filter { sf($0.message.file!) }
+            current.doneItems = values.doneItems.filter { $0.message.file != nil && matches($0.message) }
+            current.inProgressItems = values.inProgressItems.filter { $0.message.file != nil && matches($0.message) }
             return current
         }
     }))

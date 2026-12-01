@@ -1019,7 +1019,7 @@ private func entries(_ state: State, arguments: Arguments) -> [InputDataEntry] {
 
 
 
-private func translateModalText(context: any AccountContextProtocol, text: String, entities: [MessageTextEntity], from: String?, to: String, configState: AppConfigTranslateState, tone: TranslationTone, permitsExternal: Bool, llmContext: [String], settings: RegramAccountSettings, permitsNetworkFallback: @escaping () -> Signal<Bool, NoError>) -> Signal<(detect: String?, result: String, entities: [MessageTextEntity]), Translate.Error> {
+private func translateModalText(context: any AccountContextProtocol, text: String, entities: [MessageTextEntity], from: String?, to: String, configState: AppConfigTranslateState, tone: TranslationTone, permitsExternal: Bool, messageId: MessageId? = nil, llmContext: [String], settings: RegramAccountSettings, permitsNetworkFallback: @escaping () -> Signal<Bool, NoError>) -> Signal<(detect: String?, result: String, entities: [MessageTextEntity]), Translate.Error> {
     if text.allSatisfy(\.isWhitespace) { return .single((detect: nil, result: text, entities: entities)) }
     if permitsExternal, settings["translationBackend"].string != "default" {
         let ranges = entities.enumerated().map { RGTranslationLinkPlan.ProtectedRange(range: NSRange(location: $0.element.range.lowerBound, length: $0.element.range.count), id: $0.offset) }
@@ -1056,12 +1056,12 @@ private func translateModalText(context: any AccountContextProtocol, text: Strin
 
     switch permitsExternal ? configState : .enabled {
     case .enabled:
-        return regramTranslateTelegramText(engine: context.engine, text: text, to: to, entities: entities, tone: tone) |> `catch` { error in
+        return regramTranslateTelegramText(engine: context.engine, text: text, to: to, entities: entities, tone: tone, messageId: messageId, permitsTextRetry: permitsExternal) |> `catch` { error in
             if permitsExternal { return .single(nil) }
             if case .limitExceeded = error { return .fail(.limitExceeded) }
             return .fail(.generic)
         } |> mapToSignal { result in
-            if let result { return .single((detect: nil, result: result.0, entities: result.1)) }
+            if let result, !result.0.isEmpty { return .single((detect: nil, result: result.0, entities: result.1)) }
             return permitsExternal ? alternative() : .fail(.generic)
         }
     case .alternative:
@@ -1105,6 +1105,7 @@ public func TranslateModalController(context: any AccountContextProtocol, from: 
     }
     let accountId = context.peerId.toInt64()
     var configurationIdentity = RegramPreferences.shared.settings(accountId: accountId).translationIdentity
+    let requestGeneration = Atomic<UInt64>(value: 0)
 
     let entities = onUse == nil ? entities : entities.filter { entity in
         if case .FormattedDate = entity.type {
@@ -1270,29 +1271,44 @@ public func TranslateModalController(context: any AccountContextProtocol, from: 
         }
 
         if !isInputMode, isRichMessage, let messageId {
-            // Rich messages translate through messages.translateRichMessage (layer 228); the result is an
-            // InstantPage — rendered in the RESULT row via IV2, and stored on the message by the core so
-            // the chat's inline translation shows the same rich result.
             let richSettings = RegramPreferences.shared.settings(accountId: accountId)
+            let richIdentity = richSettings.translationIdentity
+            let generation = requestGeneration.modify { $0 &+ 1 }
+            let isCurrent: () -> Bool = {
+                requestGeneration.with { $0 } == generation && RegramPreferences.shared.settings(accountId: accountId).translationIdentity == richIdentity
+            }
             let target = state.to
             let viaProvider: (RegramAccountSettings) -> Signal<InstantPage?, TranslationError> = { settings in
-                regramTranslateRichMessage(account: context.account, messageId: messageId, to: target, settings: settings)
+                regramTranslateRichMessage(account: context.account, messageId: messageId, to: target, settings: settings, isCurrent: isCurrent, tone: state.tone)
                 |> map(Optional.init)
                 |> mapError { _ in TranslationError.generic }
             }
-            let richSignal: Signal<InstantPage?, TranslationError>
-            if richSettings["translationBackend"].string == "default" {
-                var fallback = richSettings
-                fallback["translationBackend"] = .string("google")
-                richSignal = context.engine.messages.translateRichMessage(messageId: messageId, toLang: target, tone: state.tone)
-                |> `catch` { _ in viaProvider(fallback) }
-                |> mapToSignal { page -> Signal<InstantPage?, TranslationError> in
-                    page != nil ? .single(page) : viaProvider(fallback)
+            let richPolicy = context.account.postbox.transaction { transaction -> (Bool, InstantPage?) in
+                guard let original = transaction.getMessage(messageId) else { return (false, richPage) }
+                let permitsExternal = original.id.namespace == Namespaces.Message.Cloud && regramSupportsSelectedTranslationProvider(original, cachedData: transaction.getPeerCachedData(peerId: messageId.peerId))
+                return (permitsExternal, regramRichTranslationPage(original) ?? richPage)
+            } |> castError(TranslationError.self)
+            let richSignal: Signal<InstantPage?, TranslationError> = richPolicy |> mapToSignal { permitsExternal, originalPage -> Signal<InstantPage?, TranslationError> in
+                func merge(_ page: InstantPage?) -> InstantPage? {
+                    guard let page else { return nil }
+                    return originalPage.map { regramMergeRichTranslationMedia(translated: page, original: $0) } ?? page
                 }
-                |> deliverOnMainQueue
-            } else {
-                richSignal = viaProvider(richSettings) |> deliverOnMainQueue
-            }
+                if !permitsExternal {
+                    return context.engine.messages.translateRichMessage(messageId: messageId, toLang: target, tone: state.tone, persist: false)
+                    |> map(merge)
+                }
+                if richSettings["translationBackend"].string == "default" {
+                    var fallback = richSettings
+                    fallback["translationBackend"] = .string("google")
+                    return context.engine.messages.translateRichMessage(messageId: messageId, toLang: target, tone: state.tone, persist: false)
+                    |> `catch` { _ -> Signal<InstantPage?, TranslationError> in .single(nil) }
+                    |> mapToSignal { page -> Signal<InstantPage?, TranslationError> in
+                        if let merged = merge(page) { return .single(merged) }
+                        return viaProvider(fallback)
+                    }
+                }
+                return viaProvider(richSettings)
+            } |> deliverOnMainQueue
             disposable.set(getAnalyticsContext().preservingPresentation(richSignal).start(next: { page in
                 updateState { current in
                     var current = current
@@ -1408,15 +1424,16 @@ public func TranslateModalController(context: any AccountContextProtocol, from: 
             if let messageId {
                 sourcePolicy = context.account.postbox.transaction { transaction -> (Message?, Bool, [String]) in
                     guard let original = transaction.getMessage(messageId) else { return (nil, false, []) }
-                    let cached = transaction.getPeerCachedData(peerId: messageId.peerId) as? CachedUserData
-                    let privateProtected = cached.map { $0.flags.contains(.copyProtectionEnabled) || $0.flags.contains(.myCopyProtectionEnabled) } ?? false
-                    var external = original.id.namespace == Namespaces.Message.Cloud && original.id.peerId.namespace != Namespaces.Peer.SecretChat && !original.containsSecretMedia && !original.isCopyProtected() && !privateProtected && !original.media.contains { $0 is TelegramMediaPaidContent || $0 is TelegramMediaPoll } && !isRichMessage
+                    var external = original.id.namespace == Namespaces.Message.Cloud && regramSupportsSelectedTranslationProvider(original, cachedData: transaction.getPeerCachedData(peerId: messageId.peerId)) && !original.media.contains { $0 is TelegramMediaPoll } && !isRichMessage
                     switch source {
                     case .some(.transcription):
                         guard original.attributes.compactMap({ $0 as? AudioTranscriptionMessageAttribute }).first?.text == text else { return (nil, false, []) }
                     case .some(.poll), .some(.richMessage): external = false
                     default:
-                        if external, original.text != text { return (nil, false, []) }
+                        if external, original.text != text {
+                            let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                            if lines.isEmpty || !lines.allSatisfy({ original.text.contains($0) }) { return (nil, false, []) }
+                        }
                     }
                     return (original, external, external ? regramLLMTranslationContext(transaction: transaction, message: original, settings: settings) : [])
                 } |> castError(Translate.Error.self)
@@ -1432,26 +1449,25 @@ public func TranslateModalController(context: any AccountContextProtocol, from: 
                     }
                     return .complete()
                 }
-                let useExternal = permitsExternal && settings["translationBackend"].string != "default"
-                if useExternal || messageId == nil || (isTranscription && permitsExternal) {
+                if permitsExternal || messageId == nil {
                     let permitsRequest: () -> Signal<Bool, NoError> = {
                         context.account.postbox.transaction { transaction -> Bool in
                             guard RegramPreferences.shared.settings(accountId: accountId).translationIdentity == settings.translationIdentity else { return false }
                             guard let original else { return !isSourceBacked }
                             guard let current = transaction.getMessage(original.id), current.stableVersion == original.stableVersion else { return false }
-                            if useExternal {
-                                guard !current.containsSecretMedia, !current.isCopyProtected() else { return false }
-                                if let cached = transaction.getPeerCachedData(peerId: current.id.peerId) as? CachedUserData, cached.flags.contains(.copyProtectionEnabled) || cached.flags.contains(.myCopyProtectionEnabled) { return false }
+                            if permitsExternal {
+                                guard regramSupportsSelectedTranslationProvider(current, cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)) else { return false }
                             }
                             return true
                         }
                     }
-                    let translated = translateModalText(context: context, text: text, entities: entities, from: state.from, to: state.to, configState: configState, tone: state.tone, permitsExternal: useExternal || (permitsExternal && messageId == nil), llmContext: history, settings: settings, permitsNetworkFallback: permitsRequest)
+                    let nativeMessageId: MessageId? = (isTranscription || (original != nil && original?.text != text)) ? nil : messageId
+                    let translated = translateModalText(context: context, text: text, entities: entities, from: state.from, to: state.to, configState: configState, tone: state.tone, permitsExternal: permitsExternal, messageId: nativeMessageId, llmContext: history, settings: settings, permitsNetworkFallback: permitsRequest)
                     return translated |> mapToSignal { result in
                         permitsRequest() |> castError(Translate.Error.self) |> mapToSignal { valid in valid ? .single(result) : .fail(.generic) }
                     }
                 }
-                return regramTranslateTelegramText(engine: context.engine, text: text, to: state.to, entities: entities, tone: state.tone, messageId: messageId, permitsTextRetry: permitsExternal)
+                return regramTranslateTelegramText(engine: context.engine, text: text, to: state.to, entities: entities, tone: state.tone, messageId: messageId, permitsTextRetry: false)
                 |> mapError { error -> Translate.Error in
                     if case .limitExceeded = error { return .limitExceeded }
                     return .generic

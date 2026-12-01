@@ -18,23 +18,46 @@ private final class DownloadedMediaStoreContext {
     }
     
     public func start(postbox: Postbox, storeSettings: Signal<AutomaticMediaDownloadSettings, NoError>, timestamp: Int32, media: AnyMediaReference, completed: @escaping () -> Void) {
-        var resource: TelegramMediaResource?
-        if let image = media.media as? TelegramMediaImage {
-            resource = largestImageRepresentation(image.representations)?.resource
-        } else if let file = media.media as? TelegramMediaFile {
-            resource = file.resource
+        guard let file = media.media as? TelegramMediaFile,
+              !file.isMusic, !file.isAnimated, !file.isVideo, !file.isVoice, !file.isInstantVideo, !file.isSticker else {
+            completed()
+            return
         }
-        if let resource = resource {
-            self.disposable = (storeSettings
+        let resource: TelegramMediaResource = file.resource
+        self.disposable = (storeSettings
             |> map { storeSettings -> Bool in
-                return true
+                return storeSettings.automaticSaveDownloadedFiles
             }
             |> take(1)
+            |> mapToSignal { store -> Signal<Bool, NoError> in
+                guard store else {
+                    return .single(false)
+                }
+                if case let .message(messageRef, _) = media, let messageId = messageRef.id {
+                    if messageId.peerId.namespace == Namespaces.Peer.SecretChat {
+                        return .single(false)
+                    }
+                    return postbox.transaction { transaction -> Bool in
+                        guard let message = transaction.getMessage(messageId) else {
+                            return false
+                        }
+                        if message.containsSecretMedia || message.isCopyProtected() {
+                            return false
+                        }
+                        if let cachedUserData = transaction.getPeerCachedData(peerId: messageId.peerId) as? CachedUserData,
+                           cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled) {
+                            return false
+                        }
+                        return true
+                    }
+                }
+                return .single(true)
+            }
             |> mapToSignal { store -> Signal<MediaResourceData, NoError> in
                 if !store {
                     return .complete()
                 } else {
-                    return postbox.mediaBox.resourceData(resource)
+                    return postbox.mediaBox.resourceData(resource) |> filter { $0.complete } |> take(1)
                 }
             }
             |> deliverOn(queue)).start(next: { data in
@@ -44,7 +67,7 @@ private final class DownloadedMediaStoreContext {
                 let storeAsset: () -> Void = {
                     if let file = media.media as? TelegramMediaFile {
                         if !file.isMusic && !file.isAnimated && !file.isVideo && !file.isVoice && !file.isInstantVideo && !file.isSticker {
-                            _ = copyToDownloads(file, postbox: postbox).start()
+                            _ = (copyToDownloads(file, postbox: postbox) |> take(1)).start()
                         }
                     }
                 }
@@ -52,10 +75,9 @@ private final class DownloadedMediaStoreContext {
                 storeAsset()
 
                 completed()
+            }, completed: {
+                completed()
             })
-        } else {
-            completed()
-        }
     }
 }
 

@@ -32,10 +32,14 @@ private class QuickLookPreviewItem : NSObject, QLPreviewItem {
     let media:Media
     let path:String
     init(with media:Media, path:String, ext:String = "txt") {
-        self.path = path + "." + ext
+        if ext.isEmpty {
+            self.path = path
+        } else {
+            self.path = path + "." + ext
+        }
         self.media = media
-        do {
-            try? FileManager.default.linkItem(atPath: path, toPath: self.path )
+        if self.path != path && !FileManager.default.fileExists(atPath: self.path) {
+            try? FileManager.default.linkItem(atPath: path, toPath: self.path)
         }
     }
     
@@ -111,9 +115,13 @@ public class QuickLookPreview : NSObject, QLPreviewPanelDelegate, QLPreviewPanel
             
             
             
-            signal = copyToDownloads(file, postbox: context.account.postbox) |> map { path in
+            signal = copyToDownloads(file, postbox: context.account.postbox) |> take(1) |> map { path in
                 if let path = path {
-                    return (Optional(path.nsstring.deletingPathExtension), Optional(path.nsstring.pathExtension))
+                    let ext = path.nsstring.pathExtension
+                    if ext.isEmpty {
+                        return (Optional(path), Optional(""))
+                    }
+                    return (Optional(path.nsstring.deletingPathExtension), Optional(ext))
                 } else {
                     return (nil, nil)
                 }

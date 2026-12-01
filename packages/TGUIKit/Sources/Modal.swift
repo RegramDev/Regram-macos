@@ -1426,13 +1426,13 @@ public class Modal: NSObject {
     }
     
     func observableView(_ view: NSView, didAddSubview: NSView) {
-        if isOverlay {
-            var subviews = self.window.contentView!.subviews
+        if isOverlay, parentView == nil, let contentView = self.window.contentView {
+            var subviews = contentView.subviews
             if let index = subviews.firstIndex(of: self.background) {
                 subviews.remove(at: index)
                 subviews.append(self.background)
             }
-            self.window.contentView?.subviews = subviews
+            contentView.subviews = subviews
         }
     }
     
@@ -1744,6 +1744,7 @@ public class Modal: NSObject {
     
     private func finishClosing() {
         window.removeAllHandlers(for: self)
+        morph?.cancel()
         morph = nil
         releaseSource(animated: false, duration: 0)
         visualEffectView?.removeFromSuperview()

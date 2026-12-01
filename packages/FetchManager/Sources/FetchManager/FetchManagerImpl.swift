@@ -58,7 +58,7 @@ private final class FetchManagerLocationEntry {
     
     var priorityKey: FetchManagerPriorityKey? {
         if !self.references.isEmpty || self.userInitiated {
-            return FetchManagerPriorityKey(locationKey: self.id.locationKey, hasElevatedPriority: self.elevatedPriorityReferenceCount > 0, userInitiatedPriority: userInitiatedPriorityIndices.last, topReference: self.references.copyItems().max())
+            return FetchManagerPriorityKey(locationKey: self.id.locationKey, hasElevatedPriority: self.elevatedPriorityReferenceCount > 0, userInitiatedPriority: userInitiatedPriorityIndices.last, topReference: self.references.copyItems().min())
         } else {
             return nil
         }
@@ -77,6 +77,7 @@ private final class FetchManagerActiveContext {
     var userInitiated: Bool
     var regramGeneration: UInt64 = 0
     var ranges = IndexSet()
+    var isCompleteFileFetch: Bool = false
     var disposable: Disposable?
     
     init(userInitiated: Bool) {
@@ -288,10 +289,11 @@ private final class FetchManagerCategoryContext {
             if activeContext.disposable == nil || activeContext.ranges != ranges {
                 if let entry = self.entries[id] {
                     activeContext.ranges = ranges
+                    activeContext.userInitiated = entry.userInitiated
                     let entryCompleted = self.regramCompletion(id: id, context: activeContext)
                     let storeManager = self.storeManager
                     let parsedRanges: [(Range<Int64>, MediaBoxFetchPriority)]?
-                    if ranges.count == 1 && ranges.min() == 0 && ranges.max() == Int(Int32.max) {
+                    if ranges.rangeView.count == 1, let range = ranges.rangeView.first, range.lowerBound == 0 && range.upperBound == Int(Int32.max) {
                         parsedRanges = nil
                     } else {
                         var resultRanges: [(Range<Int64>, MediaBoxFetchPriority)] = []
@@ -300,6 +302,7 @@ private final class FetchManagerCategoryContext {
                         }
                         parsedRanges = resultRanges
                     }
+                    activeContext.isCompleteFileFetch = parsedRanges == nil
                     activeContext.disposable?.dispose()
                     let postbox = self.postbox
                     
@@ -330,7 +333,13 @@ private final class FetchManagerCategoryContext {
                             let _ = addRecentDownloadItem(postbox: postbox, item: RecentDownloadItem(messageId: messageId, resourceId: entry.resourceReference.resource.id.stringRepresentation, timestamp: Int32(Date().timeIntervalSince1970), isSeen: false)).start()
                         }
                         
-                        if let storeManager = storeManager, let mediaReference = entry.mediaReference, case .remote = type {
+                        let isSecretChat: Bool
+                        if case let .chat(peerId) = entry.id.location, peerId.namespace == Namespaces.Peer.SecretChat {
+                            isSecretChat = true
+                        } else {
+                            isSecretChat = false
+                        }
+                        if let storeManager = storeManager, let mediaReference = entry.mediaReference, entry.userInitiated, !isSecretChat, case .remote = type {
                             return storeDownloadedMedia(storeManager: storeManager, media: mediaReference)
                             |> castError(FetchResourceError.self)
                             |> mapToSignal { _ -> Signal<FetchResourceSourceType, FetchResourceError> in
@@ -439,6 +448,7 @@ private final class FetchManagerCategoryContext {
                 activeContext.userInitiated = entry.userInitiated
                 if restart {
                     activeContext.ranges = ranges
+                    activeContext.isCompleteFileFetch = parsedRanges == nil && !isVideoPreload
                     
                     var userLocation: MediaResourceUserLocation = .other
                     switch entry.id.location {
@@ -485,7 +495,13 @@ private final class FetchManagerCategoryContext {
                                 let _ = addRecentDownloadItem(postbox: postbox, item: RecentDownloadItem(messageId: messageId, resourceId: entry.resourceReference.resource.id.stringRepresentation, timestamp: Int32(Date().timeIntervalSince1970), isSeen: false)).start()
                             }
                             
-                            if let storeManager = storeManager, let mediaReference = entry.mediaReference, case .remote = type {
+                            let isSecretChat: Bool
+                            if case let .chat(peerId) = entry.id.location, peerId.namespace == Namespaces.Peer.SecretChat {
+                                isSecretChat = true
+                            } else {
+                                isSecretChat = false
+                            }
+                            if let storeManager = storeManager, let mediaReference = entry.mediaReference, entry.userInitiated, !isSecretChat, case .remote = type {
                                 return storeDownloadedMedia(storeManager: storeManager, media: mediaReference)
                                 |> castError(FetchResourceError.self)
                                 |> mapToSignal { _ -> Signal<FetchResourceSourceType, FetchResourceError> in
@@ -534,13 +550,15 @@ private final class FetchManagerCategoryContext {
         var entriesRemoved = false
         let _ = entriesRemoved
         
+        let completedFullFile = isCompleted && (self.activeContexts[id]?.isCompleteFileFetch ?? false)
+        
         if let _ = self.entries[id] {
             self.entries.removeValue(forKey: id)
             entriesRemoved = true
             
             if let statusContext = self.statusContexts[id] {
                 if statusContext.hasEntry {
-                    if isCompleted {
+                    if completedFullFile {
                         statusContext.originalStatus = .Local
                     }
                     let previousStatus = statusContext.combinedStatus
@@ -602,6 +620,12 @@ private final class FetchManagerCategoryContext {
                     activeContext.disposable?.dispose()
                     activeContext.disposable = nil
                     self.activeContexts.removeValue(forKey: id)
+                }
+            } else if let currentTop = self.topEntryIdAndPriority, let entryPriorityKey = entry.priorityKey, entryPriorityKey < currentTop.1 {
+                self.topEntryIdAndPriority = nil
+                if let activeContext = self.activeContexts.removeValue(forKey: currentTop.0) {
+                    activeContext.disposable?.dispose()
+                    activeContext.disposable = nil
                 }
             }
             
@@ -872,7 +896,6 @@ public final class FetchManagerImpl: FetchManager {
                         if userInitiated {
                             entry.userInitiated = true
                         }
-                        let wasPaused = entry.isPaused
                         entry.isPaused = false
                         if let peerType = storeToDownloadsPeerType {
                             entry.storeToDownloadsPeerType = peerType
@@ -882,7 +905,7 @@ public final class FetchManagerImpl: FetchManager {
                             entry.elevatedPriorityReferenceCount += 1
                         }
                         assignedRangeIndex = entry.ranges.add(ranges)
-                        if userInitiated && !wasPaused {
+                        if userInitiated {
                             let userInitiatedIndex = strongSelf.takeNextUserInitiatedIndex()
                             assignedUserInitiatedIndex = userInitiatedIndex
                             entry.userInitiatedPriorityIndices.removeAll()

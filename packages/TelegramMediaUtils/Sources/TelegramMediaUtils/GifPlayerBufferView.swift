@@ -66,12 +66,15 @@ public final class GifPlayerBufferView : TransformImageView {
         let manager = SoftwareVideoLayerFrameManager(account: account, fileReference: fileReference, layerHolder: layerHolder)
         self.videoLayer = (manager, layerHolder)
         
-        manager.onRender = { [weak self] in
-            if self?.image != nil {
-                self?.imageHolder = self?.image
-                self?.clear()
-                self?.image = nil
-                self?.isRendering = true
+        manager.onRender = { [weak self, weak manager] in
+            guard let self, let manager, self.videoLayer?.0 === manager else {
+                return
+            }
+            if self.image != nil {
+                self.imageHolder = self.image
+                self.clear()
+                self.image = nil
+                self.isRendering = true
             }
         }
         manager.start()

@@ -504,6 +504,7 @@ class SharedAccountContext {
                                 RGLocalGiftAssets.removeAccount(account: localGiftsAccount)
                                 #if !SHARE
                                 RegramTranscriptionTasks.shared.cancelAccount(accountId)
+                                NotificationCenter.default.post(name: Notification.Name("regram.accountRemoved"), object: accountId)
                                 try? RegramCredentials.shared.removeLegacyAccount(accountId)
                                 #endif
                                 RegramPreferences.shared.removeAccount(accountId)
@@ -720,6 +721,9 @@ class SharedAccountContext {
 
 
          _ = self.accountManager.transaction({ transaction in
+            guard transaction.getRecords().contains(where: { $0.id == id }) else {
+                return
+            }
             if transaction.getCurrent()?.0 != id {
                 transaction.setCurrentId(id)
             }
@@ -777,11 +781,11 @@ class SharedAccountContext {
     }
     
     func showCall(with session:PCallSession) {
+        _ = crossCallSession.swap(session)
         appDelegate?.enumerateAccountContexts { accountContext in
             let callHeader = accountContext.bindings.rootNavigation().callHeader
             callHeader?.show(true, contextObject: session)
         }
-        _ = crossCallSession.swap(session)
     }
     private let groupCallContextValue:Promise<GroupCallContext?> = Promise(nil)
     var groupCallContext:Signal<GroupCallContext?, NoError> {

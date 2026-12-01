@@ -62,9 +62,8 @@ func regramTranslateOutgoingInput(context: any AccountContextProtocol, peerId: P
         }
     }
     if settings["translationBackend"].string != "default" { return external(settings) }
-    let native = regramTranslateTelegramText(engine: context.engine, text: input.inputText, to: target, entities: entities) |> `catch` { error -> Signal<(String, [MessageTextEntity])?, TranslationError> in
-        if case .tryAlternative = error { return .single(nil) }
-        return .fail(error)
+    let native = regramTranslateTelegramText(engine: context.engine, text: input.inputText, to: target, entities: entities) |> `catch` { _ -> Signal<(String, [MessageTextEntity])?, TranslationError> in
+        return .single(nil)
     }
     return native |> mapError { _ in TranslateFetchError.network } |> mapToSignal { result in
         if let result, !result.0.isEmpty { return .single(outgoingTranslationInput(text: result.0, entities: result.1, original: input)) }

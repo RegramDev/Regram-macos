@@ -267,17 +267,18 @@ public class GalleryModernControlsView: View {
         switch entry {
        
         case let .instantMedia(media, _):
+            let cantSave = !entry.regramCanExport(accountId: accountId, cachedData: cachedData)
             if media.media is TelegramMediaImage {
                 zoomInControl.isHidden = false
                 zoomOutControl.isHidden = false
                 rotateControl.isHidden = false
-                fastSaveControl.isHidden = false
+                fastSaveControl.isHidden = cantSave
             } else if let file = media.media as? TelegramMediaFile {
                 if file.isVideo {
                     zoomInControl.isHidden = false
                     zoomOutControl.isHidden = false
                     rotateControl.isHidden = false
-                    fastSaveControl.isHidden = false
+                    fastSaveControl.isHidden = cantSave || isHLSVideo(file: file)
                 }
             }
         case let .message(message):

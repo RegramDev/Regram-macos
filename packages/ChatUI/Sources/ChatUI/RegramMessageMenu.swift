@@ -24,12 +24,13 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
     let accountId = context.peerId.toInt64()
     let settings = RegramPreferences.shared.settings(accountId: accountId)
     let protected = message.containsSecretMedia || message.isCopyProtected(cachedData: interaction.presentation.cachedData)
+    let messageText = regramMessageText(message)
     var result: [ContextMenuItem] = []
-    if !message.text.isEmpty, !message.containsSecretMedia {
+    if !messageText.isEmpty, !message.containsSecretMedia {
         let speech = RegramMessageSpeech.shared
         let title = speech.isSpeaking(accountId: accountId, messageId: message.id) ? "ios.Native.StopSpeaking" : "ios.Native.Speak"
         result.append(ContextMenuItem(menuTitle(title), handler: {
-            speech.toggle(text: message.text, accountId: accountId, messageId: message.id)
+            speech.toggle(text: messageText, accountId: accountId, messageId: message.id)
         }, itemImage: MenuAnimation.menu_show_info.value).regramAction(.speak))
     }
     if settings["messageBookmarksEnabled"].bool, message.id.namespace == Namespaces.Message.Cloud, message.id.peerId.namespace != Namespaces.Peer.SecretChat, !message.containsSecretMedia {
@@ -56,9 +57,9 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
         }, itemImage: MenuAnimation.menu_edited.value).regramAction(.editHistory))
     }
     let filters = ContextMenu()
-    if !message.text.isEmpty {
+    if !messageText.isEmpty {
         filters.addItem(ContextMenuItem(menuTitle("menu.addFilter"), handler: {
-            let rule = RGMessageFilterRule(pattern: message.text, peerIds: [message.id.peerId.toInt64()])
+            let rule = RGMessageFilterRule(pattern: messageText, peerIds: [message.id.peerId.toInt64()])
             RegramPreferences.shared.update(accountId: accountId) { value in
                 var rules = value.filterRules
                 if !rules.contains(where: { $0.hasSameDefinition(as: rule) }) { rules.append(rule) }
@@ -91,11 +92,12 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
         }, itemImage: MenuAnimation.menu_plus.value))
     }
     let original = rgAdOriginalMessage(message)
+    let originalText = regramMessageText(original)
     if !protected, rgCanCorrectAds(original), original.effectivelyIncoming(context.peerId),
        original.id.peerId.namespace == Namespaces.Peer.CloudChannel || original.id.peerId.namespace == Namespaces.Peer.CloudGroup {
-        if rgAdMessageWasFiltered(message), !original.text.isEmpty {
+        if rgAdMessageWasFiltered(message), !originalText.isEmpty {
             filters.addItem(ContextMenuItem(menuTitle("ReSieve.Original"), handler: {
-                showModalText(for: context.window, text: original.text, title: menuTitle("ReSieve.Original"))
+                showModalText(for: context.window, text: originalText, title: menuTitle("ReSieve.Original"))
             }, itemImage: MenuAnimation.menu_eye.value))
         }
         if let makeController = FeatureNavigationHooks.shared.makeRegramAdSampleController {
@@ -119,9 +121,9 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
     result.append(ContextMenuItem(menuTitle("menu.json"), handler: {
         let details: [String: Any] = ["id": message.id.id, "namespace": message.id.namespace,
                                       "peerId": String(message.id.peerId.toInt64()), "timestamp": message.timestamp,
-                                      "text": protected ? "" : message.text, "threadId": message.threadId.map(String.init) ?? "",
+                                      "text": protected ? "" : messageText, "threadId": message.threadId.map(String.init) ?? "",
                                       "authorId": message.author.map { String($0.id.toInt64()) } ?? "",
-                                      "mediaTypes": message.media.map { String(describing: type(of: $0)) }]
+                                      "mediaTypes": regramMessageInspectableMedia(message).map { String(describing: type(of: $0)) }]
         if let data = try? JSONSerialization.data(withJSONObject: details, options: [.prettyPrinted, .sortedKeys]), let text = String(data: data, encoding: .utf8) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
@@ -165,7 +167,7 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
             interaction.update { $0.withSelectionState().withUpdatedSelectedMessages(ids) }
         }, itemImage: MenuAnimation.menu_select_messages.value).regramAction(.selectFromUser))
     }
-    if settings["showMediaMetadata"].bool, message.media.contains(where: { $0 is TelegramMediaImage || $0 is TelegramMediaFile }) {
+    if settings["showMediaMetadata"].bool, regramMessageInspectableMedia(message).contains(where: { $0 is TelegramMediaImage || $0 is TelegramMediaFile }) {
         result.append(ContextMenuItem(menuTitle("mediaDetails.title"), handler: {
             context.bindings.rootNavigation().push(RegramMediaDetailsController(context: context, message: message))
         }, itemImage: MenuAnimation.menu_show_info.value))

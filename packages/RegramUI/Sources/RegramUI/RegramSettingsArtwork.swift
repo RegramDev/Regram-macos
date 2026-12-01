@@ -55,6 +55,8 @@ public enum RegramSettingsArtwork {
                 context.setFillColor(theme.colors.accent.withAlphaComponent(0.14).cgColor)
                 context.addPath(CGPath(roundedRect: bounds, cornerWidth: 7, cornerHeight: 7, transform: nil))
                 context.fillPath()
+                context.translateBy(x: 0, y: size.height)
+                context.scaleBy(x: 1, y: -1)
                 context.draw(glyph, in: CGRect(x: (size.width - glyphSize.width) / 2, y: (size.height - glyphSize.height) / 2, width: glyphSize.width, height: glyphSize.height))
             })
         }

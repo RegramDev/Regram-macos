@@ -1052,7 +1052,8 @@ public final class ChatInteraction : InterfaceObserver  {
     public func clearContextQuery() {
         let text = presentation.effectiveInput.inputText
         let accountId = context.peerId.toInt64()
-        if RGAutomaticInlineBots.match(text, enabled: RegramPreferences.shared.settings(accountId: accountId)["features.autoInlineBotEnabled"].bool) != nil {
+        let autoInlineEnabled = RegramPreferences.shared.settings(accountId: accountId)["features.autoInlineBotEnabled"].bool
+        if RGAutomaticInlineBots.match(text, enabled: autoInlineEnabled) != nil || RegramLinkMetadata.shared.inlineQuery(text, enabled: autoInlineEnabled) != nil {
             RGAutomaticInlineBotDismissals.shared.dismiss(text, accountId: accountId, peerId: peerId.toInt64(), threadId: chatLocation.threadId)
             update { $0.updatedInputQueryResult { _ in nil } }
             return

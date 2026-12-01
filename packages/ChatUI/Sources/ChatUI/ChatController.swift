@@ -4156,7 +4156,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
 
         presentationDisposable.add((combineLatest(RegramTranscriptionTasks.shared.signal(accountId: context.peerId.toInt64()), self.chatLocationValue) |> deliverOnMainQueue).start(next: { [weak self] tasks, location in
             guard let self else { return }
-            let relevant = tasks.filter { $0.key.messageId.peerId == location.peerId.toInt64() && $0.threadId == location.threadId }
+            let relevant = tasks.filter { $0.key.messageId.peerId == location.peerId.toInt64() && (location.threadId == nil || $0.threadId == location.threadId) }
             let running = Set(relevant.filter { $0.state == .running }.map { MessageId(peerId: PeerId($0.key.messageId.peerId), namespace: $0.key.messageId.namespace, id: $0.key.messageId.id) })
             let completed = Set(relevant.filter { $0.state == .completed }.map { MessageId(peerId: PeerId($0.key.messageId.peerId), namespace: $0.key.messageId.namespace, id: $0.key.messageId.id) })
             let previous = self.regramTranscriptionLoadingIds
@@ -4717,7 +4717,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                             verifyAlert(for: chatInteraction.interactionContext.window, header: strings().chatPayStarsConfirmTitle, information: strings().chatPayStarsConfirmText(peer.displayTitle, amount, amount, messageCountText), ok: strings().chatPayStarsConfirmPayOther(messagesCount), option: strings().chatPayStarsConfirmCheckbox, optionIsSelected: false, successHandler: { [weak chatInteraction] result in
                                 guard let chatInteraction = chatInteraction else { return }
                                 guard chatPaidMessagePriceIsCurrent(chatInteraction, payStars) else { return }
-                                if starsState.balance.value > starsPrice {
+                                if starsState.balance.value >= starsPrice {
                                     chatInteraction.update({ current in
                                         return current
                                             .withUpdatedAlwaysPaidMessage(result == .thrid)
@@ -4738,7 +4738,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                             })
                             
                         } else {
-                            if starsState.balance.value > starsPrice {
+                            if starsState.balance.value >= starsPrice {
                                 invoke()
                             } else {
                                 journey?.discard()
@@ -4944,7 +4944,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
 
             Analytics.shared.send(AnalyticsEvents.chatMessageEdit(kind: chatAnalyticsMessageKind(state.message.anyMedia)))
             let urlPreview = urlPreviewMatchesInput(presentation, context: context) ? presentation.urlPreview : nil
-            let disableUrlPreview = presentation.interfaceState.composeDisableUrlPreview != nil && (urlPreview == nil || urlPreview?.0 == presentation.interfaceState.composeDisableUrlPreview)
+            let disableUrlPreview = (presentation.interfaceState.composeDisableUrlPreview != nil && (urlPreview == nil || urlPreview?.0 == presentation.interfaceState.composeDisableUrlPreview)) || RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["disableLinkPreview"].bool
 
             self.urlPreviewQueryState?.1.dispose()
             
@@ -4952,7 +4952,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
             let webpagePreviewAttribute: WebpagePreviewMessageAttribute?
             
             let media: RequestEditMessageMedia
-            if let webpreview = urlPreview?.1 {
+            if !disableUrlPreview, let webpreview = urlPreview?.1 {
                 webpagePreviewAttribute = .init(leadingPreview: !presentation.interfaceState.linkBelowMessage, forceLargeMedia: presentation.interfaceState.largeMedia, isManuallyAdded: false, isSafe: true)
                 if urlPreview?.0 == presentation.interfaceState.composeDisableUrlPreview {
                     media = .keep
@@ -5335,7 +5335,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                                     
                                     verifyChatSendPayment(for: chatInteraction.interactionContext.window, header: strings().chatPayStarsConfirmTitle, information: strings().chatPayStarsConfirmText(peer.displayTitle, amount, amount, messageCountText), ok: strings().chatPayStarsConfirmPayOther(messagesCount), option: strings().chatPayStarsConfirmCheckbox, analyticsContext: schedulingAnalyticsContext, successHandler: { result in
                                         guard chatPaidMessagePriceIsCurrent(chatInteraction, payStars) else { return }
-                                        if starsState.balance.value > starsPrice {
+                                        if starsState.balance.value >= starsPrice {
                                             chatInteraction.update({ current in
                                                 return current
                                                     .withUpdatedAlwaysPaidMessage(result == .thrid)
@@ -5353,7 +5353,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                                         submission?.discard()
                                     })
                                 } else {
-                                    if starsState.balance.value > starsPrice {
+                                    if starsState.balance.value >= starsPrice {
                                         invoke()
                                     } else {
                                         FeatureNavigationHooks.shared.showStarsPurchaseWithContext(context, context.window, .stars, nil, Int64(starsPrice), schedulingAnalyticsContext)
@@ -6402,7 +6402,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                         
                         verifyChatSendPayment(for: chatInteraction.interactionContext.window, header: strings().chatPayStarsConfirmTitle, information: strings().chatPayStarsConfirmText(peer.displayTitle, amount, amount, messageCountText), ok: strings().chatPayStarsConfirmPayOther(messagesCount), option: strings().chatPayStarsConfirmCheckbox, analyticsContext: schedulingAnalyticsContext, successHandler: { result in
                             guard chatPaidMessagePriceIsCurrent(chatInteraction, payStars) else { return }
-                            if starsState.balance.value > starsPrice {
+                            if starsState.balance.value >= starsPrice {
                                 chatInteraction.update({ current in
                                     return current
                                         .withUpdatedAlwaysPaidMessage(result == .thrid)
@@ -6417,7 +6417,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                         })
                         
                     } else {
-                        if starsState.balance.value > starsPrice {
+                        if starsState.balance.value >= starsPrice {
                             invoke()
                         } else {
                             FeatureNavigationHooks.shared.showStarsPurchaseWithContext(context, context.window, .stars, nil, Int64(starsPrice), schedulingAnalyticsContext)
@@ -7634,7 +7634,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                             stickerRequest?.restrict(to: origin)
                             confirmationResolved = true
                             guard chatPaidMessagePriceIsCurrent(chatInteraction, payStars) else { return }
-                            if starsState.balance.value > starsPrice {
+                            if starsState.balance.value >= starsPrice {
                                 chatInteraction.update({ current in
                                     return current
                                         .withUpdatedAlwaysPaidMessage(result == .thrid)
@@ -7660,7 +7660,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                         })
                         
                     } else {
-                        if starsState.balance.value > starsPrice {
+                        if starsState.balance.value >= starsPrice {
                             invoke()
                         } else {
                             showPurchase()
@@ -8129,8 +8129,12 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                     return state
                 }
             } else {
-                
-                if regramCanTranscribe(message, settings: regramSettings), !message.isCopyProtected(cachedData: strongSelf.chatInteraction.presentation.cachedData) {
+                if let transcription = message.audioTranscription, !transcription.isPending, transcription.error == nil, !transcription.text.isEmpty {
+                    strongSelf.updateState { current in var current = current; current.transribe[messageId] = .revealed(true); return current }
+                    return
+                }
+                if ["apple", "openAICompatible"].contains(regramSettings["transcriptionBackend"].string) {
+                    guard regramCanTranscribe(message, settings: regramSettings, cachedData: strongSelf.chatInteraction.presentation.cachedData) else { return }
                     strongSelf.updateState { current in var current = current; current.transribe[messageId] = .loading; return current }
                     let request = regramTranscribeMessage(account: context.account, message: message, settings: regramSettings, language: appCurrentLanguage.primaryLanguage.languageCode) |> deliverOnMainQueue
                     strongSelf.transcribeDisposable.set(request.start(next: { [weak strongSelf] _ in
@@ -8996,7 +9000,8 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                             return isInLocation && !hiddenAds.contains(message.id) && !regramShouldHideMessage(message, accountId: filterAccountId)
                         }
                         let lastVisibleIndex = visibleIndices.last
-                        for i in visibleIndices {
+                        let visibleIds = visibleIndices.map { view.entries[$0].message.id }
+                        for (visibleOffset, i) in visibleIndices.enumerated() {
                             let entry = view.entries[i]
                             var matches = false
                             if let topVisibleMessageRange = topVisibleMessageRange {
@@ -9016,7 +9021,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                                 matches = true
                             }
                             if matches {
-                                message = ChatPinnedMessage(messageId: entry.message.id, message: displayPinnedMessage(entry.message), others: view.entries.map { $0.message.id }, isLatest: i == view.entries.count - 1, index: view.entries.count - 1 - i, totalCount: view.entries.count)
+                                message = ChatPinnedMessage(messageId: entry.message.id, message: displayPinnedMessage(entry.message), others: visibleIds, isLatest: visibleOffset == visibleIndices.count - 1, index: visibleIndices.count - 1 - visibleOffset, totalCount: visibleIndices.count)
                             }
                         }
                         break
@@ -9055,8 +9060,9 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                         break
                     case let .HistoryView(view, _, _, _):
                         let hiddenAds = preparePinnedAds(view.entries.map(\.message))
-                        if let first = view.entries.first(where: { !hiddenAds.contains($0.message.id) }) {
-                            return ChatPinnedMessage(messageId: first.message.id, message: displayPinnedMessage(first.message), others: view.entries.map { $0.message.id }, isLatest: true, index: 0, totalCount: view.entries.count)
+                        let visibleEntries = view.entries.filter { !hiddenAds.contains($0.message.id) && !regramShouldHideMessage($0.message, accountId: filterAccountId) }
+                        if let first = visibleEntries.first {
+                            return ChatPinnedMessage(messageId: first.message.id, message: displayPinnedMessage(first.message), others: visibleEntries.map { $0.message.id }, isLatest: true, index: 0, totalCount: visibleEntries.count)
                         }
                     }
                     return nil
@@ -9824,7 +9830,13 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
         let previousPeerCache = Atomic<[PeerId: Peer]>(value: [:])
         
         
-        let peerInputActivities = chatLocationValue |> mapToSignal { location in
+        let hidePrivateActivities = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["features.hidePrivateChatActivities"])
+            |> map { $0["features.hidePrivateChatActivities"].bool && (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.SecretChat) }
+            |> distinctUntilChanged
+        let peerInputActivities = combineLatest(chatLocationValue, hidePrivateActivities) |> mapToSignal { location, hide -> Signal<[(PeerId, PeerInputActivity)], NoError> in
+            if hide {
+                return .single([])
+            }
             return context.account.peerInputActivities(peerId: .init(peerId: peerId, category: mode.activityCategory(location.threadId)))
         }
         
@@ -10200,21 +10212,25 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                                 messageIdsWithReactions.append(message.id)
                             }
                             if message.id.namespace == Namespaces.Message.Cloud {
-                                if !message.text.isEmpty {
-                                    messagesToTranslate.append(message)
-                                } else if let _ = message.media.first as? TelegramMediaPoll {
-                                    messagesToTranslate.append(message)
-                                } else if message.attributes.contains(where: { $0 is RichTextMessageAttribute }) {
-                                    messagesToTranslate.append(message)
-                                }
-                                if let media = message.media.first as? TelegramMediaFile, media.isVoice || media.isInstantVideo {
-                                    if case .revealed(true) = state.transribe[message.id] {
-                                        messagesToTranslateTranscribe.append(message)
+                                if !rgAdTextWasFiltered(message) {
+                                    let originalMessage = rgAdOriginalMessage(message)
+                                    if !originalMessage.text.isEmpty {
+                                        messagesToTranslate.append(originalMessage)
+                                    } else if let _ = originalMessage.media.first as? TelegramMediaPoll {
+                                        messagesToTranslate.append(originalMessage)
+                                    } else if originalMessage.attributes.contains(where: { $0 is RichTextMessageAttribute }) {
+                                        messagesToTranslate.append(originalMessage)
+                                    }
+                                    if let media = originalMessage.media.first as? TelegramMediaFile, media.isVoice || media.isInstantVideo {
+                                        if case .revealed(true) = state.transribe[originalMessage.id] {
+                                            messagesToTranslateTranscribe.append(originalMessage)
+                                        }
                                     }
                                 }
-                                if let reply = message.replyAttribute, let replyMessage = message.associatedMessages[reply.messageId] {
-                                    if !replyMessage.text.isEmpty {
-                                        repliesToTranslate.append(replyMessage)
+                                if let reply = message.replyAttribute, let replyMessage = message.associatedMessages[reply.messageId], !rgAdTextWasFiltered(replyMessage) {
+                                    let originalReply = rgAdOriginalMessage(replyMessage)
+                                    if !originalReply.text.isEmpty || originalReply.attributes.contains(where: { $0 is RichTextMessageAttribute }) {
+                                        repliesToTranslate.append(originalReply)
                                     }
                                 }
                             }

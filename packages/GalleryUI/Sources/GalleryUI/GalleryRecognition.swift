@@ -252,11 +252,8 @@ public final class GalleryRecognition {
             let text = text.map { $0.text }.joined(separator: "\n")
             guard RegramImageTranslationBudget.hasText(text) else { return false }
             let fromLang = Translate.detectLanguage(for: text)
-            let toLang = item.context.sharedContext.baseSettings.doNotTranslate.union([appAppearance.languageCode])
-            
-            if fromLang == nil || !toLang.contains(fromLang!) {
-                return true
-            }
+            let interfaceLanguage = RegramChatLanguagePolicy.interfaceCode(primary: appAppearance.language.primaryLanguage.languageCode, base: appAppearance.languageCode)
+            return RegramChatLanguagePolicy.canTranslateMessage(source: fromLang, interfaceLanguage: interfaceLanguage, configured: item.context.sharedContext.baseSettings.doNotTranslate)
         default:
             break
         }

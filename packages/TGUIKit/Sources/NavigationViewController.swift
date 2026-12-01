@@ -1370,7 +1370,7 @@ open class NavigationViewController: ViewController, CALayerDelegate,CAAnimation
     public func close(animated:Bool = true) ->Void {
         if stackCount > 1 && !isLocked {
             let controller = stack[0]
-            while stack.last != self.empty {
+            while stack.count > 1 && stack.last != self.empty {
                 let last = stack.removeLast()
                 removeFromStack(last)
             }
@@ -1522,7 +1522,7 @@ open class NavigationViewController: ViewController, CALayerDelegate,CAAnimation
                     
                     self.setControllerFrame(previous, frame: self.controllerFrame(for: previous, baseX: fullSlide ? -self.frame.width : 0))
 
-                    self.containerView.addSubview(previousContainer, positioned: .below, relativeTo: self.navigationBar)
+                    self.containerView.addSubview(previousContainer, positioned: .below, relativeTo: activeContainer)
 
 
                     let prevBackgroundView: NSView = View(frame: self.containerView.frame)

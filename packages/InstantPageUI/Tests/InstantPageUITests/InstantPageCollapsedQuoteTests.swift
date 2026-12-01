@@ -21,6 +21,47 @@ final class InstantPageCollapsedQuoteTests: XCTestCase {
         }
     }
 
+    func testCollapsedBlockQuoteRevealsOriginalChildrenAndCaption() throws {
+        let quote = InstantPageBlock.blockQuote(blocks: [
+            .paragraph(.plain("First paragraph")),
+            .paragraph(.plain("Second paragraph")),
+            .paragraph(.plain("Third paragraph")),
+            .paragraph(.plain("Hidden fourth paragraph"))
+        ], caption: .plain("Attribution"), collapsed: true)
+        let collapsed = self.layout([quote])
+        XCTAssertEqual(collapsed.detailsIndices, [0])
+        XCTAssertEqual(collapsed.collapsedDetailsIndex(forQuote: "Hidden fourth paragraph"), 0)
+        guard case let .blockQuoteDecoration(folded)? = collapsed.items.first,
+              case let .text(preview)? = collapsed.items.last else {
+            return XCTFail("Expected the folded quote decoration and preview")
+        }
+        XCTAssertEqual(folded.disclosure?.isExpanded, false)
+        XCTAssertEqual(preview.textItem.lines.count, 3)
+
+        let expanded = self.layout([quote], toggled: [0])
+        guard case let .blockQuoteDecoration(open)? = expanded.items.first else {
+            return XCTFail("Expected expanded quote decoration")
+        }
+        XCTAssertEqual(open.disclosure?.isExpanded, true)
+        XCTAssertNil(expanded.collapsedDetailsIndex(forQuote: "Hidden fourth paragraph"))
+        XCTAssertGreaterThan(expanded.contentSize.height, collapsed.contentSize.height)
+        let paragraphs = expanded.items.compactMap { item -> String? in
+            guard case let .text(text) = item else { return nil }
+            return text.textItem.attributedString.string
+        }
+        XCTAssertEqual(paragraphs.suffix(2), ["Hidden fourth paragraph", "Attribution"])
+    }
+
+    func testNestedCollapsedQuotesReserveDisclosureIndices() {
+        let inner = InstantPageBlock.blockQuote(blocks: [.paragraph(.plain("Nested quote"))], caption: .empty, collapsed: true)
+        let outer = InstantPageBlock.blockQuote(blocks: [inner], caption: .empty, collapsed: true)
+        let following = InstantPageBlock.details(title: .plain("Following disclosure"), blocks: [], expanded: false)
+        let blocks = [outer, following]
+        XCTAssertEqual(self.layout(blocks).detailsIndices, [0, 2])
+        XCTAssertEqual(self.layout(blocks, toggled: [0]).detailsIndices, [0, 1, 2])
+        XCTAssertEqual(self.layout(blocks, toggled: [0]).collapsedDetailsIndex(forQuote: "Nested quote"), 1)
+    }
+
     func testHiddenQuoteBecomesHighlightableAfterExpansion() throws {
         let blocks: [InstantPageBlock] = [.details(title: .plain("Section"), blocks: [.paragraph(.bold(.plain("before quoted passage after")))], expanded: false)]
         let collapsed = layout(blocks)

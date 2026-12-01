@@ -111,14 +111,13 @@ private final class InstantPageV2DetailsHeaderView: View {
     private let chevronLayer: InstantPageV2DetailsChevronLayer
     private(set) var isExpanded: Bool
 
-    init(item: InstantPageV2DetailsItem, color: NSColor) {
-        self.chevronLayer = InstantPageV2DetailsChevronLayer(color: color, expanded: item.isExpanded)
-        self.isExpanded = item.isExpanded
-        super.init(frame: item.titleFrame)
+    init(frame: CGRect, color: NSColor, expanded: Bool) {
+        self.chevronLayer = InstantPageV2DetailsChevronLayer(color: color, expanded: expanded)
+        self.isExpanded = expanded
+        super.init(frame: frame)
         self.wantsLayer = true
         self.layer?.backgroundColor = NSColor.clear.cgColor
         self.layer?.addSublayer(self.chevronLayer)
-        self.update(item: item, color: color)
     }
 
     required init?(coder: NSCoder) {
@@ -129,18 +128,11 @@ private final class InstantPageV2DetailsHeaderView: View {
         fatalError("init(frame:) has not been implemented")
     }
 
-    func update(item: InstantPageV2DetailsItem, color: NSColor) {
+    func update(frame: CGRect, color: NSColor, center: CGPoint, expanded: Bool) {
+        self.frame = frame
         self.chevronLayer.color = color
-        let halfWidth = InstantPageV2DetailsChevronLayer.size.width * 0.5
-        let centerX = item.rtl
-            ? (item.titleFrame.width - item.sideInset - halfWidth)
-            : (item.sideInset + halfWidth)
-        let centerY = floorToScreenPixels(
-            System.backingScale,
-            item.titleFrame.midY
-        )
-        self.chevronLayer.position = CGPoint(x: centerX, y: centerY)
-        self.setExpanded(item.isExpanded, animated: false)
+        self.chevronLayer.position = center
+        self.setExpanded(expanded, animated: false)
     }
 
     func setExpanded(_ expanded: Bool, animated: Bool) {
@@ -158,11 +150,13 @@ private final class InstantPageV2RevealSnippetLayer: CALayer {
     let characterIndex: Int
     private var textItem: InstantPageTextItem?
     private var sourceRect: CGRect = .zero
+    private var selectionColor: NSColor?
 
-    init(characterIndex: Int, textItem: InstantPageTextItem, sourceRect: CGRect, contentsScale: CGFloat) {
+    init(characterIndex: Int, textItem: InstantPageTextItem, sourceRect: CGRect, contentsScale: CGFloat, selectionColor: NSColor?) {
         self.characterIndex = characterIndex
         self.textItem = textItem
         self.sourceRect = sourceRect
+        self.selectionColor = selectionColor
         super.init()
         self.contentsScale = contentsScale
         self.bounds = CGRect(origin: .zero, size: sourceRect.size)
@@ -174,6 +168,7 @@ private final class InstantPageV2RevealSnippetLayer: CALayer {
             self.characterIndex = layer.characterIndex
             self.textItem = layer.textItem
             self.sourceRect = layer.sourceRect
+            self.selectionColor = layer.selectionColor
         } else {
             self.characterIndex = 0
         }
@@ -195,7 +190,7 @@ private final class InstantPageV2RevealSnippetLayer: CALayer {
             x: -textItem.frame.minX - self.sourceRect.minX,
             y: -textItem.frame.minY - self.sourceRect.minY
         )
-        textItem.drawInTile(context: ctx, backingScaleFactor: self.contentsScale)
+        textItem.drawInTile(context: ctx, backingScaleFactor: self.contentsScale, selectionColor: self.selectionColor)
         ctx.restoreGState()
     }
 
@@ -384,10 +379,7 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
     private var hasLocalSelection: Bool = false
     public var canCopy: Bool = true
 
-    /// Snapshot of the chat theme's text-selection color, captured once per layout pass so
-    /// the formula-selection highlight matches the per-line `selectRect` color that
-    /// `InstantPageTextItem.drawInTile` paints (it reads the global `theme.colors.selectText`).
-    public var selectionColor: NSColor = NSColor.selectedTextBackgroundColor
+    public var selectionColor: NSColor?
 
     public var openMedia: ((InstantPageMedia) -> Void)?
     public var openUrl: ((InstantPageUrlItem, _ confirm: Bool) -> Void)?
@@ -1455,7 +1447,8 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
                     characterIndex: characterIndex,
                     textItem: textItem,
                     sourceRect: sourceRect,
-                    contentsScale: self.window?.backingScaleFactor ?? System.backingScale
+                    contentsScale: self.window?.backingScaleFactor ?? System.backingScale,
+                    selectionColor: self.selectionColor
                 )
                 snippetLayer.updateFrame(contentOrigin: state.contentOrigin)
                 hostLayer.addSublayer(snippetLayer)
@@ -1567,6 +1560,10 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
             case let .details(d):
                 self.detailsHeaders[d.index]?.isHidden = hidden
                 self.detailsBodies[d.index]?.isHidden = hidden
+            case let .blockQuoteDecoration(quote):
+                if let disclosure = quote.disclosure {
+                    self.detailsHeaders[disclosure.index]?.isHidden = hidden
+                }
             case let .mediaImage(m):
                 if let view = self.mediaViews[m.media.index] { self.applyRevealVisibility(to: view, visible: !hidden, animated: animated) }
             case let .mediaVideo(m):
@@ -1613,8 +1610,7 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
             default:                        continue
             }
             guard let (parent, parameters) = config(media, frame.size, index, isFile) else { continue }
-            // Media spoiler: render the dust until the user taps it (per-item reveal, like the chat's).
-            if itemSpoiler, !self.revealedMediaIndices.contains(index) {
+            if itemSpoiler, !self.spoilersRevealed, !self.revealedMediaIndices.contains(index) {
                 parameters.forceSpoiler = true
                 parameters.revealMedia = { [weak self] _ in
                     guard let self = self, let layout = self.currentLayout else { return }
@@ -1925,25 +1921,20 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
     private func reconcileSubviews(layout: InstantPageV2Layout, theme: InstantPageTheme) {
         var activeDetails: Set<Int> = []
         for item in layout.items {
-            if case let .details(d) = item {
+            if case let .blockQuoteDecoration(quote) = item, let disclosure = quote.disclosure {
+                activeDetails.insert(disclosure.index)
+                let size: CGFloat = 22.0
+                let x = quote.rtl ? quote.frame.minX + 2.0 : quote.frame.maxX - size - 2.0
+                let frame = CGRect(x: x, y: quote.frame.minY + 1.0, width: size, height: size)
+                self.updateDetailsHeader(index: disclosure.index, frame: frame, color: quote.color,
+                                         center: CGPoint(x: size * 0.5, y: size * 0.5), expanded: disclosure.isExpanded)
+            } else if case let .details(d) = item {
                 activeDetails.insert(d.index)
-                let header: InstantPageV2DetailsHeaderView
-                if let existing = self.detailsHeaders[d.index] {
-                    header = existing
-                    header.update(item: d, color: theme.textCategories.paragraph.color)
-                } else {
-                    header = InstantPageV2DetailsHeaderView(
-                        item: d,
-                        color: theme.textCategories.paragraph.color
-                    )
-                    self.addSubview(header)
-                    self.detailsHeaders[d.index] = header
-
-                    let tap = NSClickGestureRecognizer(target: self, action: #selector(self.detailsClicked(_:)))
-                    header.addGestureRecognizer(tap)
-                    header.identifier = NSUserInterfaceItemIdentifier(rawValue: "details-\(d.index)")
-                }
-                header.frame = d.titleFrame.offsetBy(dx: d.frame.minX, dy: d.frame.minY)
+                let halfWidth = InstantPageV2DetailsChevronLayer.size.width * 0.5
+                let centerX = d.rtl ? (d.titleFrame.width - d.sideInset - halfWidth) : (d.sideInset + halfWidth)
+                let center = CGPoint(x: centerX, y: floorToScreenPixels(System.backingScale, d.titleFrame.midY))
+                self.updateDetailsHeader(index: d.index, frame: d.titleFrame.offsetBy(dx: d.frame.minX, dy: d.frame.minY),
+                                         color: theme.textCategories.paragraph.color, center: center, expanded: d.isExpanded)
 
                 if d.isExpanded, let inner = d.innerLayout {
                     let body: InstantPageV2View
@@ -1960,6 +1951,8 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
                     }
                     body.mediaContentConfig = self.mediaContentConfig
                     body.context = self.context
+                    body.canCopy = self.canCopy
+                    body.selectionColor = self.selectionColor
                     body.buttonTapped = { [weak self] button in self?.buttonTapped?(button) }
                     body.unsupportedTapped = { [weak self] in self?.unsupportedTapped?() }
                     body.frame = CGRect(
@@ -1969,6 +1962,7 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
                         height: inner.contentSize.height
                     )
                     body.update(layout: inner, theme: theme)
+                    body.setSpoilerReveal(self.spoilersRevealed)
                 } else if let existing = self.detailsBodies[d.index] {
                     existing.removeFromSuperview()
                     self.detailsBodies.removeValue(forKey: d.index)
@@ -2885,6 +2879,20 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
         }
     }
 
+    private func updateDetailsHeader(index: Int, frame: CGRect, color: NSColor, center: CGPoint, expanded: Bool) {
+        let header: InstantPageV2DetailsHeaderView
+        if let existing = self.detailsHeaders[index] {
+            header = existing
+        } else {
+            header = InstantPageV2DetailsHeaderView(frame: frame, color: color, expanded: expanded)
+            self.addSubview(header)
+            self.detailsHeaders[index] = header
+            header.identifier = NSUserInterfaceItemIdentifier(rawValue: "details-\(index)")
+            header.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(self.detailsClicked(_:))))
+        }
+        header.update(frame: frame, color: color, center: center, expanded: expanded)
+    }
+
     @objc private func detailsClicked(_ recognizer: NSClickGestureRecognizer) {
         guard let id = recognizer.view?.identifier?.rawValue, id.hasPrefix("details-"),
               let index = Int(id.dropFirst("details-".count)),
@@ -2960,7 +2968,7 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
                 x: textItem.frame.minX - textItem.textItem.frame.minX,
                 y: textItem.frame.minY - textItem.textItem.frame.minY
             )
-            textItem.textItem.drawInTile(context: ctx, backingScaleFactor: self.backingScaleFactor)
+            textItem.textItem.drawInTile(context: ctx, backingScaleFactor: self.backingScaleFactor, selectionColor: self.selectionColor)
             ctx.restoreGState()
 
         case let .unsupported(unsupported):
@@ -3043,7 +3051,7 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
                     ctx.clip(to: rects)
                 }
             }
-            block.textItem.drawInTile(context: ctx, backingScaleFactor: self.backingScaleFactor)
+            block.textItem.drawInTile(context: ctx, backingScaleFactor: self.backingScaleFactor, selectionColor: self.selectionColor)
             ctx.restoreGState()
 
         case let .divider(div):
@@ -3126,7 +3134,7 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
             ctx.fill(barFrame)
             ctx.restoreGState()
 
-            if quote.drawsIcon, let icon = NSImage(named: "Icon_Quote")?.precomposed(flipVertical: false) {
+            if quote.disclosure == nil, quote.drawsIcon, let icon = NSImage(named: "Icon_Quote")?.precomposed(flipVertical: false) {
                 let iconSize = icon.backingSize
                 let iconRect = CGRect(
                     x: quote.rtl ? (quote.frame.minX + 4) : (quote.frame.maxX - 4 - iconSize.width),
@@ -3215,7 +3223,7 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
                     ctx.clip(to: rects)
                 }
             }
-            d.titleTextItem.drawInTile(context: ctx, backingScaleFactor: self.backingScaleFactor)
+            d.titleTextItem.drawInTile(context: ctx, backingScaleFactor: self.backingScaleFactor, selectionColor: self.selectionColor)
             ctx.restoreGState()
 
         case let .table(table):
@@ -3371,7 +3379,7 @@ public final class InstantPageV2View: View, NSViewToolTipOwner, HorizontalScroll
         case let .formula(formula):
             ctx.saveGState()
             if selectedFormulaIds.contains(ObjectIdentifier(formula.attachment)) {
-                ctx.setFillColor(self.selectionColor.cgColor)
+                ctx.setFillColor((self.selectionColor ?? .selectedTextBackgroundColor).cgColor)
                 ctx.fill(formula.frame)
             }
             ctx.translateBy(x: formula.frame.minX, y: formula.frame.minY)

@@ -1132,7 +1132,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                 return .chat(item.0, state.activities.activities[space] ?? [], item.1, filter: filterData.filter, generalStatus: generalStatus, selectedForum: state.selectedForum, appearMode: state.controllerAppear, hideContent: state.appear == .short, folders: rowFolders, communityCategories: update.communityCategories, canPreviewChat: additionalSettings.previewChats, regramRevision: regramRevision)
             }
             
-            if let group = regramArchiveGroup, !update.list.hasLater, state.mode == .plain {
+            if let group = regramArchiveGroup, !prepare.isEmpty, !update.list.hasLater, state.mode == .plain, filterData.filter != .allChats, state.appear != .short, !regramSettings["features.hideSavedAndArchivedMessagesInList"].bool, !update.list.groupItems.contains(where: { $0.id == group.id }) {
                 mapped.append(.group(update.list.groupItems.count, visibleGroup(group), false, state.hiddenItems.archive, state.controllerAppear, state.appear == .short, storyState))
             }
             if case .filter = filterData.filter, mapped.isEmpty {} else {

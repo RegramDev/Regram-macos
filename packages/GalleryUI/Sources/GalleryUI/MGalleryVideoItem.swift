@@ -110,8 +110,8 @@ public class MGalleryVideoItem: MGalleryItem {
 
         controller.togglePictureInPictureImpl = { [weak self] enter, control in
             guard let `self` = self else {return}
-            if enter, let viewer = viewer {
-                let frame = control.view.window!.convertToScreen(control.view.convert(control.view.bounds, to: nil))
+            if enter, let viewer = viewer, let controlWindow = control.view.window {
+                let frame = controlWindow.convertToScreen(control.view.convert(control.view.bounds, to: nil))
                 for item in viewer.pager.items where item !== self {
                     item.releaseResources()
                 }
@@ -340,9 +340,20 @@ public class MGalleryVideoItem: MGalleryItem {
     public override func fetch() -> Void {
         if !media.isStreamable {
             if let parent = entry.message {
-                _ = messageMediaFileInteractiveFetched(context: context, messageId: parent.id, messageReference: .init(parent), file: media, userInitiated: true).start()
+                fetching.set(messageMediaFileInteractiveFetched(context: context, messageId: parent.id, messageReference: .init(parent), file: media, userInitiated: true).start())
             } else {
-                _ = freeMediaFileInteractiveFetched(context: context, fileReference: FileMediaReference.standalone(media: media)).start()
+                fetching.set(freeMediaFileInteractiveFetched(context: context, fileReference: FileMediaReference.standalone(media: media)).start())
+            }
+        }
+    }
+
+    public override func cancel() -> Void {
+        super.cancel()
+        if !media.isStreamable {
+            if let parent = entry.message {
+                messageMediaFileCancelInteractiveFetch(context: context, messageId: parent.id, file: media)
+            } else {
+                cancelFreeMediaFileInteractiveFetch(context: context, resource: media.resource)
             }
         }
     }

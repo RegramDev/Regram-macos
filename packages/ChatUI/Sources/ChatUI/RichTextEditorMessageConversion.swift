@@ -596,54 +596,112 @@ public func coreBlocks(fromOutgoing blocks: [RichTextOutgoingBlock]) -> [Block] 
 /// entity-expressible, otherwise a flattened text rendering (headings/lists as lines, tables as
 /// tab-separated rows, code as a `pre` entity). Used by the AI editor modal to show rich content in
 /// its text-based preview.
-public func richTextPlainPreview(from page: InstantPage) -> (text: String, entities: [MessageTextEntity]) {
-    let (blocks, media) = richTextOutgoing(from: page)
-    switch composeRichMessage(from: blocks, media: media) {
-    case let .plain(text, entities):
-        return (text, entities)
-    case .rich, .empty:
-        var lines: [String] = []
-        var entities: [MessageTextEntity] = []
-        var offset = 0
-        func append(_ line: String, pre: Bool = false) {
-            if pre {
-                entities.append(MessageTextEntity(range: offset ..< offset + (line as NSString).length, type: .Pre(language: nil)))
+private func richTextPageHasExtendedBlocks(_ page: InstantPage) -> Bool {
+    func check(_ block: InstantPageBlock, depth: Int) -> Bool {
+        guard depth <= 32 else { return true }
+        switch block {
+        case .details, .cover, .authorDate, .postEmbed, .webEmbed, .relatedArticles, .thinking, .subtitle, .header, .formula:
+            return true
+        case let .image(id, caption, _, _, _), let .video(id, caption, _, _, _), let .audio(id, caption), let .document(id, caption):
+            return !caption.credit.plainText.isEmpty || (page.media[id] == nil && !caption.text.plainText.isEmpty)
+        case let .map(_, _, _, _, caption):
+            return !caption.credit.plainText.isEmpty
+        case let .collage(items, caption), let .slideshow(items, caption):
+            return !caption.credit.plainText.isEmpty || items.contains { check($0, depth: depth + 1) }
+        case let .blockQuote(blocks, caption, _):
+            return !caption.plainText.isEmpty || blocks.contains { check($0, depth: depth + 1) }
+        case let .list(items, _):
+            return items.contains { item in
+                if case let .blocks(inner, _, _) = item { return inner.contains { check($0, depth: depth + 1) } }
+                return false
             }
-            lines.append(line)
-            offset += (line as NSString).length + 1
+        default:
+            return false
         }
-        func flatten(_ blocks: [RichTextOutgoingBlock]) {
+    }
+    return page.blocks.contains { check($0, depth: 0) }
+}
+
+public func richTextPlainPreview(from page: InstantPage) -> (text: String, entities: [MessageTextEntity]) {
+    if !richTextPageHasExtendedBlocks(page) {
+        let (blocks, media) = richTextOutgoing(from: page)
+        if case let .plain(text, entities) = composeRichMessage(from: blocks, media: media) {
+            return (text, entities)
+        }
+    }
+    var lines: [String] = []
+    var entities: [MessageTextEntity] = []
+    var offset = 0
+    func append(_ line: String, pre: Bool = false, language: String? = nil) {
+        guard !line.isEmpty else { return }
+        if pre {
+            entities.append(MessageTextEntity(range: offset ..< offset + (line as NSString).length, type: .Pre(language: language)))
+        }
+        lines.append(line)
+        offset += (line as NSString).length + 1
+    }
+    func appendCaption(_ caption: InstantPageCaption) {
+        append(caption.text.plainText)
+        append(caption.credit.plainText)
+    }
+    func flatten(_ blocks: [InstantPageBlock], depth: Int) {
+        guard depth <= 32 else { return }
         for block in blocks {
             switch block {
-            case let .paragraph(p):
-                append(p.runs.map(\.text).joined())
-            case let .pullQuote(pq):
-                append(pq.text)
-            case let .blockQuote(children, _):
-                flatten(children)
-            case let .code(c):
-                append(c.text, pre: true)
-            case let .table(t):
-                for row in t.rows {
-                    append(row.cells.map { cell in
-                        cell.blocks.compactMap { inner -> String? in
-                            if case let .paragraph(p) = inner { return p.runs.map(\.text).joined() }
-                            return nil
-                        }.joined(separator: " ")
-                    }.joined(separator: "\t"))
+            case let .title(text), let .subtitle(text), let .header(text), let .subheader(text),
+                 let .paragraph(text), let .footer(text), let .kicker(text), let .thinking(text),
+                 let .heading(text, _), let .authorDate(text, _):
+                append(text.plainText)
+            case let .formula(latex):
+                append(latex)
+            case let .preformatted(text, language):
+                append(text.plainText, pre: true, language: language)
+            case let .blockQuote(inner, caption, _):
+                flatten(inner, depth: depth + 1)
+                append(caption.plainText)
+            case let .pullQuote(text, caption):
+                append(text.plainText)
+                append(caption.plainText)
+            case let .cover(inner):
+                flatten([inner], depth: depth + 1)
+            case let .list(items, _):
+                for item in items {
+                    switch item {
+                    case let .text(text, _, _): append(text.plainText)
+                    case let .blocks(inner, _, _): flatten(inner, depth: depth + 1)
+                    case .unknown: break
+                    }
                 }
-            case let .media(_, _, caption, _):
-                if !caption.isEmpty { append(caption.map(\.text).joined()) }
-            case let .mediaGroup(_, _, caption, _):
-                if !caption.isEmpty { append(caption.map(\.text).joined()) }
-            case let .buttonRow(row):
-                append(row.buttons.map(\.labelText).joined(separator: " "))
+            case let .table(title, rows, _, _, _):
+                append(title.plainText)
+                for row in rows {
+                    append(row.cells.compactMap { $0.text?.plainText }.filter { !$0.isEmpty }.joined(separator: "\t"))
+                }
+            case let .details(title, inner, _):
+                append(title.plainText)
+                flatten(inner, depth: depth + 1)
+            case let .postEmbed(_, _, _, _, _, inner, caption), let .collage(inner, caption), let .slideshow(inner, caption):
+                flatten(inner, depth: depth + 1)
+                appendCaption(caption)
+            case let .image(_, caption, _, _, _), let .video(_, caption, _, _, _),
+                 let .audio(_, caption), let .document(_, caption),
+                 let .webEmbed(_, _, _, caption, _, _, _), let .map(_, _, _, _, caption):
+                appendCaption(caption)
+            case let .buttonRow(_, buttons):
+                append(buttons.map { $0.text.plainText }.filter { !$0.isEmpty }.joined(separator: " "))
+            case let .relatedArticles(title, articles):
+                append(title.plainText)
+                for article in articles {
+                    append(article.title ?? "")
+                    append(article.description ?? "")
+                }
+            case .divider, .anchor, .channelBanner, .unsupported:
+                break
             }
         }
-        }
-        flatten(blocks)
-        return (lines.joined(separator: "\n"), entities)
     }
+    flatten(page.blocks, depth: 0)
+    return (lines.joined(separator: "\n"), entities)
 }
 
 // MARK: - Normalization

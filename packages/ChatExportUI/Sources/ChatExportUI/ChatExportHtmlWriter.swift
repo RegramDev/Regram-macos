@@ -551,6 +551,72 @@ public final class ChatExportHtmlWriter {
         return richBlocksToHtml(page.blocks)
     }
 
+    public static func plainText(for page: InstantPage) -> String {
+        return richBlocksPlainText(page.blocks)
+    }
+
+    private static func richBlocksPlainText(_ blocks: [InstantPageBlock], depth: Int = 0) -> String {
+        guard depth < 64 else { return "" }
+        func join(_ parts: [String], separator: String = "\n") -> String {
+            parts.filter { !$0.isEmpty }.joined(separator: separator)
+        }
+        return join(blocks.map { block -> String in
+            switch block {
+            case let .title(text), let .subtitle(text), let .header(text), let .subheader(text), let .paragraph(text), let .footer(text), let .kicker(text), let .thinking(text):
+                return text.plainText
+            case let .heading(text, _), let .preformatted(text, _), let .authorDate(text, _):
+                return text.plainText
+            case let .formula(latex):
+                return latex
+            case let .blockQuote(inner, caption, _):
+                return join([richBlocksPlainText(inner, depth: depth + 1), caption.plainText])
+            case let .pullQuote(text, caption):
+                return join([text.plainText, caption.plainText])
+            case let .cover(inner):
+                return richBlocksPlainText([inner], depth: depth + 1)
+            case let .list(items, _):
+                return join(items.map { item -> String in
+                    switch item {
+                    case let .text(text, _, _): return text.plainText
+                    case let .blocks(inner, _, _): return richBlocksPlainText(inner, depth: depth + 1)
+                    case .unknown: return ""
+                    }
+                })
+            case let .table(title, rows, _, _, _):
+                let rowTexts = rows.map { row in
+                    row.cells.compactMap { $0.text?.plainText }.filter { !$0.isEmpty }.joined(separator: "\t")
+                }
+                return join([title.plainText] + rowTexts)
+            case let .details(title, inner, _):
+                return join([title.plainText, richBlocksPlainText(inner, depth: depth + 1)])
+            case let .postEmbed(_, _, _, _, _, inner, caption), let .collage(inner, caption), let .slideshow(inner, caption):
+                return join([richBlocksPlainText(inner, depth: depth + 1), caption.text.plainText, caption.credit.plainText])
+            case let .image(_, caption, _, _, _), let .video(_, caption, _, _, _), let .audio(_, caption), let .document(_, caption), let .webEmbed(_, _, _, caption, _, _, _), let .map(_, _, _, _, caption):
+                return join([caption.text.plainText, caption.credit.plainText])
+            case let .buttonRow(_, buttons):
+                return join(buttons.map { $0.text.plainText }, separator: " ")
+            case let .relatedArticles(title, articles):
+                let articleTexts = articles.map { join([$0.title ?? "", $0.description ?? ""]) }
+                return join([title.plainText] + articleTexts)
+            default:
+                return ""
+            }
+        })
+    }
+
+    private static func richCaptionHtml(_ caption: InstantPageCaption) -> String {
+        var html = ""
+        let text = richToHtml(caption.text)
+        if !text.isEmpty {
+            html += "<p>\(text)</p>\n"
+        }
+        let credit = richToHtml(caption.credit)
+        if !credit.isEmpty {
+            html += "<p class=\"details\">\(credit)</p>\n"
+        }
+        return html
+    }
+
     private static func richBlocksToHtml(_ blocks: [InstantPageBlock]) -> String {
         return blocks.map { richBlockToHtml($0) }.joined()
     }
@@ -646,6 +712,40 @@ public final class ChatExportHtmlWriter {
             return "<details\(open)>\n<summary>\(richToHtml(title))</summary>\n\(richBlocksToHtml(blocks))</details>\n"
         case let .cover(inner):
             return richBlockToHtml(inner)
+        case let .postEmbed(_, _, _, author, _, blocks, caption):
+            var inner = ""
+            if !author.isEmpty {
+                inner += "<p class=\"details\">\(richEscape(author))</p>\n"
+            }
+            inner += richBlocksToHtml(blocks)
+            inner += richCaptionHtml(caption)
+            return inner.isEmpty ? "" : "<blockquote>\n\(inner)</blockquote>\n"
+        case let .collage(blocks, caption), let .slideshow(blocks, caption):
+            return richBlocksToHtml(blocks) + richCaptionHtml(caption)
+        case let .image(_, caption, _, _, _), let .video(_, caption, _, _, _), let .audio(_, caption), let .document(_, caption), let .webEmbed(_, _, _, caption, _, _, _), let .map(_, _, _, _, caption):
+            return richCaptionHtml(caption)
+        case let .buttonRow(_, buttons):
+            let labels = buttons.map { richToHtml($0.text) }.filter { !$0.isEmpty }
+            return labels.isEmpty ? "" : "<p>\(labels.joined(separator: " &middot; "))</p>\n"
+        case let .relatedArticles(title, articles):
+            var html = ""
+            let heading = richToHtml(title)
+            if !heading.isEmpty {
+                html += "<h4>\(heading)</h4>\n"
+            }
+            var items = ""
+            for article in articles {
+                let label = richEscape(article.title ?? article.url)
+                if let href = safeHref(article.url) {
+                    items += "<li><a href=\"\(richEscapeAttribute(href))\">\(label)</a></li>\n"
+                } else if !label.isEmpty {
+                    items += "<li>\(label)</li>\n"
+                }
+            }
+            if !items.isEmpty {
+                html += "<ul>\n\(items)</ul>\n"
+            }
+            return html
         default:
             return ""
         }

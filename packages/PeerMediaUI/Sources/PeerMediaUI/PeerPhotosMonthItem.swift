@@ -7,6 +7,7 @@ import SwiftSignalKit
 import TelegramMedia
 import ChatUI
 import ChatModeTypes
+import ChatHistoryModel
 import GalleryUI
 import GeneralRows
 import InlineMediaGrid
@@ -215,8 +216,8 @@ public class PeerPhotosMonthItem: GeneralRowItem {
                 self?.chatInteraction.focusMessageId(nil, .init(messageId: message.id, string: nil), .center(id: 0, innerId: nil, animated: false, focus: .init(focus: true), inset: 0))
             }, itemImage: MenuAnimation.menu_show_message.value))
 
-            let isCopyProtected = message.isCopyProtected() || message.peers[message.id.peerId]?.isCopyProtected(cachedData: self.chatInteraction.presentation.cachedData) == true
-            if !isCopyProtected, message.pendingProcessingAttribute == nil {
+            let canSave = regramCanSaveMessage(message, accountId: self.context.peerId.toInt64(), cachedData: self.chatInteraction.presentation.cachedData)
+            if canSave, message.pendingProcessingAttribute == nil {
                 if let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile {
                     items.append(messageFileSaveMenuItem(file: file, context: self.context, message: message, title: strings().contextSaveMedia))
                 } else if let image = message.media.first(where: { $0 is TelegramMediaImage }) as? TelegramMediaImage {
@@ -415,9 +416,8 @@ private final class PeerPhotosMonthView : TableRowView, Notifable {
             } else {
                 view = self.contentViews[i]!
             }
-            view.update(layout: layout, selected: presentation.state == .selecting ? presentation.isSelectedMessageId(layout.message.id) : nil, context: item.context, table: item.table, animated: animated)
-
             view.frame = layout.frame
+            view.update(layout: layout, selected: presentation.state == .selecting ? presentation.isSelectedMessageId(layout.message.id) : nil, context: item.context, table: item.table, animated: animated)
         }
         
         containerView.subviews = self.contentViews.compactMap { $0 }

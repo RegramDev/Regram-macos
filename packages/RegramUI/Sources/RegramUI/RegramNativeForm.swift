@@ -86,7 +86,7 @@ func RegramFormController(
         InputDataSignalValue(entries: regramNativeEntries(value.entries, updated: binding.update, selected: binding.select, selectionStyle: selectionStyle), animated: value.animated, searchState: value.searchState, grouping: value.grouping, animateEverything: value.animateEverything)
     }
     let controller = InputDataController(dataSignal: signal, title: title, validateData: validateData, updateDatas: updateDatas, afterDisappear: afterDisappear, didLoad: didLoad, updateDoneValue: updateDoneValue, removeAfterDisappear: removeAfterDisappear, hasDone: hasDone, identifier: identifier, customRightButton: customRightButton, beforeTransaction: beforeTransaction, afterTransaction: afterTransaction, backInvocation: backInvocation, returnKeyInvocation: returnKeyInvocation, deleteKeyInvocation: deleteKeyInvocation, tabKeyInvocation: tabKeyInvocation, searchKeyInvocation: searchKeyInvocation, getBackgroundColor: getBackgroundColor, doneString: doneString, isFlipped: isFlipped)
-    controller.preparationQueue = Queue(name: "regram.settings.form", qos: .userInitiated)
+    controller.preparationQueue = Queue.mainQueue()
     binding.controller = controller
     binding.observeTheme()
     return controller

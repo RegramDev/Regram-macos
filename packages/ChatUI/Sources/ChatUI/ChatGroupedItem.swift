@@ -126,7 +126,7 @@ public class ChatGroupedItem: ChatRowItem {
                 
                 
                 let textLayout = FoldingTextLayout.make(caption, context: context, revealed: entry.additionalData.quoteRevealed, takeLayout: { [chatInteraction] string in
-                    let textLayout = TextViewLayout(string, alignment: .left, selectText: theme.chat.selectText(isIncoming, entry.renderType == .bubble), strokeLinks: entry.renderType == .bubble, alwaysStaticItems: true, mayItems: !message.isCopyProtected(cachedData: chatInteraction.presentation.cachedData), spoilerColor: spoilerColor, isSpoilerRevealed: isSpoilerRevealed, onSpoilerReveal: { [weak chatInteraction] in
+                    let textLayout = TextViewLayout(string, alignment: .left, selectText: theme.chat.selectText(isIncoming, entry.renderType == .bubble), strokeLinks: entry.renderType == .bubble, alwaysStaticItems: true, mayItems: regramCanCopyMessageText(message, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData), spoilerColor: spoilerColor, isSpoilerRevealed: isSpoilerRevealed, onSpoilerReveal: { [weak chatInteraction] in
                         chatInteraction?.update({
                             $0.updatedInterfaceState({
                                 $0.withRevealedSpoiler(message.id)
@@ -177,7 +177,7 @@ public class ChatGroupedItem: ChatRowItem {
             switch layout.type {
             case .files:
                 
-                let parameters = ChatMediaLayoutParameters.layout(for: (message.anyMedia as! TelegramMediaFile), isWebpage: chatInteraction.isLogInteraction, chatInteraction: chatInteraction, presentation: .make(for: message, account: context.account, renderType: entry.renderType, theme: theme), automaticDownload: downloadSettings.isDownloable(message), isIncoming: message.isIncoming(context.account, entry.renderType == .bubble), autoplayMedia: entry.autoplayMedia, isRevealed: entry.additionalData.isRevealed)
+                let parameters = ChatMediaLayoutParameters.layout(for: (message.anyMedia as! TelegramMediaFile), isWebpage: chatInteraction.isLogInteraction, chatInteraction: chatInteraction, presentation: .make(for: message, account: context.account, renderType: entry.renderType, theme: theme), automaticDownload: downloadSettings.isDownloable(message), isIncoming: message.isIncoming(context.account, entry.renderType == .bubble), autoplayMedia: entry.autoplayMedia, isCopyProtected: !regramCanSaveMessage(message, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData), isRevealed: entry.additionalData.isRevealed)
                 
                 parameters.showMedia = { [weak self] message in
                     guard let `self` = self else {return}
@@ -261,7 +261,7 @@ public class ChatGroupedItem: ChatRowItem {
                     break
                 }
             }
-            self.parameters[i].isProtected = message.containsSecretMedia || message.isCopyProtected(cachedData: chatInteraction.presentation.cachedData)
+            self.parameters[i].isProtected = !regramCanSaveMessage(message, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
             self.parameters[i].bubbleCorners = { [weak self] in
                 guard let self else {
                     return nil

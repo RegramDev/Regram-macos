@@ -6,11 +6,11 @@ import MessageUtils
 import RegramCore
 import RegramServices
 
-func regramSupportsSelectedTranslationProvider(_ message: Message) -> Bool {
+public func regramSupportsSelectedTranslationProvider(_ message: Message) -> Bool {
     regramSupportsSelectedTranslationProvider(message, cachedData: nil)
 }
 
-func regramSupportsSelectedTranslationProvider(_ message: Message, cachedData: CachedPeerData?) -> Bool {
+public func regramSupportsSelectedTranslationProvider(_ message: Message, cachedData: CachedPeerData?) -> Bool {
     message.id.peerId.namespace != Namespaces.Peer.SecretChat && !message.containsSecretMedia && !message.isCopyProtected(cachedData: cachedData) && !message.media.contains { $0 is TelegramMediaPaidContent || $0 is TelegramMediaExpiredContent } && !message.attributes.contains { $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute || $0 is RGRevokedMessageAttribute }
 }
 
@@ -81,7 +81,9 @@ private func regramMapRichText(_ value: RichText, depth: Int, transform: (String
     case let .anchor(text, name): return .anchor(text: try map(text), name: name)
     case let .textSpoiler(text): return .textSpoiler(text: try map(text))
     case let .textButton(button): return .textButton(InstantPageButton(text: try map(button.text), action: button.action, color: button.color, isLink: button.isLink))
-    case .empty, .fixed, .email, .phone, .image, .formula, .textCustomEmoji, .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textDate:
+    case let .email(text, email): return text.plainText.caseInsensitiveCompare(email) == .orderedSame ? value : .email(text: try map(text), email: email)
+    case let .phone(text, phone): return text.plainText == phone ? value : .phone(text: try map(text), phone: phone)
+    case .empty, .fixed, .image, .formula, .textCustomEmoji, .textAutoEmail, .textAutoPhone, .textAutoUrl, .textBankCard, .textTonAddress, .textBotCommand, .textCashtag, .textHashtag, .textMention, .textMentionName, .textDate:
         return value
     }
 }
@@ -148,6 +150,10 @@ struct RegramMessageTranslationPlan {
     let texts: [Text]
     private let content: Content
 
+    private static func isTranslatableRichLeaf(_ text: String) -> Bool {
+        text.unicodeScalars.contains(where: CharacterSet.letters.contains)
+    }
+
     init(message: Message) throws {
         if let rich = message.attributes.compactMap({ $0 as? RichTextMessageAttribute }).first {
             let page = rich.fullInstantPage ?? rich.instantPage
@@ -156,7 +162,9 @@ struct RegramMessageTranslationPlan {
             _ = try page.blocks.map { block in
                 try regramMapInstantPageBlock(block, depth: 0) { text in
                     length += text.utf16.count
-                    guard texts.count < 256, length <= 25_000 else { throw RegramTranslationPlanError.invalid }
+                    guard length <= 25_000 else { throw RegramTranslationPlanError.invalid }
+                    guard Self.isTranslatableRichLeaf(text) else { return text }
+                    guard texts.count < 1024 else { throw RegramTranslationPlanError.invalid }
                     texts.append(Text(text: text, entities: []))
                     return text
                 }
@@ -192,16 +200,47 @@ struct RegramMessageTranslationPlan {
         case let .rich(page):
             var index = 0
             let blocks = try page.blocks.map { block in
-                try regramMapInstantPageBlock(block, depth: 0) { _ in
+                try regramMapInstantPageBlock(block, depth: 0) { source in
+                    guard Self.isTranslatableRichLeaf(source) else { return source }
                     guard index < translations.count else { throw RegramTranslationPlanError.invalid }
                     defer { index += 1 }
                     return translations[index].text
                 }
             }
-            let translated = InstantPage(blocks: blocks, media: page.media, isComplete: page.isComplete, rtl: page.rtl, url: page.url, views: page.views)
+            guard index == translations.count else { throw RegramTranslationPlanError.invalid }
+            let rtl = Locale.characterDirection(forLanguage: RegramChatLanguagePolicy.targetCode(toLang)) == .rightToLeft
+            let translated = InstantPage(blocks: blocks, media: page.media, isComplete: page.isComplete, rtl: rtl, url: page.url, views: page.views)
             return TranslationMessageAttribute(text: "", entities: [], toLang: toLang, instantPage: translated)
         }
     }
+}
+
+private func regramSplitSurroundingWhitespace(_ text: String) -> (leading: String, core: String, trailing: String) {
+    let scalars = text.unicodeScalars
+    var start = scalars.startIndex
+    while start < scalars.endIndex, CharacterSet.whitespacesAndNewlines.contains(scalars[start]) {
+        start = scalars.index(after: start)
+    }
+    var end = scalars.endIndex
+    while end > start {
+        let previous = scalars.index(before: end)
+        guard CharacterSet.whitespacesAndNewlines.contains(scalars[previous]) else { break }
+        end = previous
+    }
+    return (String(scalars[..<start]), String(scalars[start..<end]), String(scalars[end..<scalars.endIndex]))
+}
+
+private func regramRestoreSurroundingWhitespace(_ translated: String, source: (leading: String, core: String, trailing: String)) -> String {
+    guard !source.leading.isEmpty || !source.trailing.isEmpty else { return translated }
+    let trimmed = regramSplitSurroundingWhitespace(translated).core
+    guard !trimmed.isEmpty else { return translated }
+    return source.leading + trimmed + source.trailing
+}
+
+public func regramMergeRichTranslationMedia(translated: InstantPage, original: InstantPage) -> InstantPage {
+    let media = original.media.merging(translated.media, uniquingKeysWith: { _, new in new })
+    let url = translated.url.isEmpty ? original.url : translated.url
+    return InstantPage(blocks: translated.blocks, media: media, isComplete: translated.isComplete, rtl: translated.rtl, url: url, views: translated.views ?? original.views)
 }
 
 func regramHasSelectedTranslationContent(_ message: Message) -> Bool {
@@ -266,48 +305,100 @@ func regramTranslateMessages(account: Account, messageIds: [MessageId], to: Stri
     |> castError(TranslateFetchError.self)
     |> mapToSignal { messages in
         let contexts = Dictionary(messages.map { ($0.0.id, $0.1) }, uniquingKeysWith: { first, _ in first })
-        return regramTranslateMessageBatch(messages: messages.map(\.0), to: to, isCurrent: current, concurrency: regramTranslationConcurrency(backend: settings["translationBackend"].string), translate: { message, part in
-            let context = contexts[message.id] ?? []
-            let permission: () -> Signal<Bool, NoError> = {
+        let concurrency = regramTranslationConcurrency(backend: settings["translationBackend"].string)
+        func runBatch(_ batchMessages: [Message], backendSettings: RegramAccountSettings) -> Signal<Void, TranslateFetchError> {
+            guard !batchMessages.isEmpty else { return .single(()) }
+            return regramTranslateMessageBatch(messages: batchMessages, to: to, isCurrent: current, concurrency: concurrency, translate: { message, part in
+                let context = contexts[message.id] ?? []
+                let permission: () -> Signal<Bool, NoError> = {
+                    account.postbox.transaction { transaction in
+                        let currentSettings = RegramPreferences.shared.settings(accountId: account.peerId.toInt64())
+                        guard current(), currentSettings.translationIdentity == identity,
+                              let current = transaction.getMessage(message.id), current.stableVersion == message.stableVersion,
+                              regramSupportsSelectedTranslationProvider(current, cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)),
+                              regramLLMTranslationContext(transaction: transaction, message: current, settings: currentSettings) == context else { return false }
+                        return true
+                    }
+                }
+                let telegramTranslate: (String, String) -> Signal<String, TranslateFetchError> = { text, language in
+                    TelegramEngine(account: account).messages.translate(text: text, toLang: RegramChatLanguagePolicy.targetCode(language), entities: [], tone: tone)
+                    |> mapError { _ in TranslateFetchError.network }
+                    |> mapToSignal { result in
+                        guard let result else { return .fail(.network) }
+                        return .single(result.0)
+                    }
+                }
+                if part.entities.isEmpty, regramRichTranslationPage(message) != nil {
+                    let split = regramSplitSurroundingWhitespace(part.text)
+                    return regramProtectedTranslation(text: split.core, to: to, accountId: account.peerId.toInt64(), settings: backendSettings, ranges: [], protectedIds: [], context: context, permitsNetworkFallback: permission, telegramTranslate: telegramTranslate)
+                    |> map { result in
+                        TranslationMessageAttribute.Additional(text: regramRestoreSurroundingWhitespace(result.text, source: split), entities: [])
+                    }
+                }
+                let entities = part.entities
+                let ranges = entities.enumerated().map { RGTranslationLinkPlan.ProtectedRange(range: NSRange(location: $0.element.range.lowerBound, length: $0.element.range.count), id: $0.offset) }
+                let protected = Set(entities.enumerated().compactMap { index, entity -> Int? in
+                    switch entity.type {
+                    case .Url, .TextUrl, .Email, .Code, .Pre, .Mention, .TextMention, .Hashtag, .BotCommand, .CustomEmoji, .PhoneNumber, .BankCard, .TonAddress, .FormattedDate: return index
+                    default: return nil
+                    }
+                })
+                return regramProtectedTranslation(text: part.text, to: to, accountId: account.peerId.toInt64(), settings: backendSettings, ranges: ranges, protectedIds: protected, context: context, permitsNetworkFallback: permission, telegramTranslate: telegramTranslate)
+                |> map { result in
+                    let converted = result.ranges.compactMap { range -> MessageTextEntity? in
+                        guard range.id >= 0, range.id < entities.count else { return nil }
+                        return MessageTextEntity(range: range.range.location..<(range.range.location + range.range.length), type: entities[range.id].type)
+                    }
+                    return TranslationMessageAttribute.Additional(text: result.text, entities: converted)
+                }
+            }, commit: { message, attribute in
                 account.postbox.transaction { transaction in
                     let currentSettings = RegramPreferences.shared.settings(accountId: account.peerId.toInt64())
-                    guard current(), currentSettings.translationIdentity == identity,
-                          let current = transaction.getMessage(message.id), current.stableVersion == message.stableVersion,
-                          regramSupportsSelectedTranslationProvider(current, cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)),
-                          regramLLMTranslationContext(transaction: transaction, message: current, settings: currentSettings) == context else { return false }
-                    return true
-                }
-            }
-            let telegramTranslate: (String, String) -> Signal<String, TranslateFetchError> = { text, language in
-                TelegramEngine(account: account).messages.translate(text: text, toLang: RegramChatLanguagePolicy.targetCode(language), entities: [], tone: tone)
-                |> mapError { _ in TranslateFetchError.network }
-                |> mapToSignal { result in
-                    guard let result else { return .fail(.network) }
-                    return .single(result.0)
-                }
-            }
-            let entities = part.entities
-            let ranges = entities.enumerated().map { RGTranslationLinkPlan.ProtectedRange(range: NSRange(location: $0.element.range.lowerBound, length: $0.element.range.count), id: $0.offset) }
-            let protected = Set(entities.enumerated().compactMap { index, entity -> Int? in
-                switch entity.type {
-                case .Url, .TextUrl, .Email, .Code, .Pre, .Mention, .TextMention, .Hashtag, .BotCommand, .CustomEmoji, .PhoneNumber, .BankCard, .TonAddress, .FormattedDate: return index
-                default: return nil
+                    return regramCommitMessageTranslation(transaction: transaction, original: message, attribute: attribute, context: contexts[message.id] ?? [], settings: currentSettings, configurationIdentity: identity, tone: tone, isCurrent: current)
                 }
             })
-            return regramProtectedTranslation(text: part.text, to: to, accountId: account.peerId.toInt64(), settings: settings, ranges: ranges, protectedIds: protected, context: context, permitsNetworkFallback: permission, telegramTranslate: telegramTranslate)
-            |> map { result in
-                let converted = result.ranges.compactMap { range -> MessageTextEntity? in
-                    guard range.id >= 0, range.id < entities.count else { return nil }
-                    return MessageTextEntity(range: range.range.location..<(range.range.location + range.range.length), type: entities[range.id].type)
+        }
+        guard settings["translationBackend"].string == "default" else {
+            return runBatch(messages.map(\.0), backendSettings: settings)
+        }
+        let richMessages = messages.map(\.0).filter { regramRichTranslationPage($0) != nil }
+        let otherMessages = messages.map(\.0).filter { regramRichTranslationPage($0) == nil }
+        guard !richMessages.isEmpty else {
+            return runBatch(otherMessages, backendSettings: settings)
+        }
+        var fallbackSettings = settings
+        fallbackSettings["translationBackend"] = .string("google")
+        let target = RegramChatLanguagePolicy.targetCode(to)
+        let richSignals = richMessages.map { message -> Signal<Void, TranslateFetchError> in
+            deferred { () -> Signal<Void, TranslateFetchError> in
+                guard current() else { return .fail(.outdated) }
+                guard let originalPage = regramRichTranslationPage(message) else { return .single(()) }
+                return TelegramEngine(account: account).messages.translateRichMessage(messageId: message.id, toLang: target, tone: tone, persist: false)
+                |> mapError { _ in TranslateFetchError.network }
+                |> `catch` { _ -> Signal<InstantPage?, TranslateFetchError> in .single(nil) }
+                |> mapToSignal { page -> Signal<Void, TranslateFetchError> in
+                    guard current() else { return .fail(.outdated) }
+                    if let page {
+                        let merged = regramMergeRichTranslationMedia(translated: page, original: originalPage)
+                        let attribute = TranslationMessageAttribute(text: "", entities: [], toLang: to, instantPage: merged)
+                        return account.postbox.transaction { transaction in
+                            let currentSettings = RegramPreferences.shared.settings(accountId: account.peerId.toInt64())
+                            return regramCommitMessageTranslation(transaction: transaction, original: message, attribute: attribute, context: contexts[message.id] ?? [], settings: currentSettings, configurationIdentity: identity, tone: tone, isCurrent: current)
+                        } |> castError(TranslateFetchError.self) |> mapToSignal { applied in
+                            applied && current() ? .single(()) : .fail(.outdated)
+                        }
+                    }
+                    return runBatch([message], backendSettings: fallbackSettings)
                 }
-                return TranslationMessageAttribute.Additional(text: result.text, entities: converted)
+                |> `catch` { _ in current() ? .single(()) : .fail(.outdated) }
             }
-        }, commit: { message, attribute in
-            account.postbox.transaction { transaction in
-                let currentSettings = RegramPreferences.shared.settings(accountId: account.peerId.toInt64())
-                return regramCommitMessageTranslation(transaction: transaction, original: message, attribute: attribute, context: contexts[message.id] ?? [], settings: currentSettings, configurationIdentity: identity, tone: tone, isCurrent: current)
-            }
-        })
+        }
+        var work: [Signal<Void, TranslateFetchError>] = richSignals
+        if !otherMessages.isEmpty { work.append(runBatch(otherMessages, backendSettings: settings)) }
+        return regramTranslateConcurrently(work, limit: concurrency, chunkTimeout: 900, failure: .network)
+        |> map { _ in () }
+        |> filter { _ in false }
+        |> then(deferred { current() ? .single(()) : .fail(.outdated) })
     }
 }
 
@@ -316,7 +407,7 @@ public func regramRichTranslationPage(_ message: Message) -> InstantPage? {
     return rich.fullInstantPage ?? rich.instantPage
 }
 
-public func regramTranslateRichMessage(account: Account, messageId: MessageId, to: String, settings: RegramAccountSettings, isCurrent: @escaping () -> Bool = { true }) -> Signal<InstantPage, TranslateFetchError> {
+public func regramTranslateRichMessage(account: Account, messageId: MessageId, to: String, settings: RegramAccountSettings, isCurrent: @escaping () -> Bool = { true }, tone: TranslationTone = .neutral) -> Signal<InstantPage, TranslateFetchError> {
     let accountId = account.peerId.toInt64()
     return account.postbox.transaction { transaction -> (Message, [String])? in
         guard let message = transaction.getMessage(messageId), regramSupportsSelectedTranslationProvider(message, cachedData: transaction.getPeerCachedData(peerId: messageId.peerId)), regramRichTranslationPage(message) != nil else { return nil }
@@ -333,7 +424,7 @@ public func regramTranslateRichMessage(account: Account, messageId: MessageId, t
             }
         }
         let telegramTranslate: (String, String) -> Signal<String, TranslateFetchError> = { text, language in
-            TelegramEngine(account: account).messages.translate(text: text, toLang: RegramChatLanguagePolicy.targetCode(language), entities: [])
+            TelegramEngine(account: account).messages.translate(text: text, toLang: RegramChatLanguagePolicy.targetCode(language), entities: [], tone: tone)
             |> mapError { _ in TranslateFetchError.network }
             |> mapToSignal { result in
                 guard let result else { return .fail(.network) }
@@ -341,9 +432,13 @@ public func regramTranslateRichMessage(account: Account, messageId: MessageId, t
             }
         }
         let parts = plan.texts.map { part -> Signal<TranslationMessageAttribute.Additional, TranslateFetchError> in
-            if part.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .single(.init(text: part.text, entities: [])) }
-            return regramProtectedTranslation(text: part.text, to: to, accountId: accountId, settings: settings, ranges: [], protectedIds: [], context: context, permitsNetworkFallback: permission, telegramTranslate: telegramTranslate)
-            |> map { TranslationMessageAttribute.Additional(text: $0.text, entities: []) }
+            deferred {
+                guard isCurrent() else { return .fail(.outdated) }
+                if part.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .single(.init(text: part.text, entities: [])) }
+                let split = regramSplitSurroundingWhitespace(part.text)
+                return regramProtectedTranslation(text: split.core, to: to, accountId: accountId, settings: settings, ranges: [], protectedIds: [], context: context, permitsNetworkFallback: permission, telegramTranslate: telegramTranslate)
+                |> map { TranslationMessageAttribute.Additional(text: regramRestoreSurroundingWhitespace($0.text, source: split), entities: []) }
+            }
         }
         return regramTranslateConcurrently(parts, limit: regramTranslationConcurrency(backend: settings["translationBackend"].string), chunkTimeout: 600, failure: .network)
         |> mapToSignal { results -> Signal<InstantPage, TranslateFetchError> in

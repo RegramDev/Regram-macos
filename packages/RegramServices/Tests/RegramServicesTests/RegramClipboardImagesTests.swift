@@ -146,4 +146,20 @@ final class RegramClipboardImagesTests: XCTestCase {
         }
         XCTAssertFalse(RegramClipboardImages.canSendAsPhoto(URL(fileURLWithPath: "/missing-image.png")))
     }
+
+    func testPasteboardPrefersCompressedFormatOverSynthesizedTIFF() throws {
+        let jpeg = try bytes(image(width: 120, height: 120), type: "public.jpeg")
+        let tiff = try bytes(image(width: 120, height: 120), type: "public.tiff")
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setData(tiff, forType: .tiff))
+        XCTAssertTrue(item.setData(jpeg, forType: .init("public.jpeg")))
+        XCTAssertTrue(pasteboard.writeObjects([item]))
+        let snapshot = try XCTUnwrap(RegramClipboardImages.snapshot(from: pasteboard))
+        let url = try XCTUnwrap(snapshot.urls.first)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        XCTAssertEqual(url.pathExtension, "jpeg")
+        XCTAssertEqual(try Data(contentsOf: url), jpeg)
+    }
 }

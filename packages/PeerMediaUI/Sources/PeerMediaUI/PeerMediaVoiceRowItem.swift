@@ -153,9 +153,9 @@ public final class PeerMediaVoiceRowView : PeerMediaRowView, APDelegate {
     
     
     
-    public func fetch() {
+    public func fetch(userInitiated: Bool = true) {
         if let item = item as? PeerMediaVoiceRowItem {
-            fetchDisposable.set(messageMediaFileInteractiveFetched(context: item.context, messageId: item.message.id, messageReference: .init(item.message), file: item.file, userInitiated: false).start())
+            fetchDisposable.set(messageMediaFileInteractiveFetched(context: item.context, messageId: item.message.id, messageReference: .init(item.message), file: item.file, userInitiated: userInitiated).start())
         }
     }
     
@@ -201,18 +201,19 @@ public final class PeerMediaVoiceRowView : PeerMediaRowView, APDelegate {
 
         if let fetchStatus = self.fetchStatus {
             switch fetchStatus {
-            case .Fetching, .Paused:
+            case .Fetching:
                 if isControl {
                     if item.message.flags.contains(.Unsent) && !item.message.flags.contains(.Failed) {
                         delete()
                     }
                     cancelFetching()
-                } else {
-                    //open()
+                }
+            case .Paused:
+                if isControl {
+                    fetch(userInitiated: true)
                 }
             case .Remote:
-                fetch()
-            //open()
+                fetch(userInitiated: true)
             case .Local:
                 open()
                 break
@@ -344,6 +345,7 @@ public final class PeerMediaVoiceRowView : PeerMediaRowView, APDelegate {
                     strongSelf.progressView.setState(.Remote, animated: animated)
                 case .Local:
                     strongSelf.progressView.setState(.Play, animated: animated)
+                    strongSelf.checkState()
                 }
             }
         }))
@@ -353,7 +355,7 @@ public final class PeerMediaVoiceRowView : PeerMediaRowView, APDelegate {
         needsLayout = true
         
         if item.automaticDownload.isDownloable(item.message) {
-            fetch()
+            fetch(userInitiated: false)
         }
         
     }
@@ -374,10 +376,14 @@ public final class PeerMediaVoiceRowView : PeerMediaRowView, APDelegate {
             
             if song.entry.isEqual(to: item.message), case .playing = song.state {
                 progressView.theme = RadialProgressTheme(backgroundColor: backgroundColor, foregroundColor: foregroundColor, icon: theme.icons.chatMusicPause, iconInset:NSEdgeInsets(left:0))
-                progressView.state = .Icon(image: theme.icons.chatMusicPause)
+                if self.fetchStatus == .Local {
+                    progressView.state = .Icon(image: theme.icons.chatMusicPause)
+                }
             } else {
                 progressView.theme = RadialProgressTheme(backgroundColor: backgroundColor, foregroundColor: foregroundColor, icon: theme.icons.chatMusicPlay, iconInset:NSEdgeInsets(left:1))
-                progressView.state = .Play
+                if self.fetchStatus == .Local {
+                    progressView.state = .Play
+                }
             }
         } else {
             progressView.theme = RadialProgressTheme(backgroundColor: backgroundColor, foregroundColor: foregroundColor, icon: theme.icons.chatMusicPlay, iconInset:NSEdgeInsets(left:1))

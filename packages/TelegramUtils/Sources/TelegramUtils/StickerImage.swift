@@ -72,9 +72,9 @@ private func chatMessageStickerDatas(postbox: Postbox, file: FileMediaReference,
 
                  */
 
-                var thumbnailData:Signal<MediaResourceData?, NoError> = postbox.mediaBox.cachedResourceRepresentation(thumbnailResource, representation: CachedStickerAJpegRepresentation(size: nil), complete: true) |> map(Optional.init)
-                if resource is LocalFileReferenceMediaResource {
-                    thumbnailData = .single(nil)
+                var thumbnailData: Signal<MediaResourceData?, NoError> = .single(nil)
+                if !(resource is LocalFileReferenceMediaResource) && thumbnailResource.id != resource.id {
+                    thumbnailData = .single(nil) |> then(postbox.mediaBox.cachedResourceRepresentation(thumbnailResource, representation: CachedStickerAJpegRepresentation(size: nil), complete: true) |> map(Optional.init))
                 }
                 let fullSizeData:Signal<ImageRenderData, NoError> = .single(ImageRenderData(nil, nil, false)) |> then(postbox.mediaBox.cachedResourceRepresentation(resource, representation: CachedStickerAJpegRepresentation(size: small ? CGSize(width: 120.0, height: 120.0) : nil), complete: true)
                     |> map { next in
@@ -89,7 +89,9 @@ private func chatMessageStickerDatas(postbox: Postbox, file: FileMediaReference,
                     }
 
                     var fetchThumbnail: Disposable?
-                    fetchThumbnail = fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: file.userLocation, userContentType: file.userContentType, reference: file.resourceReference(thumbnailResource)).start()
+                    if thumbnailResource.id != resource.id {
+                        fetchThumbnail = fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: file.userLocation, userContentType: file.userContentType, reference: file.resourceReference(thumbnailResource)).start()
+                    }
 
                     let disposable = (combineLatest(thumbnailData, fullSizeData)
                         |> map { thumbnailData, fullSizeData -> ImageRenderData in
@@ -224,7 +226,12 @@ private func chatMessageAnimatedStickerDatas(postbox: Postbox, file: FileMediaRe
                 }
                 return customEmojiFullSizeOnly(postbox: postbox, file: file, resource: resource, fetched: fetched, fullSizeData: fullSizeData)
             } else {
-                let thumbnailData:Signal<MediaResourceData?, NoError> =  postbox.mediaBox.cachedResourceRepresentation(thumbnailResource, representation: CachedAnimatedStickerRepresentation(thumb: true, size: size.aspectFitted(NSMakeSize(60, 60)), fitzModifier: file.media.animatedEmojiFitzModifier, frame: thumbAtFrame, isVideo: false), complete: true) |> map(Optional.init)
+                let thumbnailData: Signal<MediaResourceData?, NoError>
+                if thumbnailResource.id != resource.id {
+                    thumbnailData = .single(nil) |> then(postbox.mediaBox.cachedResourceRepresentation(thumbnailResource, representation: CachedAnimatedStickerRepresentation(thumb: true, size: size.aspectFitted(NSMakeSize(60, 60)), fitzModifier: file.media.animatedEmojiFitzModifier, frame: thumbAtFrame, isVideo: false), complete: true) |> map(Optional.init))
+                } else {
+                    thumbnailData = .single(nil)
+                }
 
 
                 let fullSizeData:Signal<ImageRenderData, NoError> = .single(ImageRenderData(nil, nil, false)) |> then(postbox.mediaBox.cachedResourceRepresentation(resource, representation: CachedAnimatedStickerRepresentation(thumb: false, size: size, fitzModifier: file.media.animatedEmojiFitzModifier, frame: thumbAtFrame, isVideo: isVideo), complete: true)
@@ -239,7 +246,9 @@ private func chatMessageAnimatedStickerDatas(postbox: Postbox, file: FileMediaRe
                     }
 
                     var fetchThumbnail: Disposable?
-                    fetchThumbnail = fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: file.userLocation, userContentType: file.userContentType, reference: file.resourceReference(thumbnailResource)).start()
+                    if thumbnailResource.id != resource.id {
+                        fetchThumbnail = fetchedMediaResource(mediaBox: postbox.mediaBox, userLocation: file.userLocation, userContentType: file.userContentType, reference: file.resourceReference(thumbnailResource)).start()
+                    }
 
                     let disposable = (combineLatest(thumbnailData, fullSizeData)
                         |> map { thumbnailData, fullSizeData -> ImageRenderData in

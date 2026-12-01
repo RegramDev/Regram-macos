@@ -222,7 +222,7 @@ final class RegramChatTranslationScheduler {
                 nextReady = min(nextReady ?? job.readyAt, job.readyAt)
                 continue
             }
-            let count = max(1, job.message.text.utf16.count)
+            let count = max(1, regramMessageText(job.message).utf16.count)
             if !messages.isEmpty && length + count > 25_000 { continue }
             messages.append(job.message)
             length += count
@@ -346,7 +346,7 @@ private func chatTranslationTexts(_ blocks: [InstantPageBlock]) -> [String] {
         switch block {
         case let .title(text), let .subtitle(text), let .header(text), let .subheader(text),
              let .paragraph(text), let .footer(text), let .kicker(text), let .thinking(text),
-             let .heading(text, _), let .authorDate(text, _), let .preformatted(text, _):
+             let .heading(text, _):
             texts.append(text.plainText)
         case let .list(items, _):
             for item in items {
@@ -657,6 +657,7 @@ public final class ChatLiveTranslateContext {
     private var translationReplies: [Message] = []
     private var translationSources: [State.Key: ChatTranslationSource] = [:]
     private var transcriptionMessages: [Message] = []
+    private var cachedPeerData: CachedPeerData?
     private var translationFailureReported = false
 
     private let summarizeCompletedPipe = ValuePipe<MessageId>()
@@ -715,7 +716,7 @@ public final class ChatLiveTranslateContext {
 
 
         
-        let should: Signal<(ChatTranslationState?, Appearance, Bool, Bool, String, Bool), NoError> = combineLatest(queue: self.queue, cachedData, translationState, baseAppSettings(accountManager: context.sharedContext.accountManager), appearanceSignal, getPeerView(peerId: context.peerId, postbox: context.account.postbox), autoTranslate, regramPreferenceChanges(accountId: context.peerId.toInt64())) |> map { cachedData, translationState, settings, appearance, peer, autoTranslate, regramSettings in
+        let should: Signal<(ChatTranslationState?, Appearance, Bool, Bool, String, Bool, CachedPeerData?), NoError> = combineLatest(queue: self.queue, cachedData, translationState, baseAppSettings(accountManager: context.sharedContext.accountManager), appearanceSignal, getPeerView(peerId: context.peerId, postbox: context.account.postbox), autoTranslate, regramPreferenceChanges(accountId: context.peerId.toInt64())) |> map { cachedData, translationState, settings, appearance, peer, autoTranslate, regramSettings in
             let customBackend = regramSettings["translationBackend"].string != "default"
             
             var isHidden: Bool
@@ -742,15 +743,18 @@ public final class ChatLiveTranslateContext {
             }
             
             if !isHidden {
-                return (translationState, appearance, canUseTranslation, autoTranslate, regramSettings.translationIdentity, hasTelegramPremium)
+                return (translationState, appearance, canUseTranslation, autoTranslate, regramSettings.translationIdentity, hasTelegramPremium, cachedData)
             } else {
-                return (nil, appearance, canUseTranslation, autoTranslate, regramSettings.translationIdentity, hasTelegramPremium)
+                return (nil, appearance, canUseTranslation, autoTranslate, regramSettings.translationIdentity, hasTelegramPremium, cachedData)
             }
             
         } |> deliverOn(self.queue)
         
-        shouldDisposable.set(should.start(next: { [weak self] state, appearance, canUseTranslation, autoTranslate, regramConfiguration, hasTelegramPremium in
+        shouldDisposable.set(should.start(next: { [weak self] state, appearance, canUseTranslation, autoTranslate, regramConfiguration, hasTelegramPremium, cachedData in
             guard let self else { return }
+            let previousProtected = (self.cachedPeerData as? CachedUserData).map { $0.flags.contains(.copyProtectionEnabled) || $0.flags.contains(.myCopyProtectionEnabled) } ?? false
+            let nextProtected = (cachedData as? CachedUserData).map { $0.flags.contains(.copyProtectionEnabled) || $0.flags.contains(.myCopyProtectionEnabled) } ?? false
+            self.cachedPeerData = cachedData
             let previousGeneration = self.stateValue.with { $0.regramGeneration }
             self.updateState { current in
                 var current = current
@@ -775,7 +779,7 @@ public final class ChatLiveTranslateContext {
                 current.translate = current.canTranslate && active
                 current.autotranslate = autoTranslate
                 current.paywall = false
-                if requestChanged || previousTranslation != current.translate {
+                if requestChanged || previousTranslation != current.translate || previousProtected != nextProtected {
                     current.regramGeneration &+= 1
                     current.queuedTranscriptions.removeAll()
                     current.result.removeAll()
@@ -1006,10 +1010,20 @@ public final class ChatLiveTranslateContext {
             guard state.canTranslate && state.translate else { return }
             let settings = RegramPreferences.shared.settings(accountId: self.context.peerId.toInt64())
             let presentation = RegramTranslationPresentation(settings: settings, tone: state.tone)
-            let eligible = message.filter { regramSupportsSelectedTranslationProvider($0) && regramHasSelectedTranslationContent($0) }
-            let eligibleReplies = replies.filter { regramSupportsSelectedTranslationProvider($0) && regramHasSelectedTranslationContent($0) }
+            let eligible = message.compactMap { item -> Message? in
+                guard !rgAdTextWasFiltered(item) else { return nil }
+                let original = rgAdOriginalMessage(item)
+                guard regramSupportsSelectedTranslationProvider(original, cachedData: self.cachedPeerData), regramHasSelectedTranslationContent(original) else { return nil }
+                return original
+            }
+            let eligibleReplies = replies.compactMap { item -> Message? in
+                guard !rgAdTextWasFiltered(item) else { return nil }
+                let original = rgAdOriginalMessage(item)
+                guard regramSupportsSelectedTranslationProvider(original, cachedData: self.cachedPeerData), regramHasSelectedTranslationContent(original) else { return nil }
+                return original
+            }
             let batch = ChatTranslationMessages(eligible, replies: eligibleReplies, accountPeerId: self.context.peerId, toLang: state.to)
-            let pending = batch.messages.filter { !$0.hasTranslationAttribute(toLang: state.to) || !presentation.matches($0) }
+            let pending = batch.messages.filter { !presentation.hidesQuickTranslation($0) && (!$0.hasTranslationAttribute(toLang: state.to) || !presentation.matches($0)) }
             let changedKeys = batch.sources.compactMap { key, source -> State.Key? in
                 guard let previous = self.translationSources[key], previous != source else { return nil }
                 return key
@@ -1067,8 +1081,10 @@ public final class ChatLiveTranslateContext {
             }
             let toLang = self.stateValue.with { $0.to }
 
-            let messagesToQueue = messages.compactMap { message -> State.Transcription? in
-                guard regramSupportsSelectedTranslationProvider(message), canTranslateChatMessage(message, accountPeerId: self.context.peerId, toLang: toLang, transcription: true), let transcription = message.audioTranscription, !transcription.text.isEmpty else {
+            let messagesToQueue = messages.compactMap { rawMessage -> State.Transcription? in
+                guard !rgAdTextWasFiltered(rawMessage) else { return nil }
+                let message = rgAdOriginalMessage(rawMessage)
+                guard regramSupportsSelectedTranslationProvider(message, cachedData: self.cachedPeerData), canTranslateChatMessage(message, accountPeerId: self.context.peerId, toLang: toLang, transcription: true), let transcription = message.audioTranscription, !transcription.text.isEmpty else {
                     return nil
                 }
                 let existingResult = self.stateValue.with { $0.transcriptionResult[.Key(id: message.id, toLang: toLang)] }
@@ -1121,6 +1137,29 @@ extension MessageTextEntityType {
 
 private let chatLanguageRecognitionQueue = Queue(name: "chatLanguageRecognition", qos: .userInitiated)
 
+private func chatLanguageSampleText(_ message: Message, excludeAllLinksAndMeta: Bool) -> (text: String, excluded: [NSRange]) {
+    if !message.text.isEmpty {
+        let excluded = (message.textEntitiesAttribute?.entities ?? []).compactMap { entity -> NSRange? in
+            if excludeAllLinksAndMeta {
+                switch entity.type {
+                case .Pre, .Code, .Url, .Email, .Mention, .Hashtag, .BotCommand:
+                    return NSRange(location: entity.range.lowerBound, length: entity.range.count)
+                default: return nil
+                }
+            } else {
+                guard entity.type.isCode else { return nil }
+                return NSRange(location: entity.range.lowerBound, length: entity.range.count)
+            }
+        }
+        return (message.text, excluded)
+    }
+    if let rich = message.attributes.compactMap({ $0 as? RichTextMessageAttribute }).first {
+        let richText = chatTranslationTexts((rich.fullInstantPage ?? rich.instantPage).blocks).filter { !$0.isEmpty }.joined(separator: "\n")
+        return (richText, [])
+    }
+    return ("", [])
+}
+
 public func chatTranslationState(context: any AccountContextProtocol, peerId: EnginePeer.Id) -> Signal<ChatTranslationState?, NoError> {
     if peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(777000)) || peerId.namespace == Namespaces.Peer.SecretChat { return .single(nil) }
     return combineLatest(baseAppSettings(accountManager: context.sharedContext.accountManager), appearanceSignal, context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId)))
@@ -1143,15 +1182,9 @@ public func chatTranslationState(context: any AccountContextProtocol, peerId: En
             |> map { history, _, _ -> ChatTranslationState? in
                 let samples = history.entries.map { entry -> RegramChatLanguagePolicy.Sample in
                     let message = entry.message
-                    let excluded = (message.textEntitiesAttribute?.entities ?? []).compactMap { entity -> NSRange? in
-                        switch entity.type {
-                        case .Pre, .Code, .Url, .Email, .Mention, .Hashtag, .BotCommand:
-                            return NSRange(location: entity.range.lowerBound, length: entity.range.count)
-                        default: return nil
-                        }
-                    }
+                    let sample = chatLanguageSampleText(message, excludeAllLinksAndMeta: true)
                     let hint = message.attributes.compactMap { ($0 as? SummarizationMessageAttribute)?.fromLang }.first
-                    return .init(text: message.text, incoming: message.effectivelyIncoming(context.peerId), excludedRanges: excluded, languageHint: hint)
+                    return .init(text: sample.text, incoming: message.effectivelyIncoming(context.peerId), excludedRanges: sample.excluded, languageHint: hint)
                 }
                 let fromLang = RegramChatLanguagePolicy.dominantLanguage(samples: samples, supported: Set(Translate.supportedTranslationLanguages), detect: Translate.detectLanguage) ?? ""
                 let timestamp = Int32(clamping: Int64(Date().timeIntervalSince1970))
@@ -1176,13 +1209,10 @@ public func chatDictationLanguage(context: any AccountContextProtocol, peerId: E
         |> deliverOn(prepareQueue)
         |> map { history, _, _ -> String? in
             var languages: [String] = []
-            for entry in history.entries where entry.message.text.count > 10 {
-                let message = entry.message
-                let codeRanges = (message.textEntitiesAttribute?.entities ?? []).compactMap { entity -> NSRange? in
-                    guard entity.type.isCode else { return nil }
-                    return NSRange(location: entity.range.lowerBound, length: entity.range.count)
-                }
-                let text = RegramChatLanguagePolicy.recognitionText(.init(text: message.text, incoming: true, excludedRanges: codeRanges))
+            for entry in history.entries {
+                let sample = chatLanguageSampleText(entry.message, excludeAllLinksAndMeta: false)
+                guard sample.text.count > 10 else { continue }
+                let text = RegramChatLanguagePolicy.recognitionText(.init(text: sample.text, incoming: true, excludedRanges: sample.excluded))
                 if text.count >= 10, let language = Translate.detectLanguage(for: text) {
                     languages.append(language)
                     if languages.count == 16 { break }

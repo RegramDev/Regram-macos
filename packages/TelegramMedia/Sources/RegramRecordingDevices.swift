@@ -22,8 +22,8 @@ public func regramBuiltInAudioInputDevice() -> AudioDeviceID? {
 public func regramBuiltInAudioInputUniqueId() -> String? {
     guard let device = regramBuiltInAudioInputDevice() else { return nil }
     var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceUID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMaster)
-    var value: CFString = "" as CFString
-    var size = UInt32(MemoryLayout<CFString>.size)
+    var value: Unmanaged<CFString>?
+    var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
     guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else { return nil }
-    return value as String
+    return value?.takeRetainedValue() as String?
 }

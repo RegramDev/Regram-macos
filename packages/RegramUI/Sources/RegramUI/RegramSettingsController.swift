@@ -98,7 +98,7 @@ private func regramSettingsHomeController(context: any AccountContextProtocol) -
             }
         }))
     }
-    let controller = RegramFormController(dataSignal: signal, title: "Regram Pro", removeAfterDisappear: false, hasDone: false, identifier: "regram.pro.home")
+    let controller = RegramFormController(dataSignal: signal, title: "Reza Pro", removeAfterDisappear: false, hasDone: false, identifier: "regram.pro.home")
     regramRestoreSearchQuery(controller, identifier: InputDataIdentifier("pro.home.search"), autofocusSearch: false, query: { currentQuery.with { $0 } })
     return controller
 }
@@ -136,7 +136,9 @@ private func regramComposedSettingsController(context: any AccountContextProtoco
             page.text(regramString("Common.KnowWhatYouDo"))
         case .tools:
             page.section("Settings.ProCategory.tools")
-            page.row("appUpdate", title: regramString("AppUpdate.Title"), type: .next, action: { push("updates") })
+            if Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true {
+                page.row("appUpdate", title: regramString("AppUpdate.Title"), type: .next, action: { push("updates") })
+            }
             page.row("backup", title: regramString("Backup.Title"), type: .next, action: { push("backup") })
 
         case .notifications:

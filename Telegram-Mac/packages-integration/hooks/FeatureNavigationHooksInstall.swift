@@ -418,7 +418,9 @@ func installFeatureNavigationHooks() {
     hooks.makeRegramWebTranslationController = { context, url in RegramWebTranslationController(context: context, url: url) }
     var regramHooks = RegramUIHooks()
     #if !APP_STORE
-    regramHooks.makeUpdateController = { AppUpdateViewController() }
+    if Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true {
+        regramHooks.makeUpdateController = { AppUpdateViewController() }
+    }
     #endif
     regramHooks.restartApplication = { restartRegramApplication() }
     regramHooks.selectChat = { context, selected in

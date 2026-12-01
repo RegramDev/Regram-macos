@@ -14,6 +14,7 @@ import InAppSettings
 import Localization
 import ColorPalette
 import MessageUtils
+import ChatHistoryModel
 import FoundationUtils
 import InlineMediaGrid
 import FetchManager
@@ -292,7 +293,19 @@ public class ChatMediaContentView: Control, NSDraggingSource, NSPasteboardItemDa
             inDragging = false
             dragpath = nil
             mouseDownPoint = convert(event.locationInWindow, from: nil)
-            acceptDragging = draggingAbility(event) && parent != nil && !parent!.containsSecretMedia && !parent!.isCopyProtected()
+            let canDrag: Bool
+            if let parent = parent {
+                if let parameters = parameters, parameters.isProtected {
+                    canDrag = false
+                } else if let context = context {
+                    canDrag = regramCanSaveMessage(parent, accountId: context.peerId.toInt64())
+                } else {
+                    canDrag = !parent.containsSecretMedia && !parent.isCopyProtected()
+                }
+            } else {
+                canDrag = false
+            }
+            acceptDragging = draggingAbility(event) && canDrag
             
             if let parent = parent, parent.id.peerId.namespace == Namespaces.Peer.SecretChat {
                 acceptDragging = false
