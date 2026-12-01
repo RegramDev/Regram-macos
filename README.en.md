@@ -1,5 +1,4 @@
 <div align="center">
-  <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="Telegram-Mac/Regram.icon/Assets/Regram-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="Telegram-Mac/Regram.icon/Assets/Regram.png">
@@ -21,6 +20,7 @@
     <a href="https://github.com/RegramDev/Regram-macos/issues">Report an issue</a> ·
     <a href="https://linux.do/">LINUX DO community</a>
   </p>
+  <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
 </div>
 
 ---
@@ -123,6 +123,6 @@ By default, the installer builds only for the current Mac's architecture, passes
 
 ## Credits and License
 
-Thanks to the contributors to [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) and Regram for iOS. Attribution for Regram code and resources is documented in [Core](packages/RegramCore/ATTRIBUTION.md), [Services](packages/RegramServices/ATTRIBUTION.md), and [UI](packages/RegramUI/ATTRIBUTION.md).
+Thanks to the contributors to [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos). Attribution for code and resources is documented in [Core](packages/RegramCore/ATTRIBUTION.md), [Services](packages/RegramServices/ATTRIBUTION.md), and [UI](packages/RegramUI/ATTRIBUTION.md).
 
 This project is licensed under the [GNU GPL v2](LICENSE). Derived builds should use their own API credentials, application name, icons, and signing configuration, and retain attribution and license notices for the original authors and third-party resources.
