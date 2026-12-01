@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md) · **English**
 
+## 13.2.0 (283474) — 2026-12-01
+
+- Update ReSieve to 1.4.0 model weights and threshold (`0.96`), and fix sample management, window scoring, and chat-list ad preview refreshes.
+- Expand cat app icons to 17 designs (13 new fluffy, sitting, and loaf cat icons), add dark-mode variants for all 17 cat icons, and set Fluffy Ginger (Mint) as the default icon while keeping any previously selected icon.
+- Overhaul media downloading and saving: use atomic App Sandbox replacement writes to prevent save failures (Cocoa Error 513), and fix 0-byte, >2 GiB, and sparse-cache status handling, file-reference refresh retries, Gallery/Story and HLS exports, download/pause/cancel button states, Recent Downloads, and copy-protected auto-save guards.
+- Overhaul the image loading pipeline and UI: fix stalled loads after expired file-reference revalidation, progressive full-size quality caching and EXIF orientation, blurred wallpaper rendering crashes, video first-frame and Lottie caches, fetch priority inversion, Gallery blank pages/reloads and spoiler cache poisoning, plus Stories, Live Photo, avatars, webpage previews, and multi-display Retina scaling.
+- Backport standalone crash and stability fixes from Telegram for macOS 13.3.0, and fix issues in the rich-text editor, DoH/IPv6/proxy networking, privacy and pins, speech transcription, Pangu spacing, custom fonts, clipboard images, bookmarks and aliases, the Share extension, and the updater.
+
 ## 13.2.0 (283473) — 2026-11-22
 
 - Rename the app to Reza and add four cat icons (Orange Tabby, Calico, Siamese, Tuxedo), with Orange Tabby as the default. The bundle identifier, install location and automatic updates are unchanged, and a previously selected icon is kept.
