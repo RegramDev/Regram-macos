@@ -12,18 +12,32 @@ import Localization
 import TelegramContext
 
 public func saveAs(_ file: TelegramMediaFile, account: Account) {
-    let name = account.postbox.mediaBox.resourceData(file.resource) |> take(1) |> mapToSignal { data -> Signal<(String, String), NoError> in
+    let mediaBox = account.postbox.mediaBox
+    let dataSignal = mediaBox.resourceData(file.resource) |> take(1) |> mapToSignal { data -> Signal<MediaResourceData, NoError> in
+        if data.complete {
+            return .single(data)
+        }
+        let fetch = fetchedMediaResource(mediaBox: mediaBox, userLocation: .other, userContentType: .init(file: file), reference: .media(media: .standalone(media: file), resource: file.resource), statsCategory: statsCategoryForFileWithAttributes(file.attributes))
+        |> `catch` { _ -> Signal<FetchResourceSourceType, NoError> in
+            return .complete()
+        }
+        |> mapToSignal { _ -> Signal<MediaResourceData, NoError> in
+            return mediaBox.resourceData(file.resource) |> filter { $0.complete } |> take(1)
+        }
+        return showModalProgress(signal: fetch, for: mainWindow)
+    }
+    let name = dataSignal |> mapToSignal { data -> Signal<(String, String), NoError> in
         guard data.complete else {
             return .complete()
         }
-        if let ext = file.fileName?.nsstring.pathExtension {
+        if let ext = file.fileName?.nsstring.pathExtension, !ext.isEmpty {
             return .single((data.path, ext))
         }
         let ext = data.path.nsstring.pathExtension
         return resourceType(mimeType: file.mimeType) |> map { type in
             return (data.path, type == "*" || type == nil ? (ext.isEmpty ? "file" : ext) : type!)
         }
-    } |> deliverOnMainQueue
+    } |> take(1) |> deliverOnMainQueue
 
     _ = name.start(next: { path, ext in
         savePanel(file: path, ext: ext, for: mainWindow, defaultName: file.fileName)
@@ -45,7 +59,7 @@ public func saveAs(_ file: TelegramMediaFile, context: any AccountContextProtoco
 }
 
 public func saveImageAs(_ image: TelegramMediaImage, context: any AccountContextProtocol, message: Message) {
-    guard let resource = image.representations.last?.resource else {
+    guard let resource = largestImageRepresentation(image.representations)?.resource else {
         return
     }
     saveMediaAs(resource: resource, reference: .message(message: MessageReference(message), media: image), context: context, message: message, ext: "jpg", contentType: .image, statsCategory: .image)
@@ -92,8 +106,12 @@ private func fetchedSaveMediaData(data: Signal<MediaResourceData, NoError>, stat
             case .Local:
                 if started {
                     Queue.mainQueue().justDispatch {
-                        if !fetchCompleted {
-                            finish()
+                        if !fetchCompleted && !finished {
+                            disposables.add((data |> take(1) |> deliverOnMainQueue).start(next: { value in
+                                if value.complete {
+                                    finish(value)
+                                }
+                            }))
                         }
                     }
                 }
@@ -147,13 +165,17 @@ private struct SaveMediaDestination {
     }
 
     func copy(from path: String) throws {
+        let resolvedSource = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        if resolvedSource.standardizedFileURL == self.url.standardizedFileURL {
+            return
+        }
         let manager = FileManager.default
         let directory = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: self.url, create: true)
         defer {
             try? manager.removeItem(at: directory)
         }
         let temporary = directory.appendingPathComponent(self.url.lastPathComponent)
-        try manager.copyItem(atPath: path, toPath: temporary.path)
+        try manager.copyItem(atPath: resolvedSource.path, toPath: temporary.path)
         guard self.attributes == (try SaveMediaDestination.attributes(at: self.url)) else {
             throw CocoaError(.fileWriteFileExists)
         }
@@ -169,7 +191,16 @@ private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, 
     let panel = NSSavePanel()
     let dateFormatter = DateFormatter()
     dateFormatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
-    panel.nameFieldStringValue = defaultName ?? "\(dateFormatter.string(from: Date())).\(ext)"
+    let sanitizedDefault = defaultName?.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+    if let name = sanitizedDefault, !name.isEmpty {
+        if name.nsstring.pathExtension.isEmpty && !ext.isEmpty {
+            panel.nameFieldStringValue = "\(name).\(ext)"
+        } else {
+            panel.nameFieldStringValue = name
+        }
+    } else {
+        panel.nameFieldStringValue = ext.isEmpty ? dateFormatter.string(from: Date()) : "\(dateFormatter.string(from: Date())).\(ext)"
+    }
     let window = context.window
     let level = window.level
     window.level = .normal
@@ -192,20 +223,20 @@ private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, 
             if data.complete {
                 return .single(data)
             }
-            showModalText(for: window, text: strings().appUpdateDownloading, button: strings().modalCancel, callback: { _ in
-                disposable.dispose()
-            })
-            return fetchedSaveMediaData(data: mediaBox.resourceData(resource), status: mediaBox.resourceStatus(resource), fetch: fetchedMediaResource(mediaBox: mediaBox, userLocation: .peer(message.id.peerId), userContentType: contentType, reference: reference.resourceReference(resource), statsCategory: statsCategory))
-        } |> deliverOnMainQueue
-        disposable.set(signal.start(next: { data in
+            let fetchSignal = fetchedSaveMediaData(data: mediaBox.resourceData(resource), status: mediaBox.resourceStatus(resource), fetch: fetchedMediaResource(mediaBox: mediaBox, userLocation: .peer(message.id.peerId), userContentType: contentType, reference: reference.resourceReference(resource), statsCategory: statsCategory))
+            return showModalProgress(signal: fetchSignal, for: window)
+        } |> deliverOn(resourcesQueue) |> mapToSignal { data -> Signal<Void, FetchResourceError> in
             do {
                 try destination.copy(from: data.path)
-                delay(0.3, closure: {
-                    FilePanelsHooks.shared?.showSavedPathSuccess(url.path)
-                })
+                return .single(())
             } catch {
-                showModalText(for: window, text: strings().unknownError)
+                return .fail(.generic)
             }
+        } |> deliverOnMainQueue
+        disposable.set(signal.start(next: { _ in
+            delay(0.3, closure: {
+                FilePanelsHooks.shared?.showSavedPathSuccess(url.path)
+            })
         }, error: { _ in
             showModalText(for: window, text: strings().unknownError)
         }))
@@ -213,56 +244,9 @@ private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, 
 }
 
 public func showInFinder(_ file:TelegramMediaFile, account:Account)  {
-    let path = downloadFilePath(file, account.postbox) |> deliverOnMainQueue
-    
-    _ = combineLatest(queue: .mainQueue(), path, downloadedFilePaths(account.postbox)).start(next: { (expanded, paths) in
-        
-        guard let (boxPath, adopted) = expanded else {
-            return
-        }
-        if let id = file.id {
-            do {
-                
-                if let path = paths.path(for: id) {
-                    let lastModified = Int32(FileManager.default.modificationDateForFileAtPath(path: path.downloadedPath)?.timeIntervalSince1970 ?? 0)
-                    if fileSize(path.downloadedPath) == Int64(path.size), lastModified == path.lastModified {
-                        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path.downloadedPath)])
-                        return
-                    }
-                
-                }
-                
-                var adopted = adopted
-                var i:Int = 1
-                let deletedPathExt = adopted.nsstring.deletingPathExtension
-                while FileManager.default.fileExists(atPath: adopted, isDirectory: nil) {
-                    let ext = adopted.nsstring.pathExtension
-                    adopted = "\(deletedPathExt) (\(i)).\(ext)"
-                    i += 1
-                }
-                
-                try? FileManager.default.copyItem(atPath: boxPath, toPath: adopted)
-           
-                let quarantineData = "does not really matter what is here".cString(using: String.Encoding.utf8)!
-                _ = Int(strlen(quarantineData))
-                
-//                setxattr(adopted.cString(using: .utf8), "com.apple.quarantine", quarantineData, quarantineDataLength, 0, XATTR_CREATE)
-
-                    // removexattr(adopted.cString(using: .utf8), "com.apple.quarantine", 0)
-
-                
-                let lastModified = FileManager.default.modificationDateForFileAtPath(path: adopted)?.timeIntervalSince1970 ?? FileManager.default.creationDateForFileAtPath(path: adopted)?.timeIntervalSince1970 ?? Date().timeIntervalSince1970
-                
-                let fs = fileSize(boxPath)
-                let fileSize = fs ?? file.size ?? 0
-                let path = DownloadedPath(id: id, downloadedPath: adopted, size: Int64(fileSize), lastModified: Int32(lastModified))
-                
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: adopted)])
-                _ = updateDownloadedFilePaths(account.postbox, {
-                    $0.withAddedPath(path)
-                }).start()
-                
-            }
+    _ = (copyToDownloads(file, postbox: account.postbox) |> take(1) |> deliverOnMainQueue).start(next: { path in
+        if let path {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         }
     })
 }

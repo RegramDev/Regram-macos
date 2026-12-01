@@ -32,7 +32,7 @@ private class GalleryThumb {
         } else if let item = item as? MGalleryVideoItem {
             signal = chatMessageVideo(account: item.context.account, fileReference: item.entry.fileReference(item.media), scale: System.backingScale)
         } else if let item = item as? MGalleryPeerPhotoItem {
-            signal = chatMessagePhoto(account: item.context.account, imageReference: item.entry.imageReference(item.media), scale: System.backingScale)
+            signal = chatMessagePhoto(account: item.context.account, imageReference: item.entry.imageReference(item.media), peer: item.entry.peer, scale: System.backingScale)
         }
         return signal
     }
@@ -40,7 +40,7 @@ private class GalleryThumb {
     private weak var _view: GalleryThumbContainer? = nil
     public var selected: Bool = false
     public var isEnabled: Bool = true
-    private let callback:(MGalleryItem)->Void
+    fileprivate let callback:(MGalleryItem)->Void
     public let item: MGalleryItem
     
     public var frame: NSRect = .zero
@@ -112,7 +112,8 @@ public class GalleryThumbContainer : Control {
         super.init(frame: NSZeroRect)
         backgroundColor = .clear
         if let signal = item.signal, let size = item.size {
-            let arguments = TransformImageArguments(corners: ImageCorners(), imageSize:size.aspectFilled(NSMakeSize(80, 80)), boundingSize: NSMakeSize(80, 80), intrinsicInsets: NSEdgeInsets())
+            let safeSize = size.width > 0 && size.height > 0 ? size : NSMakeSize(80, 80)
+            let arguments = TransformImageArguments(corners: ImageCorners(), imageSize: safeSize.aspectFilled(NSMakeSize(80, 80)), boundingSize: NSMakeSize(80, 80), intrinsicInsets: NSEdgeInsets())
             let media = item.item.entry.media
 
             if let media = media {
@@ -265,7 +266,16 @@ public class GalleryThumbsControlView: View {
     }
     
     public func updateItem(_ item: MGalleryItem, at: Int) {
-        
+        let idx = idsExcludeDisabled(at)
+        guard idx >= 0 && idx < items.count else {
+            return
+        }
+        let old = items[idx]
+        let updated = GalleryThumb(item, callback: old.callback)
+        updated.selected = old.selected
+        updated.frame = old.frame
+        old.cleanup()
+        items[idx] = updated
     }
     
     public var documentSize: NSSize {

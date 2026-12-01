@@ -1,4 +1,5 @@
 import Cocoa
+import RegramCore
 import TGUIKit
 import TelegramCore
 import InAppSettings
@@ -29,7 +30,7 @@ public class ChatVideoMessageItem: ChatMediaItem {
             self?.chatInteraction.transcribeAudio(message)
         }
 
-        let canTranscribe = canTranscribeMessage(message, context: context)
+        let canTranscribe = canTranscribeMessage(message, context: context, cachedData: chatInteraction.presentation.cachedData)
 
         if canTranscribe {
             var pending: Bool
@@ -75,7 +76,7 @@ public class ChatVideoMessageItem: ChatMediaItem {
                     let caption: NSAttributedString = .initialize(string: transcribed, color: transcribtedColor, font: .normal(theme.fontSize))
 
                     textLayout = FoldingTextLayout.make(caption, context: context, revealed: Set(), takeLayout: { attr in
-                        let layout = TextViewLayout(attr, alignment: .left, selectText: theme.chat.selectText(isIncoming, object.renderType == .bubble), strokeLinks: object.renderType == .bubble, alwaysStaticItems: true, disableTooltips: false, mayItems: !message.isCopyProtected(cachedData: chatInteraction.presentation.cachedData))
+                        let layout = TextViewLayout(attr, alignment: .left, selectText: theme.chat.selectText(isIncoming, object.renderType == .bubble), strokeLinks: object.renderType == .bubble, alwaysStaticItems: true, disableTooltips: false, mayItems: regramCanCopyMessageText(message, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData))
                         restrictCopying(layout.interactions, message: message, layout: layout, chatInteraction: chatInteraction)
                         return layout
                     })
@@ -88,7 +89,8 @@ public class ChatVideoMessageItem: ChatMediaItem {
                 parameters.transcribeData = .init(state: .state(.collapsed(true)), text: nil, isPending: false, fontColor: transcribtedColor, backgroundColor: bgColor)
             } else {
                 let locked: Bool
-                if let cooldown = context.audioTranscriptionTrial.cooldownUntilTime, cooldown > Int32(Date().timeIntervalSince1970) {
+                let regramSettings = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())
+                if !regramCanTranscribe(message, settings: regramSettings, cachedData: chatInteraction.presentation.cachedData), let cooldown = context.audioTranscriptionTrial.cooldownUntilTime, cooldown > Int32(Date().timeIntervalSince1970) {
                     locked = true
                 } else {
                     locked = false
@@ -100,7 +102,7 @@ public class ChatVideoMessageItem: ChatMediaItem {
     }
     
     public var canTranscribe: Bool {
-        return canTranscribeMessage(message!, context: context)
+        return canTranscribeMessage(message!, context: context, cachedData: chatInteraction.presentation.cachedData)
     }
     
     public override var instantlyResize: Bool {

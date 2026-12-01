@@ -76,6 +76,58 @@ final class RegramStructuredTranslationTests: XCTestCase {
         XCTAssertEqual(restored, attribute)
     }
 
+    func testRichTranslationSkipsNonLetterLeavesTranslatesContactLabelsAndSetsTargetRTL() throws {
+        let original = page([
+            .paragraph(.concat([
+                .plain("12345"),
+                .plain(" — "),
+                .email(text: .plain("Support"), email: "help@example.invalid"),
+                .email(text: .plain("help@example.invalid"), email: "help@example.invalid"),
+                .phone(text: .plain("Hotline"), phone: "+15550100"),
+                .phone(text: .plain("+15550100"), phone: "+15550100")
+            ])),
+            .postEmbed(url: "https://post.invalid/1", webpageId: nil, avatarId: nil, author: "Author", date: 10, blocks: [.paragraph(.plain("Embedded"))], caption: InstantPageCaption(text: .plain("Cap"), credit: .plain("Cred"))),
+            .relatedArticles(title: .plain("More"), articles: [InstantPageRelatedArticle(url: "https://a.invalid", webpageId: MediaId(namespace: Namespaces.Media.CloudWebpage, id: 1), title: "Title", description: "Desc", photoId: nil, author: nil, date: nil)])
+        ])
+        let source = message(attributes: [RichTextMessageAttribute(instantPage: original, fullInstantPage: nil)])
+        let plain = regramRichPlainText(from: original)
+        XCTAssertTrue(plain.contains("Embedded"))
+        XCTAssertTrue(plain.contains("Cred"))
+        XCTAssertTrue(plain.contains("Title"))
+        let plan = try RegramMessageTranslationPlan(message: source)
+        XCTAssertEqual(plan.texts.map(\.text), ["Support", "Hotline", "Embedded", "Cap", "Cred", "More"])
+        let translatedAr = try plan.attribute(translations: plan.texts.indices.map { .init(text: "عربي\($0)", entities: []) }, toLang: "ar")
+        let arPage = try XCTUnwrap(translatedAr.instantPage)
+        XCTAssertTrue(arPage.rtl)
+        guard case let .paragraph(.concat(parts)) = arPage.blocks[0] else { return XCTFail("Missing paragraph") }
+        XCTAssertEqual(parts[0], .plain("12345"))
+        XCTAssertEqual(parts[2], .email(text: .plain("عربي0"), email: "help@example.invalid"))
+        XCTAssertEqual(parts[3], .email(text: .plain("help@example.invalid"), email: "help@example.invalid"))
+        XCTAssertEqual(parts[4], .phone(text: .plain("عربي1"), phone: "+15550100"))
+        XCTAssertEqual(parts[5], .phone(text: .plain("+15550100"), phone: "+15550100"))
+        let translatedEn = try plan.attribute(translations: plan.texts.indices.map { .init(text: "En\($0)", entities: []) }, toLang: "en")
+        XCTAssertEqual(translatedEn.instantPage?.rtl, false)
+    }
+
+    func testRichAdFilteringTrimsByIndexWithoutDeletingDuplicateNonAdBlocks() {
+        let original = page([
+            .paragraph(.plain("Same line")),
+            .paragraph(.plain("Same line")),
+            .paragraph(.plain("Keep prefix. Promo suffix."))
+        ])
+        let layout = rgAdRichLayout(original)
+        let secondBlock = layout.blocks[1]
+        let thirdText = layout.text as NSString
+        let promo = thirdText.range(of: "Promo suffix.")
+        let filtered = rgAdFilterPage(original, removedRanges: [secondBlock, RGAdRange(promo.location, NSMaxRange(promo))])
+        XCTAssertEqual(filtered.blocks.count, 2)
+        XCTAssertEqual(filtered.blocks[0], .paragraph(.plain("Same line")))
+        XCTAssertEqual(filtered.blocks[1], .paragraph(.plain("Keep prefix. ")))
+        let filteredMessage = message(attributes: [RichTextMessageAttribute(instantPage: filtered, fullInstantPage: nil)])
+        XCTAssertTrue(rgAdQuoteIsVisible(EngineMessageReplyQuote(text: "Same line", offset: nil, entities: [], media: nil), in: filteredMessage))
+        XCTAssertFalse(rgAdQuoteIsVisible(EngineMessageReplyQuote(text: "Promo suffix.", offset: nil, entities: [], media: nil), in: filteredMessage))
+    }
+
     func testPollTranslationBuildsNativeOptionsAndSolutionWithoutChangingVotes() throws {
         let questionEntities = [MessageTextEntity(range: 1..<3, type: .Bold)]
         let options = [TelegramMediaPollOption(text: "First", entities: [], opaqueIdentifier: Data([1]), date: 10, addedBy: peerId), TelegramMediaPollOption(text: "Second", entities: [], opaqueIdentifier: Data([2]), date: nil, addedBy: nil)]

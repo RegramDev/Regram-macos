@@ -425,6 +425,9 @@ public class ChatInteractiveContentView: ChatMediaContentView {
     public var squareCorners: Bool = false
 
     private var appliedCorners: ImageCorners?
+    private var appliedSize: NSSize = .zero
+    private var previousIsProtected: Bool = false
+    private var previousUpdatingMediaProgress: Float? = nil
 
     private func mediaCorners(_ positionFlags: LayoutPositionFlags?, _ parameters: ChatMediaLayoutParameters?) -> ImageCorners {
         return .chatMedia(positionFlags, bubble: parameters?.bubbleCorners(), inner: squareCorners ? 0 : .cornerRadius)
@@ -643,7 +646,7 @@ public class ChatInteractiveContentView: ChatMediaContentView {
         badge.sizeToFit()
 
         if livePhotoFile?.fileId != video.fileId {
-            removeLivePhotoPlayer()
+            removeLivePhotoPlayer(cancelFetch: livePhotoFile != nil)
             livePhotoFile = video
             let fileReference = FileMediaReference.message(message: MessageReference(parent), media: video)
             livePhotoStatusDisposable.set((chatMessageFileStatus(context: context, message: parent, file: video) |> deliverOnMainQueue).start(next: { [weak self] status in
@@ -707,9 +710,11 @@ public class ChatInteractiveContentView: ChatMediaContentView {
         }
     }
 
-    private func removeLivePhotoPlayer() {
+    private func removeLivePhotoPlayer(cancelFetch: Bool = true) {
         livePhotoStatusDisposable.set(nil)
-        livePhotoFetchDisposable.set(nil)
+        if cancelFetch {
+            livePhotoFetchDisposable.set(nil)
+        }
         livePhotoPlayerStatusDisposable.set(nil)
         livePhotoView = nil
         livePhotoFile = nil
@@ -1023,13 +1028,32 @@ public class ChatInteractiveContentView: ChatMediaContentView {
         
         let isSpoiler = (messageSpoiler || forceSpoiler || isSensitive) && (parameters?.isRevealed == false)
         let bypassSharedPreviewCache = parent != nil && parent?.containsSecretMedia != true && isSpoiler
+        let isProtected = !isSpoiler && (parameters?.isProtected ?? false)
+        let hostableMedia: Bool
+        if let image = media as? TelegramMediaImage {
+            hostableMedia = image.video == nil
+        } else if let file = media as? TelegramMediaFile {
+            hostableMedia = file.isVideo || file.isAnimated
+        } else {
+            hostableMedia = false
+        }
+        let hostsImageLayer = !ChatRowView.usesLegacyRowChrome && !isProtected && !isSpoiler && parent?.containsSecretMedia != true && hostableMedia
+        let hostModeChanged = hostsImageLayer != (self.image.layer != nil)
+        var currentUpdatingProgress: Float? = nil
+        if let parent = parent, let parameters = parameters {
+            _ = (parameters.getUpdatingMediaProgress(parent.id) |> take(1)).start(next: { value in
+                currentUpdatingProgress = value
+            })
+        }
 
         
         let corners = mediaCorners(positionFlags, parameters)
-        let mediaUpdated = self.media == nil || !media.isSemanticallyEqual(to: self.media!) || (parent?.autoremoveAttribute != self.parent?.autoremoveAttribute) || positionFlags != self.positionFlags || corners != self.appliedCorners || self.frame.size != size || previousIsSpoiler != isSpoiler
+        let mediaUpdated = self.media == nil || !media.isSemanticallyEqual(to: self.media!) || (parent?.autoremoveAttribute != self.parent?.autoremoveAttribute) || positionFlags != self.positionFlags || corners != self.appliedCorners || self.appliedSize != size || self.frame.size != size || previousIsSpoiler != isSpoiler || hostModeChanged || previousIsProtected != isProtected || previousUpdatingMediaProgress != currentUpdatingProgress
         self.appliedCorners = corners
-        
+        self.appliedSize = size
         self.previousIsSpoiler = isSpoiler
+        self.previousIsProtected = isProtected
+        self.previousUpdatingMediaProgress = currentUpdatingProgress
 
         if mediaUpdated, let rhs = media as? TelegramMediaFile, let lhs = self.media as? TelegramMediaFile  {
             if !lhs.isSemanticallyEqual(to: rhs) {
@@ -1045,20 +1069,6 @@ public class ChatInteractiveContentView: ChatMediaContentView {
         
         super.update(with: media, size: size, context: context, parent:parent, table: table, parameters:parameters, positionFlags: positionFlags)
         
-        let isProtected = !isSpoiler && (parameters?.isProtected ?? false)
-        
-
-        
-        
-        let hostableMedia: Bool
-        if let image = media as? TelegramMediaImage {
-            hostableMedia = image.video == nil
-        } else if let file = media as? TelegramMediaFile {
-            hostableMedia = file.isVideo || file.isAnimated
-        } else {
-            hostableMedia = false
-        }
-        let hostsImageLayer = !ChatRowView.usesLegacyRowChrome && !isProtected && !isSpoiler && parent?.containsSecretMedia != true && hostableMedia
         self.image.setLayerHosted(hostsImageLayer, keepingImage: !clearInstantly)
         self.image.preventsCapture = isProtected
 
@@ -1181,7 +1191,8 @@ public class ChatInteractiveContentView: ChatMediaContentView {
                 }
             }
             
-            self.image.setSignal(signal: bypassSharedPreviewCache ? .single(nil) : cachedMedia(media: media, arguments: arguments, scale: backingScaleFactor, positionFlags: positionFlags), clearInstantly: clearInstantly)
+            let scale = backingScaleFactor
+            self.image.setSignal(signal: bypassSharedPreviewCache ? .single(nil) : cachedMedia(media: media, arguments: arguments, scale: scale, positionFlags: positionFlags), clearInstantly: clearInstantly)
 
             var alreadyRendered: TransformImageArguments? = nil
             if !bypassSharedPreviewCache, self.image.isFullyLoaded, case .none = arguments.resizeMode {
@@ -1193,7 +1204,7 @@ public class ChatInteractiveContentView: ChatMediaContentView {
 
                 self.image.setSignal(updateImageSignal, animate: removeViewAnimated, cacheImage: { [weak media] result in
                     if let media = media, !bypassSharedPreviewCache {
-                        cacheMedia(result, media: media, arguments: arguments, scale: System.backingScale, positionFlags: positionFlags)
+                        cacheMedia(result, media: media, arguments: arguments, scale: scale, positionFlags: positionFlags)
                     }
                 }, isProtected: isProtected, alreadyRendered: alreadyRendered)
             }
@@ -1520,6 +1531,14 @@ public class ChatInteractiveContentView: ChatMediaContentView {
         statusDisposable.dispose()
     }
     
+    public override func cancelFetching() {
+        super.cancelFetching()
+        livePhotoFetchDisposable.set(nil)
+        if let context = context, let parent = parent, let image = media as? TelegramMediaImage, let video = image.video {
+            messageMediaFileCancelInteractiveFetch(context: context, messageId: parent.id, file: video)
+        }
+    }
+
     public override func cancel() {
         fetchDisposable.set(nil)
         livePhotoFetchDisposable.set(nil)

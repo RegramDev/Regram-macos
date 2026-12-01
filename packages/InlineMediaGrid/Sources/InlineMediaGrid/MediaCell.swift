@@ -290,39 +290,44 @@ open class MediaCell : Control {
         self.context = context
         let isUpdated = previousLayout == nil || !previousLayout!.isEqual(to: layout)
         if isUpdated, !(self is MediaGifCell) {
-            let media: Media
             let imageSize: NSSize
-            let cacheArguments: TransformImageArguments
-            let signal: Signal<ImageDataTransformation, NoError>
+            let scale = backingScaleFactor
+            let bypassSharedCache = layout.isSecret || layout.isSpoiler
+            var isUnsupported = false
+            var resolvedMedia: Media?
+            var resolvedArguments: TransformImageArguments?
+            var resolvedSignal: Signal<ImageDataTransformation, NoError>?
             
             if let imageMedia = layout.imageMedia, let largestSize = largestImageRepresentation(imageMedia.media.representations)?.dimensions.size {
-                media = imageMedia.media
+                resolvedMedia = imageMedia.media
                 imageSize = largestSize.aspectFilled(layout.frame.size)
-                cacheArguments = TransformImageArguments(corners: layout.corners, imageSize: imageSize, boundingSize: layout.frame.size, intrinsicInsets: NSEdgeInsets())
+                resolvedArguments = TransformImageArguments(corners: layout.corners, imageSize: imageSize, boundingSize: layout.frame.size, intrinsicInsets: NSEdgeInsets())
                 
                 if layout.isSecret {
-                    signal = chatSecretPhoto(account: context.account, imageReference: imageMedia, scale: backingScaleFactor, synchronousLoad: false)
-                } else {
-                    signal = mediaGridMessagePhoto(account: context.account, imageReference: imageMedia, scale: backingScaleFactor)
+                    resolvedSignal = chatSecretPhoto(account: context.account, imageReference: imageMedia, scale: scale, synchronousLoad: false)
+                } else if !layout.isSpoiler {
+                    resolvedSignal = mediaGridMessagePhoto(account: context.account, imageReference: imageMedia, scale: scale)
                 }
 
             } else if let fileMedia = layout.fileMedia  {
                 let largestSize = fileMedia.media.previewRepresentations.last?.dimensions.size ?? fileMedia.media.imageSize
                 imageSize = largestSize.aspectFilled(layout.frame.size)
-                cacheArguments = TransformImageArguments(corners: layout.corners, imageSize: imageSize, boundingSize: layout.frame.size, intrinsicInsets: NSEdgeInsets())
+                resolvedArguments = TransformImageArguments(corners: layout.corners, imageSize: imageSize, boundingSize: layout.frame.size, intrinsicInsets: NSEdgeInsets())
                 if layout.isSecret {
-                    media = fileMedia.media
-                    signal = chatSecretMessageVideo(account: context.account, fileReference: fileMedia, scale: backingScaleFactor)
-                } else if fileMedia.media.previewRepresentations.isEmpty {
-                    let blur = TelegramMediaImage(imageId: fileMedia.media.fileId, representations: [], immediateThumbnailData: fileMedia.media.immediateThumbnailData, reference: nil, partialReference: nil, flags: TelegramMediaImageFlags())
-                    media = blur
-                    signal = mediaGridMessagePhoto(account: context.account, imageReference: layout.makeImageReference(blur), scale: backingScaleFactor)
-                } else {
-                    media = fileMedia.media
-                    signal = chatMessageVideo(account: context.account, fileReference: fileMedia, scale: backingScaleFactor)
+                    resolvedMedia = fileMedia.media
+                    resolvedSignal = chatSecretMessageVideo(account: context.account, fileReference: fileMedia, scale: scale)
+                } else if !layout.isSpoiler {
+                    if fileMedia.media.previewRepresentations.isEmpty {
+                        let blur = TelegramMediaImage(imageId: fileMedia.media.fileId, representations: [], immediateThumbnailData: fileMedia.media.immediateThumbnailData, reference: nil, partialReference: nil, flags: TelegramMediaImageFlags())
+                        resolvedMedia = blur
+                        resolvedSignal = mediaGridMessagePhoto(account: context.account, imageReference: layout.makeImageReference(blur), scale: scale)
+                    } else {
+                        resolvedMedia = fileMedia.media
+                        resolvedSignal = chatMessageVideo(account: context.account, fileReference: fileMedia, scale: scale)
+                    }
                 }
             } else {
-                
+                isUnsupported = true
                 let current: TextView
                 if let view = self.unsupported {
                     current = view
@@ -339,25 +344,30 @@ open class MediaCell : Control {
                 
                 self.imageView.clear()
                 needsLayout = true
-                return
             }
             
-            if let unsupported = self.unsupported {
-                performSubviewRemoval(unsupported, animated: animated)
-                self.unsupported = nil
+            if !isUnsupported {
+                if let unsupported = self.unsupported {
+                    performSubviewRemoval(unsupported, animated: animated)
+                    self.unsupported = nil
+                }
+                if let media = resolvedMedia, let cacheArguments = resolvedArguments, let signal = resolvedSignal {
+                    self.imageView.setSignal(signal: bypassSharedCache ? .single(nil) : cachedMedia(media: media, arguments: cacheArguments, scale: scale), clearInstantly: previousLayout?.id != layout.id)
+                    
+                    if !self.imageView.isFullyLoaded {
+                        self.imageView.setSignal(signal, animate: animated, cacheImage: { result in
+                            if !bypassSharedCache {
+                                cacheMedia(result, media: media, arguments: cacheArguments, scale: scale)
+                            }
+                        })
+                    }
+                    self.imageView.set(arguments: cacheArguments)
+                } else {
+                    self.imageView.clear()
+                }
             }
-            
-            self.imageView.setSignal(signal: cachedMedia(media: media, arguments: cacheArguments, scale: backingScaleFactor), clearInstantly: previousLayout?.id != layout.id)
-            
-           
-            if !self.imageView.isFullyLoaded {
-                self.imageView.setSignal(signal, animate: animated, cacheImage: { result in
-                    cacheMedia(result, media: media, arguments: cacheArguments, scale: System.backingScale)
-                })
-            }
-            self.imageView.set(arguments: cacheArguments)
         }
-        if layout.isSpoiler {
+        if layout.isSpoiler, layout.imageMedia != nil || layout.fileMedia != nil {
             let current: MediaInkView
             if let view = self.inkView {
                 current = view
@@ -740,7 +750,7 @@ public class MediaGifCell : MediaCell {
         let isUpdated = previousLayout == nil || !previousLayout!.isEqual(to: layout)
         super.update(layout: layout, selected: selected, context: context, table: table, animated: animated)
         if isUpdated, let fileMedia = layout.fileMedia {
-            gifView.update(with: fileMedia, size: frame.size, viewSize: frame.size, context: context, table: nil)
+            gifView.update(with: fileMedia, size: layout.frame.size, viewSize: layout.frame.size, context: context, table: nil)
             gifView.userInteractionEnabled = false
         }
     }

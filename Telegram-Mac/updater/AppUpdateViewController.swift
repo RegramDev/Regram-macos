@@ -29,8 +29,13 @@ final class RegramUpdater : NSObject, SUUpdaterPrivate {
     }
 }
 
+private var updateTextKey: UInt8 = 0
+
 extension SUAppcastItem {
     var updateText: String {
+        if let cached = objc_getAssociatedObject(self, &updateTextKey) as? String {
+            return cached
+        }
         var updateText = (itemDescription.html2Attributed?.string ?? itemDescription).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression, range: nil)
         while let range = updateText.range(of: "   ") {
             updateText = updateText.replacingOccurrences(of: "   ", with: "  ", options: [], range: range)
@@ -41,6 +46,7 @@ extension SUAppcastItem {
             updateText.removeFirst()
         }
         updateText = updateText.replacingOccurrences(of: "\t", with: "  ", options: [], range: nil)
+        objc_setAssociatedObject(self, &updateTextKey, updateText, .OBJC_ASSOCIATION_COPY_NONATOMIC)
         return updateText
     }
     
@@ -262,7 +268,7 @@ private func appUpdateEntries(state: AppUpdateState, settings: RegramUpdateSetti
 
 func AppUpdateViewController() -> InputDataController {
     
-    let signal: Signal<InputDataSignalValue, NoError> = combineLatest(statePromise.get(), updaterSettings.get(), appearanceSignal) |> deliverOnResourceQueue |> map { value, settings, _ in
+    let signal: Signal<InputDataSignalValue, NoError> = combineLatest(statePromise.get(), updaterSettings.get(), appearanceSignal) |> deliverOnMainQueue |> map { value, settings, _ in
         return appUpdateEntries(state: value, settings: settings)
     } |> map { InputDataSignalValue(entries: $0) }
     
@@ -331,6 +337,9 @@ private class ExternalUpdateDriver: SUBasicUpdateDriver {
     private var acceptsCallbacks: Bool {
         return !finished && (isCurrentDriver || stagedDriver === self)
     }
+
+    private var pendingReceivedBytes: Int = 0
+    private var lastProgressEmitTime: CFAbsoluteTime = 0
 
     private func onMain(_ action: @escaping (ExternalUpdateDriver) -> Void) {
         if Thread.isMainThread {
@@ -483,11 +492,12 @@ private class ExternalUpdateDriver: SUBasicUpdateDriver {
 
     override func downloaderDidFinish(withTemporaryDownloadData downloadData: SPUDownloadData!) {
         onMain { current in
+            current.pendingReceivedBytes = 0
             guard current.acceptsCallbacks else { return }
             current.extractUpdate()
-        }
-        if isCurrentDriver {
-            removeUnusedUpdateDownloads(keeping: self)
+            if current.isCurrentDriver {
+                removeUnusedUpdateDownloads(keeping: current)
+            }
         }
     }
 
@@ -508,9 +518,15 @@ private class ExternalUpdateDriver: SUBasicUpdateDriver {
     override func downloaderDidReceiveData(ofLength length: UInt64) {
         onMain { current in
             guard current.acceptsCallbacks else { return }
+            current.pendingReceivedBytes += Int(clamping: length)
+            let now = CFAbsoluteTimeGetCurrent()
+            guard now - current.lastProgressEmitTime >= 0.15 || current.pendingReceivedBytes >= 262_144 else { return }
+            let delta = current.pendingReceivedBytes
+            current.pendingReceivedBytes = 0
+            current.lastProgressEmitTime = now
             current.updateSharedState { state in
                 if case let .loading(item, received, total) = state.loadingState {
-                    return state.withUpdatedLoadingState(.loading(item: item, current: received + Int(clamping: length), total: total))
+                    return state.withUpdatedLoadingState(.loading(item: item, current: received + delta, total: total))
                 }
                 return state
             }
@@ -534,11 +550,21 @@ private class ExternalUpdateDriver: SUBasicUpdateDriver {
     override func abortUpdate() {
         onMain { current in
             guard !current.finished else { return }
+            let wasCurrent = current.isCurrentDriver
+            current.pendingReceivedBytes = 0
             current.releaseTask?.cancel()
             current.releaseTask = nil
             current.checkInProgress = false
             current.download?.cancel()
             current.finishAbortingUpdate()
+            if wasCurrent {
+                updateState { state in
+                    if case .installing = state.loadingState {
+                        return state.withUpdatedLoadingState(current.updateItem.map { .readyToInstall($0) } ?? .nonInited)
+                    }
+                    return state
+                }
+            }
         }
     }
 

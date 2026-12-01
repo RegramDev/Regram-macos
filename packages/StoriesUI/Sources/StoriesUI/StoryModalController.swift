@@ -177,9 +177,10 @@ final class StoryInteraction : InterfaceObserver {
         var reactions: AvailableReactions?
         var mediaCall: StreamCall?
         var myStars: StarsAmount? = nil
+        var activeStorySaves: Int = 0
         
         var isPaused: Bool {
-            return mouseDown || inputInFocus || hasPopover || hasModal || !windowIsKey || inTransition || isRecording || hasMenu || hasReactions || playingReaction || isSpacePaused || readingText || inputRecording != nil || lock || closed || magnified || longDown || isAreaActivated || hasLikePanel || isSeeking
+            return mouseDown || inputInFocus || hasPopover || hasModal || !windowIsKey || inTransition || isRecording || hasMenu || hasReactions || playingReaction || isSpacePaused || readingText || inputRecording != nil || lock || closed || magnified || longDown || isAreaActivated || hasLikePanel || isSeeking || activeStorySaves > 0
         }
         
         var inTransition: Bool {
@@ -3057,8 +3058,9 @@ public final class StoryModalController<Context: AccountContextProtocol> : Modal
                 if !story.storyItem.isForwardingDisabled || RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["allowDownloadingStories"].bool, presentaion.mediaCall == nil {
                     let resource: TelegramMediaFile?
                     if let media = story.storyItem.media._asMedia() as? TelegramMediaImage {
-                        if let res = media.representations.last?.resource {
-                            resource = .init(fileId: .init(namespace: 0, id: 0), partialReference: nil, resource: res, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "image/jpeg", size: nil, attributes: [.FileName(fileName: "Story \(stringForFullDate(timestamp: story.storyItem.timestamp)).jpeg")], alternativeRepresentations: [])
+                        if let res = largestImageRepresentation(media.representations)?.resource {
+                            let safeDate = stringForFullDate(timestamp: story.storyItem.timestamp).replacingOccurrences(of: ":", with: ".").replacingOccurrences(of: "/", with: "-")
+                            resource = .init(fileId: .init(namespace: 0, id: 0), partialReference: nil, resource: res, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "image/jpeg", size: nil, attributes: [.FileName(fileName: "Story \(safeDate).jpeg")], alternativeRepresentations: [])
                         } else {
                             resource = nil
                         }
@@ -3074,9 +3076,20 @@ public final class StoryModalController<Context: AccountContextProtocol> : Modal
                         menu.addItem(ContextMenuItem(strings().storyMyInputSaveMedia, handler: { [weak self] in
                             if context.isPremium || RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["allowDownloadingStories"].bool {
                                 guard let self else { return }
+                                self.interactions.update { current in
+                                    var current = current
+                                    current.activeStorySaves += 1
+                                    return current
+                                }
                                 self.actionsDisposable.add(regramSaveStoryMedia(context: context, file: resource, peerId: peer.id, original: story.storyItem, isCurrent: { [weak self] in
                                     guard let self, !self.closed, let current = self.genericView.storyContext?.stateValue?.slice else { return false }
                                     return current.peer.id == peer.id && current.item.storyItem.id == story.storyItem.id && current.item.storyItem.media._asMedia().isEqual(to: story.storyItem.media._asMedia())
+                                }, onFinished: { [weak self] in
+                                    self?.interactions.update { current in
+                                        var current = current
+                                        current.activeStorySaves = max(0, current.activeStorySaves - 1)
+                                        return current
+                                    }
                                 }))
                             } else {
                                 saveGalleryPremium()
@@ -3145,8 +3158,9 @@ public final class StoryModalController<Context: AccountContextProtocol> : Modal
                 }
                 let resource: TelegramMediaFile?
                 if let media = story.storyItem.media._asMedia() as? TelegramMediaImage {
-                    if let res = media.representations.last?.resource {
-                        resource = .init(fileId: .init(namespace: 0, id: 0), partialReference: nil, resource: res, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "image/jpeg", size: nil, attributes: [.FileName(fileName: "My Story \(stringForFullDate(timestamp: story.storyItem.timestamp)).jpeg")], alternativeRepresentations: [])
+                    if let res = largestImageRepresentation(media.representations)?.resource {
+                        let safeDate = stringForFullDate(timestamp: story.storyItem.timestamp).replacingOccurrences(of: ":", with: ".").replacingOccurrences(of: "/", with: "-")
+                        resource = .init(fileId: .init(namespace: 0, id: 0), partialReference: nil, resource: res, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "image/jpeg", size: nil, attributes: [.FileName(fileName: "My Story \(safeDate).jpeg")], alternativeRepresentations: [])
                     } else {
                         resource = nil
                     }
@@ -3160,9 +3174,20 @@ public final class StoryModalController<Context: AccountContextProtocol> : Modal
                 if let resource = resource {
                     menu.addItem(ContextMenuItem(strings().storyMyInputSaveMedia, handler: { [weak self] in
                         guard let self else { return }
+                        self.interactions.update { current in
+                            var current = current
+                            current.activeStorySaves += 1
+                            return current
+                        }
                         self.actionsDisposable.add(regramSaveStoryMedia(context: context, file: resource, peerId: peer.id, original: story.storyItem, isCurrent: { [weak self] in
                             guard let self, !self.closed, let current = self.genericView.storyContext?.stateValue?.slice else { return false }
                             return current.peer.id == peer.id && current.item.storyItem.id == story.storyItem.id && current.item.storyItem.media._asMedia().isEqual(to: story.storyItem.media._asMedia())
+                        }, onFinished: { [weak self] in
+                            self?.interactions.update { current in
+                                var current = current
+                                current.activeStorySaves = max(0, current.activeStorySaves - 1)
+                                return current
+                            }
                         }))
                     }, itemImage: MenuAnimation.menu_save_as.value))
                 }
@@ -3723,7 +3748,9 @@ public final class StoryModalController<Context: AccountContextProtocol> : Modal
                             chatInteraction.update({ current in
                                 current.withUpdatedAlwaysPaidMessage(result == .thrid)
                             })
-                            FastSettings.toggleCofirmPaid(peer.id, price: starsPrice)
+                            if result == .thrid {
+                                FastSettings.toggleCofirmPaid(peer.id, price: starsPrice)
+                            }
                             enqueue(origin)
                         } else {
                             purchase(starsPrice, origin)

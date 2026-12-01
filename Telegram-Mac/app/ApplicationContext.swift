@@ -647,7 +647,7 @@ final class AuthorizedApplicationContext: NSObject, SplitViewDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(handleSidebarWindowResize(_:)), name: NSWindow.didResizeNotification, object: window)
 
         let accountId = context.account.id
-        self.loggedOutDisposable.set(context.account.loggedOut.start(next: { value in
+        self.loggedOutDisposable.set((context.account.loggedOut |> deliverOnMainQueue).start(next: { value in
             if value {
                 let _ = logoutFromAccount(id: accountId, accountManager: context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).start()
                 FastSettings.clear_uuid(context.account.id.int64)

@@ -247,7 +247,7 @@ public final class CachedSlotMachineRepresentation: CachedMediaResourceRepresent
     public let value: SlotMachineValue
     public let size: NSSize
     public var uniqueId: String {
-        return "l: \(value.left.hashValue)" + ", c: \(value.center.hashValue)" + ", c: \(value.right.hashValue)" + " :slot1"
+        return "l:\(value.left.rawValue),c:\(value.center.rawValue),r:\(value.right.rawValue),\(Int(size.width))x\(Int(size.height)):slot1"
     }
     
     public init(value: SlotMachineValue, size: NSSize) {

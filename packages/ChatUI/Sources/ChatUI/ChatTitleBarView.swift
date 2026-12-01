@@ -1,4 +1,5 @@
 import RegramCore
+import RegramSignals
 import Cocoa
 import TGUIKit
 import Postbox
@@ -64,6 +65,7 @@ class ChatTitleBarView: TitledBarView, InteractionContentViewProtocol {
     private var liveStreamView: ImageView?
     private let badgeNode:ChatUIBadgeNode
     private let disposable = MetaDisposable()
+    private let remarkDisposable = MetaDisposable()
     private let closeButton = ImageButton()
     private var inlineTopicPhotoLayer: InlineStickerItemLayer? = nil
     
@@ -229,6 +231,11 @@ class ChatTitleBarView: TitledBarView, InteractionContentViewProtocol {
         })
         
         super.init(controller: controller, textInset: 46)
+        
+        remarkDisposable.set((regramRemarkChanges(accountId: chatInteraction.interactionContext.peerId.toInt64()) |> deliverOnMainQueue).start(next: { [weak self] _ in
+            guard let self else { return }
+            self.updateTitle(true, presentation: self.chatInteraction.presentation)
+        }))
         
         addSubview(activities.view!)
         
@@ -424,6 +431,7 @@ class ChatTitleBarView: TitledBarView, InteractionContentViewProtocol {
     
     deinit {
         disposable.dispose()
+        remarkDisposable.dispose()
         NotificationCenter.default.removeObserver(self)
     }
     
@@ -722,6 +730,10 @@ class ChatTitleBarView: TitledBarView, InteractionContentViewProtocol {
     private func updateTitle(_ force: Bool = false, presentation: ChatPresentationInterfaceState) {
         if let peerView = self.peerView, let peer = peerViewMainPeer(peerView) {
             var result = stringStatus(for: peerView, context: chatInteraction.interactionContext, theme: PeerStatusStringTheme(titleFont: .medium(.title)), onlineMemberCount: self.counters.online, ignoreActivity: presentation.chatMode.isSavedMessagesThread || presentation.chatMode.customChatLink != nil || presentation.isMonoforum)
+            let groupRemark: String? = (peer.isGroup || peer.isSupergroup || peer.isChannel) ? RGGroupRemarks.shared.name(accountId: chatInteraction.interactionContext.peerId.toInt64(), peerId: peer.id.toInt64()) : nil
+            if let groupRemark {
+                result = result.withUpdatedTitle(groupRemark)
+            }
             
             if presentation.isMonoforum {
                 if !presentation.monoforumTopics.isEmpty, presentation.chatLocation.threadId == nil {

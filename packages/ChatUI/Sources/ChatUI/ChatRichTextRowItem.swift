@@ -10,6 +10,7 @@ import InAppSettings
 import RichTextEditorCore
 import RichTextEditorUI
 import TelegramMediaResources
+import TelegramMediaUtils
 import ChatHistoryModel
 import InputTextView
 import InstantPageUI
@@ -92,7 +93,6 @@ public final class ChatRichTextRowItem: ChatMessageItem {
     private var shouldShowMore: Bool {
         guard !self.isShowMoreExpanded,
               !self.isStreaming,
-              !self.hasTranslationState,
               self.chatInteraction.mode != .preview,
               let message = self.message,
               message.id.namespace == Namespaces.Message.Cloud,
@@ -102,32 +102,36 @@ public final class ChatRichTextRowItem: ChatMessageItem {
         return !attribute.instantPage.isComplete
     }
 
-    /// `details` blocks the user toggled away from their `defaultExpanded` state (by layout index),
-    /// sourced from the chat UI state via the history entry so it survives item rebuilds.
     private var toggledDetails: Set<Int> {
         return self.entry.additionalData.detailsExpanded
     }
 
-    /// Toggle a `details` block's expansion through the chat UI state; the resulting history-view
-    /// update rebuilds this item with the new expansion baked into the layout.
     public func toggleDetails(at index: Int) {
         guard let messageId = self.message?.id else { return }
         self.chatInteraction.toggleDetails(DetailsMessageIndex(messageId: messageId, index: index))
     }
 
     public override init(_ initialSize: NSSize, _ chatInteraction: ChatInteraction, _ context: any AccountContextProtocol, _ entry: ChatHistoryEntry, theme: TelegramPresentationTheme) {
-        var richAttribute = entry.message?.attributes.compactMap({ $0 as? RichTextMessageAttribute }).first
+        let originalRichAttribute = entry.message?.attributes.compactMap({ $0 as? RichTextMessageAttribute }).first
+        var richAttribute = originalRichAttribute
         self.hasTranslationState = entry.additionalData.translate != nil
-        // Live translation: a rich message's translated content arrives as an InstantPage on the
-        // TranslationMessageAttribute (via messages.translateRichMessage) — render that page instead.
         if let message = entry.message, let translate = entry.additionalData.translate,
            case let .complete(toLang) = translate,
            let translated = message.translationAttribute(toLang: toLang)?.instantPage {
-            richAttribute = RichTextMessageAttribute(instantPage: translated, fullInstantPage: nil)
+            if let full = originalRichAttribute?.fullInstantPage {
+                if translated.isComplete {
+                    richAttribute = RichTextMessageAttribute(instantPage: translated, fullInstantPage: translated)
+                } else {
+                    richAttribute = RichTextMessageAttribute(instantPage: translated, fullInstantPage: full)
+                }
+            } else {
+                richAttribute = RichTextMessageAttribute(instantPage: translated, fullInstantPage: nil)
+            }
         }
         self.richAttribute = richAttribute
         self.isStreaming = entry.message?.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) ?? false
         super.init(initialSize, chatInteraction, context, entry, theme: theme)
+        self.spoilersRevealed = entry.additionalData.isRevealed == true
         self.isShowMoreExpanded = richAttribute?.fullInstantPage != nil && self.message.map { instantPageShowMoreExpandedMessageIds.contains($0.id) } == true
     }
 
@@ -425,9 +429,7 @@ public final class ChatRichTextRowItem: ChatMessageItem {
         let buttonPrimaryFill = isIncoming ? palette.accent : theme.chat.activityBackground(isIncoming, isBubbled)
         let buttonPrimaryForeground: NSColor
         if isIncoming {
-            // Hex, not `.white`: this reaches TLottie as the tint for a monochrome custom emoji in a
-            // button label, and its component readers raise on a Generic Gray colour.
-            buttonPrimaryForeground = NSColor(rgb: 0xffffff)
+            buttonPrimaryForeground = palette.underSelectedColor
         } else if isDark && isBubbled {
             buttonPrimaryForeground = palette.blendedOutgoingColors
         } else {
@@ -479,6 +481,10 @@ public final class ChatRichTextRowItem: ChatMessageItem {
             checkboxFill: buttonPrimaryFill,
             checkboxForeground: buttonPrimaryForeground
         )
+    }
+
+    static func isEmbeddedMediaDownloadable(_ media: Media, in message: Message, settings: AutomaticMediaDownloadSettings) -> Bool {
+        return settings.isDownloable(message.withUpdatedMedia([media]))
     }
 }
 
@@ -878,10 +884,14 @@ public final class ChatRichTextRowView: ChatMessageView, ChatBubbleCustomTextSel
         }
 
         self.richView.context = interaction.interactionContext
-        self.richView.selectionColor = item.presentation.colors.selectText
+        if let message = item.message {
+            self.richView.canCopy = regramCanCopyMessageText(message, accountId: interaction.interactionContext.peerId.toInt64(), cachedData: interaction.presentation.cachedData)
+        } else {
+            self.richView.canCopy = true
+        }
+        self.richView.selectionColor = item.presentation.chat.selectText(item.isIncoming, item.isBubbled)
         self.richView.bubbleSelectionSource = self
         self.richView.bubbleSelectionStableId = item.stableId
-        // Match the media bleed so the anchor highlight can span the full bubble width.
         self.richView.contentBleed = item.effectiveMediaBleed
 
         self.richView.mediaContentConfig = { [weak self, weak item] media, size, mediaIndex, isFile in
@@ -890,6 +900,7 @@ public final class ChatRichTextRowView: ChatMessageView, ChatBubbleCustomTextSel
             let interaction = item.chatInteraction
             let parent = message.withUpdatedMedia([media])
             let presentation = ChatMediaPresentation.make(for: parent, account: context.account, renderType: .bubble, theme: item.presentation)
+            let automaticDownload = ChatRichTextRowItem.isEmbeddedMediaDownloadable(media, in: message, settings: item.downloadSettings)
 
             if let map = media as? TelegramMediaMap {
                 let scale: CGFloat = 2.0
@@ -906,19 +917,30 @@ public final class ChatRichTextRowView: ChatMessageView, ChatBubbleCustomTextSel
                 }, imageSize: size.width > 0 && size.height > 0 ? size : nil, cornerRadius: item.isBubbled ? 0 : 8)
                 return (parent, parameters)
             }
+            let isProtected = !regramCanSaveMessage(message, accountId: context.peerId.toInt64(), cachedData: interaction.presentation.cachedData)
+            let cancelOperation: (Message, Media) -> Void = { [weak context] msg, media in
+                guard let context else { return }
+                if let file = media as? TelegramMediaFile {
+                    messageMediaFileCancelInteractiveFetch(context: context, messageId: msg.id, file: file)
+                } else if let image = media as? TelegramMediaImage {
+                    chatMessagePhotoCancelInteractiveFetch(account: context.account, photo: image)
+                }
+            }
             if isFile, let file = media as? TelegramMediaFile {
                 let parameters = ChatMediaLayoutParameters.layout(
                     for: file,
                     isWebpage: true,
                     chatInteraction: interaction,
                     presentation: presentation,
-                    automaticDownload: true,
+                    automaticDownload: automaticDownload,
                     isIncoming: parent.isIncoming(context.account, true),
                     isFile: true,
-                    autoplayMedia: AutoplayMediaPreferences.defaultSettings,
+                    autoplayMedia: item.entry.autoplayMedia,
                     isChatRelated: true,
-                    isCopyProtected: message.isCopyProtected(cachedData: interaction.presentation.cachedData)
+                    isCopyProtected: isProtected
                 )
+                parameters.isProtected = isProtected
+                parameters.cancelOperation = cancelOperation
                 return (parent, parameters)
             }
             if let file = media as? TelegramMediaFile, file.isMusic || file.isVoice {
@@ -932,9 +954,11 @@ public final class ChatRichTextRowView: ChatMessageView, ChatBubbleCustomTextSel
                         isWebpage = false
                     }
                 }
-                let parameters = ChatMediaLayoutParameters.layout(for: file, isWebpage: isWebpage, chatInteraction: interaction, presentation: presentation, automaticDownload: true, isIncoming: audioParent.isIncoming(context.account, true), autoplayMedia: AutoplayMediaPreferences.defaultSettings, isChatRelated: true)
+                let parameters = ChatMediaLayoutParameters.layout(for: file, isWebpage: isWebpage, chatInteraction: interaction, presentation: presentation, automaticDownload: automaticDownload, isIncoming: audioParent.isIncoming(context.account, true), autoplayMedia: item.entry.autoplayMedia, isChatRelated: true, isCopyProtected: isProtected)
                 parameters.chatLocationInput = interaction.chatLocationInput
                 parameters.chatMode = interaction.mode
+                parameters.isProtected = isProtected
+                parameters.cancelOperation = cancelOperation
                 return (audioParent, parameters)
             }
 
@@ -945,16 +969,19 @@ public final class ChatRichTextRowView: ChatMessageView, ChatBubbleCustomTextSel
                     let medias = item.richLayout.allMedias().filter {
                         $0.media is TelegramMediaImage || (($0.media as? TelegramMediaFile)?.isVideo ?? false)
                     }
-                    let firstIndex = medias.firstIndex(where: { $0.index == mediaIndex })
-                        ?? medias.firstIndex(where: { $0.media.isEqual(to: media) }) ?? 0
+                    guard let firstIndex = medias.firstIndex(where: { $0.index == mediaIndex })
+                        ?? medias.firstIndex(where: { $0.media.isEqual(to: media) }) else { return }
                     let galleryDelegate = self.makeGalleryDelegate()
                     showInstantViewGallery(context: context, medias: medias, firstIndex: firstIndex, firstStableId: nil, parent: realParent, galleryDelegate, weakParameters)
                 },
                 showMessage: { _ in },
                 isWebpage: true,
                 media: media,
-                automaticDownload: true
+                automaticDownload: automaticDownload,
+                autoplayMedia: item.entry.autoplayMedia
             )
+            parameters.isProtected = isProtected
+            parameters.cancelOperation = cancelOperation
             weakParameters = parameters
             return (parent, parameters)
         }

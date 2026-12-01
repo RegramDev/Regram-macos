@@ -118,6 +118,14 @@ public class WPArticleLayout: WPLayout {
                     chatInteraction?.focusMessageId(nil, .init(messageId: parent.id, string: nil), .CenterEmpty)
                 }, isWebpage: chatInteraction.isLogInteraction, presentation: .make(for: message, account: context.account, renderType: presentation.renderType, theme: theme), media: media, automaticDownload: downloadSettings.isDownloable(message), autoplayMedia: autoplayMedia)
                 
+                parameters.cancelOperation = { [weak context] msg, media in
+                    guard let context else { return }
+                    if let file = media as? TelegramMediaFile {
+                        messageMediaFileCancelInteractiveFetch(context: context, messageId: msg.id, file: file)
+                    } else if let image = media as? TelegramMediaImage {
+                        chatMessagePhotoCancelInteractiveFetch(account: context.account, photo: image)
+                    }
+                }
                 weakParameters = parameters
                 
                 self.parameters.append(parameters)

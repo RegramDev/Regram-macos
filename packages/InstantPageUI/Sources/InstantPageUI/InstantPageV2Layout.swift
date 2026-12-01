@@ -38,7 +38,13 @@ public struct InstantPageV2Layout {
             for item in layout.items {
                 switch item {
                 case let .text(text):
-                    append(text.textItem.attributedString, collapsedParent: collapsedParent)
+                    if !text.isQuotePreview {
+                        append(text.textItem.attributedString, collapsedParent: collapsedParent)
+                    }
+                case let .blockQuoteDecoration(quote):
+                    if let disclosure = quote.disclosure, let inner = disclosure.layoutCollapsedContent?() {
+                        collect(inner, collapsedParent: collapsedParent ?? disclosure.index)
+                    }
                 case let .codeBlock(code):
                     append(code.textItem.attributedString, collapsedParent: collapsedParent)
                 case let .formula(formula):
@@ -176,18 +182,26 @@ public struct InstantPageV2UnsupportedItem {
 }
 
 public struct InstantPageV2BlockQuoteDecorationItem {
-    public var frame: CGRect           // whole block area
-    public let color: NSColor          // accent (used for bar, icon, background tint)
+    public var frame: CGRect
+    public let color: NSColor
     public let backgroundCornerRadius: CGFloat
     public let barWidth: CGFloat
     public let drawsIcon: Bool
-    public var rtl: Bool = false       // bar on the right, icon on the left
+    public var rtl: Bool = false
+    public var disclosure: InstantPageV2QuoteDisclosure?
+}
+
+public struct InstantPageV2QuoteDisclosure {
+    public let index: Int
+    public let isExpanded: Bool
+    var layoutCollapsedContent: (() -> InstantPageV2Layout)?
 }
 
 public struct InstantPageV2TextItem {
     public var frame: CGRect
     public let textItem: InstantPageTextItem
     public var isThinking: Bool = false
+    var isQuotePreview = false
 }
 
 public struct InstantPageV2CodeBlockItem {
@@ -487,7 +501,7 @@ private struct LayoutContextV2 {
     // quotes) set it to 0 for their children, or the media would overflow their column.
     public var mediaBleed: CGFloat
     public let unsupportedStyle: (any InstantPageV2UnsupportedBandStyle)?
-    public let buttonsEnabled: Bool
+    public var buttonsEnabled: Bool
 
     public var isInsideTableCell: Bool = false
 }
@@ -704,6 +718,8 @@ private func layoutBlockSequenceV2(
             item = item.offsetBy(CGPoint(x: 0.0, y: dy))
             if case let .details(d) = item {
                 detailsIndices.append(d.index)
+            } else if case let .blockQuoteDecoration(quote) = item, let disclosure = quote.disclosure {
+                detailsIndices.append(disclosure.index)
             }
             let f = item.frame
             if f.maxY > blockMaxY {
@@ -856,7 +872,12 @@ private func layoutBlockV2(
         return layoutCodeBlockV2(text, language: language, boundingWidth: boundingWidth,
                                  horizontalInset: horizontalInset, context: &context)
 
-    case let .blockQuote(blocks, caption, _):
+    case let .blockQuote(blocks, caption, collapsed):
+        if collapsed == true {
+            return layoutCollapsibleBlockQuoteV2(blocks: blocks, caption: caption,
+                                                 boundingWidth: boundingWidth, horizontalInset: horizontalInset,
+                                                 context: &context)
+        }
         return layoutBlockQuoteBlocksV2(blocks: blocks, caption: caption,
                                         boundingWidth: boundingWidth, horizontalInset: horizontalInset,
                                         context: &context)
@@ -1693,10 +1714,12 @@ private func layoutBlockQuoteV2(
     isPull: Bool,
     boundingWidth: CGFloat,
     horizontalInset: CGFloat,
-    context: inout LayoutContextV2
+    context: inout LayoutContextV2,
+    maxNumberOfLines: Int = 0,
+    reservesDisclosureSpace: Bool = false
 ) -> [InstantPageV2LaidOutItem] {
     let leadingInset: CGFloat = isPull ? 0.0 : 9.0
-    let trailingInset: CGFloat = isPull ? 0.0 : 16.0
+    let trailingInset: CGFloat = isPull ? 0.0 : (reservesDisclosureSpace ? 26.0 : 16.0)
     let captionSpacing: CGFloat = 3.0
     let verticalInset: CGFloat = isPull ? 10.0 : 6.0
 
@@ -1705,12 +1728,12 @@ private func layoutBlockQuoteV2(
     let textStack = InstantPageTextStyleStack(buttonsEnabled: context.buttonsEnabled)
     setupStyleStackV2(textStack, theme: context.theme, category: .paragraph, link: false)
     if isPull {
-        textStack.push(.italic)   // pull quotes render forced-italic; block quotes keep the run styling (WYSIWYG with the editor)
+        textStack.push(.italic)
     }
     let textLineMetrics = InstantPageTextLineMetrics(styleStack: textStack)
 
     let rtl = !isPull && instantPageRichTextContainsRTL(text)
-    let textBoundingWidth = boundingWidth - horizontalInset * 2.0 - leadingInset - trailingInset
+    let textBoundingWidth = max(1.0, boundingWidth - horizontalInset * 2.0 - leadingInset - trailingInset)
     let textAttributed = attributedStringForRichText(text, styleStack: textStack, inlineButtonMaxWidth: textBoundingWidth)
     let textOriginX = horizontalInset + (rtl ? trailingInset : leadingInset)
     let bodyOverheads = instantPageV2TextBoxOverheads(textAttributed)
@@ -1724,11 +1747,12 @@ private func layoutBlockQuoteV2(
         media: context.media,
         webpage: context.webpage,
         fitToWidth: context.fitToWidth,
+        maxNumberOfLines: maxNumberOfLines,
         computeRevealCharacterRects: context.computeRevealCharacterRects,
         lineMetrics: textLineMetrics
     )
     if let textItem {
-        items.append(.text(InstantPageV2TextItem(frame: textItem.frame, textItem: textItem)))
+        items.append(.text(InstantPageV2TextItem(frame: textItem.frame, textItem: textItem, isQuotePreview: maxNumberOfLines > 0)))
     }
     contentHeight += textSize.height
 
@@ -1788,17 +1812,18 @@ private func layoutBlockQuoteBlocksV2(
     caption: RichText,
     boundingWidth: CGFloat,
     horizontalInset: CGFloat,
-    context: inout LayoutContextV2
+    context: inout LayoutContextV2,
+    reservesDisclosureSpace: Bool = false
 ) -> [InstantPageV2LaidOutItem] {
     if blocks.isEmpty {
         return layoutBlockQuoteV2(text: .empty, caption: caption, isPull: false,
                                   boundingWidth: boundingWidth, horizontalInset: horizontalInset,
-                                  context: &context)
+                                  context: &context, reservesDisclosureSpace: reservesDisclosureSpace)
     }
     if blocks.count == 1, case let .paragraph(text) = blocks[0] {
         return layoutBlockQuoteV2(text: text, caption: caption, isPull: false,
                                   boundingWidth: boundingWidth, horizontalInset: horizontalInset,
-                                  context: &context)
+                                  context: &context, reservesDisclosureSpace: reservesDisclosureSpace)
     }
 
     let outerMediaBleed = context.mediaBleed
@@ -1806,13 +1831,13 @@ private func layoutBlockQuoteBlocksV2(
     defer { context.mediaBleed = outerMediaBleed }
 
     let leadingInset: CGFloat = 9.0
-    let trailingInset: CGFloat = 16.0
+    let trailingInset: CGFloat = reservesDisclosureSpace ? 26.0 : 16.0
     let verticalInset: CGFloat = 6.0
     let captionSpacing: CGFloat = 3.0
     let childSpacing: CGFloat = 10.0
 
     let rtl = instantPageRichTextContainsRTL(instantPageRichTextFromBlocks(blocks))
-    let innerBoundingWidth = boundingWidth - horizontalInset * 2.0 - leadingInset - trailingInset
+    let innerBoundingWidth = max(1.0, boundingWidth - horizontalInset * 2.0 - leadingInset - trailingInset)
     let innerOriginX = horizontalInset + (rtl ? trailingInset : leadingInset)
 
     var items: [InstantPageV2LaidOutItem] = []
@@ -1867,6 +1892,48 @@ private func layoutBlockQuoteBlocksV2(
         rtl: rtl
     )
     items.insert(.blockQuoteDecoration(decoration), at: 0)
+    return items
+}
+
+private func layoutCollapsibleBlockQuoteV2(
+    blocks: [InstantPageBlock],
+    caption: RichText,
+    boundingWidth: CGFloat,
+    horizontalInset: CGFloat,
+    context: inout LayoutContextV2
+) -> [InstantPageV2LaidOutItem] {
+    let index = context.detailsIndexCounter
+    context.detailsIndexCounter += 1
+    let isExpanded = context.toggledDetails.contains(index)
+    var items: [InstantPageV2LaidOutItem]
+    var disclosure = InstantPageV2QuoteDisclosure(index: index, isExpanded: isExpanded)
+    if isExpanded {
+        items = layoutBlockQuoteBlocksV2(blocks: blocks, caption: caption,
+                                         boundingWidth: boundingWidth, horizontalInset: horizontalInset,
+                                         context: &context, reservesDisclosureSpace: true)
+    } else {
+        let expandedContext = context
+        context.detailsIndexCounter += detailsCountV2(in: blocks)
+        disclosure.layoutCollapsedContent = {
+            var context = expandedContext
+            let items = layoutBlockQuoteBlocksV2(blocks: blocks, caption: caption,
+                                                boundingWidth: boundingWidth, horizontalInset: horizontalInset,
+                                                context: &context, reservesDisclosureSpace: true)
+            return InstantPageV2Layout(contentSize: .zero, items: items, detailsIndices: [])
+        }
+        let text = instantPageRichTextFromBlocks(blocks)
+        var previewContext = context
+        previewContext.buttonsEnabled = false
+        items = layoutBlockQuoteV2(text: text.plainText.isEmpty ? .plain("…") : text,
+                                  caption: .empty, isPull: false, boundingWidth: boundingWidth,
+                                  horizontalInset: horizontalInset, context: &previewContext,
+                                  maxNumberOfLines: 3, reservesDisclosureSpace: true)
+    }
+    if case var .blockQuoteDecoration(quote) = items.first {
+        quote.disclosure = disclosure
+        quote.frame.size.height = max(quote.frame.height, 24.0)
+        items[0] = .blockQuoteDecoration(quote)
+    }
     return items
 }
 
@@ -2241,8 +2308,8 @@ private func detailsCountV2(in blocks: [InstantPageBlock]) -> Int {
             count += 1 + detailsCountV2(in: children)
         case let .cover(child):
             count += detailsCountV2(in: [child])
-        case let .blockQuote(children, _, _):
-            count += detailsCountV2(in: children)
+        case let .blockQuote(children, _, collapsed):
+            count += (collapsed == true ? 1 : 0) + detailsCountV2(in: children)
         case let .list(items, _):
             for item in items {
                 if case let .blocks(children, _, _) = item {

@@ -346,12 +346,31 @@ public class SelectManager : NSResponder {
 
     @objc public func copy(_ sender:Any) {
         
-        if let interaction = self.chatInteraction, let peer = interaction.peer,
-           peer.isCopyProtected(cachedData: interaction.presentation.cachedData),
-           peer.id.namespace == Namespaces.Peer.SecretChat || !RegramPreferences.shared.settings(accountId: interaction.interactionContext.peerId.toInt64())["allowSavingProtectedContent"].bool {
-            let window = interaction.interactionContext.window
-            showProtectedCopyAlert(peer, for: window)
-            return
+        if let interaction = self.chatInteraction {
+            let accountId = interaction.interactionContext.peerId.toInt64()
+            let cachedData = interaction.presentation.cachedData
+            if let peer = interaction.peer,
+               peer.isCopyProtected(cachedData: cachedData),
+               peer.id.namespace == Namespaces.Peer.SecretChat || !RegramPreferences.shared.settings(accountId: accountId)["allowSavingProtectedContent"].bool {
+                let window = interaction.interactionContext.window
+                showProtectedCopyAlert(peer, for: window)
+                return
+            }
+            let blockedBubbleMessage: Message? = bubbleRanges.with { entries in
+                for entry in entries {
+                    if let view = entry.1.source as? ChatRichTextRowView,
+                       let item = view.item as? ChatRichTextRowItem,
+                       let message = item.message,
+                       !regramCanCopyMessageText(message, accountId: accountId, cachedData: cachedData) {
+                        return message
+                    }
+                }
+                return nil
+            }
+            if let blocked = blockedBubbleMessage {
+                showProtectedCopyAlert(blocked, for: interaction.interactionContext.window)
+                return
+            }
         }
         
         let selectedText = self.selectedText
@@ -377,8 +396,9 @@ public class SelectManager : NSResponder {
                     if let view = entry.1.source as? ChatRichTextRowView,
                        let item = view.item as? ChatRichTextRowItem,
                        let message = item.message,
+                       !rgAdMessageWasFiltered(message),
                        let rich = message.attributes.compactMap({ $0 as? RichTextMessageAttribute }).first,
-                       !rich.instantPage.media.isEmpty {
+                       !(rich.fullInstantPage ?? rich.instantPage).media.isEmpty {
                         let selected = entry.2.text.string.reduce(0) { $1.isWhitespace ? $0 : $0 + 1 }
                         let total = view.totalSelectableTextLength()
                         if total > 0, selected * 100 >= total * 90 {

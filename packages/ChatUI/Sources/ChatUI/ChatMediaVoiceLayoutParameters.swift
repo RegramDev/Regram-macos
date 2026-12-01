@@ -19,12 +19,12 @@ import AudioPlayerCore
 import ChatHistoryModel
 import InputTextView
 
-public func canTranscribeMessage(_ message: Message, context: any AccountContextProtocol) -> Bool {
+public func canTranscribeMessage(_ message: Message, context: any AccountContextProtocol, cachedData: CachedPeerData? = nil) -> Bool {
     if message.autoclearTimeout != nil {
         return false
     }
     let file = message.media.first! as! TelegramMediaFile
-    if regramCanTranscribe(message, settings: RegramPreferences.shared.settings(accountId: context.peerId.toInt64())) {
+    if regramCanTranscribe(message, settings: RegramPreferences.shared.settings(accountId: context.peerId.toInt64()), cachedData: cachedData) {
         return true
     }
     if context.isPremium {

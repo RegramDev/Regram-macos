@@ -124,4 +124,23 @@ final class SemanticTests: XCTestCase {
         XCTAssertEqual(try RGAdFilter.project(input("https://example.org/sponsor"), predictions: [prediction]).text, "普通正文\n")
         XCTAssertEqual(try RGAdFilter.project(input("https://example.org/contents"), predictions: [prediction]).text, "普通正文\n======\n")
     }
+
+    func testSanitizeEntitiesSnapsSurrogateAndEmojiBoundaries() throws {
+        let text = "👨‍👩‍👧‍👦推广内容"
+        let broken = [
+            RGAdEntity(range: RGAdRange(1, text.utf16.count + 5), kind: .link, value: "https://example.org"),
+            RGAdEntity(range: RGAdRange(-3, 2), kind: .quote, value: nil)
+        ]
+        let sanitized = rgAdSanitizeEntities(broken, in: text)
+        XCTAssertEqual(sanitized.count, 2)
+        let input = RGAdInput(text: text, entities: sanitized)
+        XCTAssertNoThrow(try RGAdFilter.project(input, predictions: []))
+    }
+
+    func testLeadContextClassifierHandlesLeadingBlankDividerBlock() {
+        let classifier = RGAdSemanticClassifier.shared
+        let input = RGAdInput(text: "   \n\n短句测试内容")
+        let result = classifier.predict(input)
+        XCTAssertTrue(result.completed)
+    }
 }

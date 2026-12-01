@@ -27,8 +27,8 @@ public class PeerMediaWebpageRowItem: PeerMediaRowItem {
     public private(set) var iconArguments:TransformImageArguments?
     public private(set) var thumb:CGImage? = nil
     //, gallery: GalleryAppearType = .history
-    public override init(_ initialSize:NSSize, _ interface:ChatInteraction, _ object: PeerMediaSharedEntry, galleryType: GalleryAppearType = .history, gallery: @escaping(Message, GalleryAppearType)->Void, viewType: GeneralViewType = .legacy, inset: NSEdgeInsets = NSEdgeInsetsZero, customTheme: GeneralRowItem.Theme? = nil) {
-        super.init(initialSize, interface, object, galleryType: galleryType, gallery: gallery, viewType: viewType, inset: inset, customTheme: customTheme)
+    public override init(_ initialSize:NSSize, _ interface:ChatInteraction, _ object: PeerMediaSharedEntry, galleryType: GalleryAppearType = .history, gallery: @escaping(Message, GalleryAppearType)->Void, viewType: GeneralViewType = .legacy, inset: NSEdgeInsets = NSEdgeInsetsZero, customTheme: GeneralRowItem.Theme? = nil, stableId: AnyHashable? = nil) {
+        super.init(initialSize, interface, object, galleryType: galleryType, gallery: gallery, viewType: viewType, inset: inset, customTheme: customTheme, stableId: stableId)
 
         
         var linkLayouts:[TextViewLayout] = []
@@ -91,7 +91,7 @@ public class PeerMediaWebpageRowItem: PeerMediaRowItem {
                 }
                 
                 if let iconImageRepresentation = iconImageRepresentation {
-                    icon = TelegramMediaImage(imageId: MediaId(namespace: 0, id: arc4random64()), representations: [iconImageRepresentation], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+                    icon = TelegramMediaImage(imageId: webpage.webpageId, representations: [iconImageRepresentation], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
                     
                     let imageCorners = ImageCorners(radius: .cornerRadius)
                     iconArguments = TransformImageArguments(corners: imageCorners, imageSize: iconImageRepresentation.dimensions.size.aspectFilled(PeerMediaIconSize), boundingSize: PeerMediaIconSize, intrinsicInsets: NSEdgeInsets())
@@ -283,7 +283,7 @@ public class PeerMediaWebpageRowView : PeerMediaRowView {
     }
     
     public override func set(item: TableRowItem, animated: Bool) {
-        let previous = self.item as? PeerMediaFileRowItem
+        let previous = self.item as? PeerMediaWebpageRowItem
 
         super.set(item: item,animated:animated)
         textView.backgroundColor = backdorColor

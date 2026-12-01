@@ -171,15 +171,23 @@ final class AudioUnitHolder {
     }
 }
 
-private var audioRecorderContexts: [Int32: RecorderContextHolder] = [:]
+private let audioRecorderContexts = Atomic<[Int32: RecorderContextHolder]>(value: [:])
 private var audioUnitHolders = Atomic<[Int32: AudioUnitHolder]>(value: [:])
 
 public func addAudioRecorderContext(_ id: Int32, _ context: RecoderContextRenderer) {
-    audioRecorderContexts[id] = RecorderContextHolder(context: context)
+    _ = audioRecorderContexts.modify { dict in
+        var dict = dict
+        dict[id] = RecorderContextHolder(context: context)
+        return dict
+    }
 }
 
 public func removeAudioRecorderContext(_ id: Int32) {
-    audioRecorderContexts.removeValue(forKey: id)
+    _ = audioRecorderContexts.modify { dict in
+        var dict = dict
+        dict.removeValue(forKey: id)
+        return dict
+    }
 }
 
 public func addAudioUnitHolder(_ id: Int32, _ queue: Queue, _ audioUnit: Atomic<AudioUnit?>) {
@@ -199,11 +207,10 @@ public func removeAudioUnitHolder(_ id: Int32) {
 }
 
 func withAudioRecorderContext(_ id: Int32, _ f: (RecoderContextRenderer?) -> Void) {
-    if let holder = audioRecorderContexts[id], let context = holder.context {
-        f(context)
-    } else {
-        f(nil)
+    let context = audioRecorderContexts.with { dict -> RecoderContextRenderer? in
+        return dict[id]?.context
     }
+    f(context)
 }
 
 func withAudioUnitHolder(_ id: Int32, _ f: (Atomic<AudioUnit?>, Queue) -> Void) {
@@ -470,6 +477,7 @@ final class ManagedAudioRecorderContext : RecoderContextRenderer {
         if forceBuiltInMic, let builtIn = regramBuiltInAudioInputDevice() { deviceId = builtIn }
 
         guard AudioUnitSetProperty(audioUnit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, kOutputBus, &deviceId, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr else {
+            AudioComponentInstanceDispose(audioUnit)
             return
         }
 //
@@ -480,6 +488,10 @@ final class ManagedAudioRecorderContext : RecoderContextRenderer {
             return
         }
         let audioValueCount = deviceDataSize / UInt32(MemoryLayout<AudioValueRange>.size)
+        guard audioValueCount > 0 else {
+            AudioComponentInstanceDispose(audioUnit)
+            return
+        }
         var table:[AudioValueRange] = Array<AudioValueRange>(repeating: AudioValueRange(), count: Int(audioValueCount))
 
         guard AudioObjectGetPropertyData(deviceId, &deviceDataRequest, 0, nil, &deviceDataSize, &table) == noErr else {
@@ -497,6 +509,7 @@ final class ManagedAudioRecorderContext : RecoderContextRenderer {
         }
         deviceDataRequest.mSelector = kAudioDevicePropertyNominalSampleRate
         guard AudioObjectSetPropertyData(deviceId, &deviceDataRequest, 0, nil, UInt32(MemoryLayout<AudioValueRange>.size), &inputSampleRate) == noErr else {
+            AudioComponentInstanceDispose(audioUnit)
             return
         }
         
@@ -720,6 +733,11 @@ final class ManagedAudioRecorderContext : RecoderContextRenderer {
     
     func processAndDisposeAudioBuffer(_ buffer: AudioBuffer) {
             assert(self.queue.isCurrent())
+
+            if self.paused {
+                free(buffer.mData)
+                return
+            }
             
             var buffer = buffer
             

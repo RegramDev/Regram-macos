@@ -32,19 +32,21 @@ private func regramPrivacyToolsController(context: any AccountContextProtocol, g
             let sectionId = Int32(groupIndex + 1)
             let showsMarker = !ghostMode && groupIndex == 0
             let count = keys.count + (showsMarker ? 1 : 0)
+            let antiRevokeActive = settings["antiRevoke"].bool || !settings["antiRevokePeerIds"].strings.isEmpty
             for (index, item) in keys.enumerated() {
-                let enabled = item.0 != "antiRevokeSkipBots" || settings["antiRevoke"].bool
+                let enabled = item.0 != "antiRevokeSkipBots" || antiRevokeActive
                 rows.append(.general(sectionId: sectionId, index: Int32(index), value: .none, error: nil, identifier: InputDataIdentifier(page + "." + item.0), data: .init(name: regramString(item.1), color: enabled ? theme.colors.text : theme.colors.grayText, type: .switchable(settings[item.0].bool), viewType: index == 0 ? .firstItem : index + 1 == count ? .lastItem : .innerItem, enabled: enabled, description: item.0 == "allowSavingProtectedContent" ? regramString("protectedExport.notice") : nil, descTextColor: theme.colors.grayText, action: {
                     RegramPreferences.shared.update(accountId: accountId) {
-                        guard item.0 != "antiRevokeSkipBots" || $0["antiRevoke"].bool else { return }
+                        guard item.0 != "antiRevokeSkipBots" || $0["antiRevoke"].bool || !$0["antiRevokePeerIds"].strings.isEmpty else { return }
                         $0[item.0] = .bool(!$0[item.0].bool)
                     }
                 })))
             }
             if showsMarker {
-                let enabled = settings["antiRevoke"].bool
+                let enabled = antiRevokeActive
                 rows.append(.general(sectionId: sectionId, index: Int32(keys.count), value: .none, error: nil, identifier: InputDataIdentifier("antiFeatures.revokedMarker"), data: .init(name: regramString("RevokedMarker.Title"), color: enabled ? theme.colors.text : theme.colors.grayText, type: .next, viewType: .lastItem, enabled: enabled, action: {
-                    guard RegramPreferences.shared.settings(accountId: accountId)["antiRevoke"].bool else { return }
+                    let current = RegramPreferences.shared.settings(accountId: accountId)
+                    guard current["antiRevoke"].bool || !current["antiRevokePeerIds"].strings.isEmpty else { return }
                     context.bindings.rootNavigation().push(RegramRevokedMarkerController(context: context))
                 })))
             }
@@ -76,7 +78,8 @@ public func RegramRevokedMarkerController(context: any AccountContextProtocol, f
     func update(_ transform: (inout RegramRevokedMarker) -> Void) { promise.set(state.modify { current in var value = current; transform(&value); return value }) }
     let signal = combineLatest(promise.get(), regramPreferenceChanges(accountId: accountId), appearanceSignal) |> map { marker, settings, _ -> InputDataSignalValue in
         var rows: [InputDataEntry] = [.sectionId(0, type: .normal)]
-        guard settings["antiRevoke"].bool else {
+        let antiRevokeActive = settings["antiRevoke"].bool || !settings["antiRevokePeerIds"].strings.isEmpty
+        guard antiRevokeActive else {
             rows.append(.desc(sectionId: 1, index: 0, text: .plain(regramString("RevokedMarker.RequiresEnabled")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
             return InputDataSignalValue(entries: rows)
         }
@@ -93,7 +96,8 @@ public func RegramRevokedMarkerController(context: any AccountContextProtocol, f
         rows.append(.desc(sectionId: 1, index: 4, text: .plain(regramString("RevokedMarker.Notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
         rows.append(.sectionId(1, type: .normal))
         rows.append(.general(sectionId: 2, index: 0, value: .none, error: nil, identifier: InputDataIdentifier("revokedMarker.dimMessages"), data: .init(name: regramString("RevokedMarker.DimMessages"), color: theme.colors.text, type: .switchable(settings["revokedMarkerDimMessages"].bool), viewType: .singleItem, action: {
-            guard RegramPreferences.shared.settings(accountId: accountId)["antiRevoke"].bool else { return }
+            let current = RegramPreferences.shared.settings(accountId: accountId)
+            guard current["antiRevoke"].bool || !current["antiRevokePeerIds"].strings.isEmpty else { return }
             RegramPreferences.shared.update(accountId: accountId) { $0["revokedMarkerDimMessages"] = .bool(!$0["revokedMarkerDimMessages"].bool) }
             update { $0.dimMessages = RegramPreferences.shared.settings(accountId: accountId)["revokedMarkerDimMessages"].bool }
         })))
@@ -109,8 +113,9 @@ public func RegramRevokedMarkerController(context: any AccountContextProtocol, f
         rows.append(.sectionId(3, type: .normal))
         rows.append(.general(sectionId: 4, index: 7, value: .none, error: nil, identifier: InputDataIdentifier("revokedMarker.apply"), data: .init(name: regramString("Common.Save"), color: theme.colors.accent, type: .none, viewType: .singleItem, enabled: !invalidColor, action: {
             var marker = state.with { $0 }
-            marker.dimMessages = RegramPreferences.shared.settings(accountId: accountId)["revokedMarkerDimMessages"].bool
-            guard !context.isFrozen, RegramPreferences.shared.settings(accountId: accountId)["antiRevoke"].bool, marker.style == .none || marker.color.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || RegramRevokedMarker.rgb(marker.color) != nil else { return }
+            let current = RegramPreferences.shared.settings(accountId: accountId)
+            marker.dimMessages = current["revokedMarkerDimMessages"].bool
+            guard !context.isFrozen, current["antiRevoke"].bool || !current["antiRevokePeerIds"].strings.isEmpty, marker.style == .none || marker.color.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || RegramRevokedMarker.rgb(marker.color) != nil else { return }
             RegramPreferences.shared.update(accountId: accountId) { marker.apply(to: &$0) }
             showModalText(for: context.window, text: regramString("RevokedMarker.Saved"))
         })))

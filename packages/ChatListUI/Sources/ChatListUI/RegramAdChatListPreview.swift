@@ -19,6 +19,7 @@ final class RegramAdChatListPreview {
         let source: Source
         let scope = RegramAdFilterSession.Scope.chatListFallback(UUID())
         var preview: [Message] = []
+        var completed = false
         var request: RGAdWorkRequest?
         var observation: Disposable?
 
@@ -139,13 +140,19 @@ final class RegramAdChatListPreview {
                 fallbacks[id] = Fallback(source: source)
                 pending.append(id)
             }
-            let preview = fallbacks[id]?.preview ?? []
-            if preview.isEmpty, let held = held(id, upperBound: upperBound) {
+            let fallback = fallbacks[id]
+            let preview = fallback?.preview ?? []
+            let settledEmpty = fallback?.completed == true && preview.isEmpty
+            if !settledEmpty, preview.isEmpty, let held = held(id, upperBound: upperBound) {
                 changes[id] = held
                 shown[id] = held
             } else {
                 changes[id] = preview
-                if !preview.isEmpty { shown[id] = preview }
+                if !preview.isEmpty {
+                    shown[id] = preview
+                } else if settledEmpty {
+                    settled.removeValue(forKey: id)
+                }
             }
         }
         let rows = Set(chats.map(\.0))
@@ -241,6 +248,13 @@ final class RegramAdChatListPreview {
             } |> deliverOn(queue)).start(next: { [weak self] rows in
                 guard let self, self.runningBatch == batch else { return }
                 self.runningBatch = nil
+                let empty = zip(requests, rows).filter { self.fallbacks[$0.0.0] === $0.0.1 && $0.1.1.isEmpty }
+                for ((_, fallback), _) in empty {
+                    fallback.completed = true
+                }
+                if !empty.isEmpty {
+                    self.emitChange()
+                }
                 let current = zip(requests, rows).filter { self.fallbacks[$0.0.0] === $0.0.1 && !$0.1.1.isEmpty }
                 self.activeScans = Set(current.map { $0.0.0 })
                 for ((id, fallback), (_, groups)) in current {
@@ -260,6 +274,8 @@ final class RegramAdChatListPreview {
                 }
             })
         else {
+            fallback.completed = true
+            self.emitChange()
             finishScan(id)
             return
         }
@@ -281,6 +297,7 @@ final class RegramAdChatListPreview {
                     fallback.preview = visible.map {
                         self.session.display($0, accountPeerId: peer, scope: fallback.scope, includeReply: false)
                     }
+                    fallback.completed = true
                     self.observe(group, id: id, fallback: fallback)
                     self.emitChange()
                 }
@@ -295,8 +312,11 @@ final class RegramAdChatListPreview {
             subscriptions.add(
                 (account.postbox.messageView(message.id) |> deliverOn(queue)).start(next: { [weak self, weak fallback] view in
                     guard let self, let fallback, self.fallbacks[id] === fallback else { return }
+                    let currentRichMedia = view.message.flatMap(regramRichTranslationPage)?.media.keys.sorted() ?? []
+                    let originalRichMedia = regramRichTranslationPage(message)?.media.keys.sorted() ?? []
                     if let current = view.message, RegramMessageFilterPayload(current) == RegramMessageFilterPayload(message),
-                        rgAdInput(current) == rgAdInput(message), current.media.elementsEqual(message.media, by: { $0.isEqual(to: $1) })
+                        rgAdInput(current) == rgAdInput(message), current.media.elementsEqual(message.media, by: { $0.isEqual(to: $1) }),
+                        currentRichMedia == originalRichMedia
                     {
                         return
                     }

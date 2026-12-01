@@ -13,6 +13,8 @@ import TelegramMedia
 import InAppSettings
 import WalletContext
 import AppAnalytics
+import RegramCore
+import InputDataUI
 
 
 
@@ -2562,6 +2564,13 @@ enum inAppLink {
 func inApp(for url:NSString, context: AccountContext? = nil, peerId:PeerId? = nil, messageId: MessageId? = nil, openInfo:((PeerId, Bool, MessageId?, ChatInitialAction?)->Void)? = nil, hashtag:((String)->Void)? = nil, command:((String)->Void)? = nil, applyProxy:((ProxyServerSettings) -> Void)? = nil, confirm: Bool = false) -> inAppLink {
 
     let source = normalizedTelegramLinkQuery(url as String)
+    if let context, let parsed = URL(string: source), let route = RegramSettingsRoute(url: parsed) {
+        return .callback(source, { _ in
+            if let controller = FeatureNavigationHooks.shared.makeRegramController(context, route.destination) {
+                context.bindings.rootNavigation().push(controller)
+            }
+        })
+    }
     if #available(macOS 10.15, *), let context, let walletContext = context.walletContext, WalletContext.isTonConnectUrl(source) {
         guard WalletConfiguration.with(appConfiguration: context.appConfiguration).isAvailable else {
             return .callback(source, { _ in

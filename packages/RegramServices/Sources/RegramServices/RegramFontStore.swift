@@ -81,6 +81,20 @@ public final class RegramFontStore {
 
     public static var downloadableFonts: [RegramDownloadableFont] { catalog.families ?? [] }
 
+    static func escapedUnzipPattern(_ member: String) -> String {
+        var escaped = ""
+        escaped.reserveCapacity(member.count)
+        for character in member {
+            switch character {
+            case "[": escaped.append("[[]")
+            case "*": escaped.append("[*]")
+            case "?": escaped.append("[?]")
+            default: escaped.append(character)
+            }
+        }
+        return escaped
+    }
+
     public init(root: URL? = nil) {
         self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("app.regram.macos/fonts", isDirectory: true)
         if let data = try? Data(contentsOf: self.root.appendingPathComponent("imported.json")), data.count <= 1024 * 1024, let imported = try? JSONDecoder().decode([RegramImportedFont].self, from: data) {
@@ -407,7 +421,7 @@ private final class RegramFontDownload: NSObject, URLSessionDownloadDelegate {
             let process = Process()
             let pipe = Pipe()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-            process.arguments = ["-p", source.path, member]
+            process.arguments = ["-p", source.path, RegramFontStore.escapedUnzipPattern(member)]
             process.standardOutput = pipe
             process.standardError = FileHandle.nullDevice
             try process.run()

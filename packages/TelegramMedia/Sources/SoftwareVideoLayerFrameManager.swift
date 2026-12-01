@@ -141,6 +141,9 @@ public final class SoftwareVideoLayerFrameManager {
             let maxPts = self.maxPts
             self.queue.addTask(ThreadPoolTask { [weak self] state in
                 if state.cancelled.with({ $0 }) {
+                    applyQueue.async {
+                        self?.polling = false
+                    }
                     return
                 }
                 if let strongSelf = self {

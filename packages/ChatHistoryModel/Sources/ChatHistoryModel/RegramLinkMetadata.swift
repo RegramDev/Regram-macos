@@ -57,9 +57,10 @@ public final class RegramLinkMetadata {
             if hasOverride { return RGLinkPreviewRules.repair(value, enabled: true, xHost: settings["linkPreviewXHost"].string, instagramHost: settings["linkPreviewInstagramHost"].string) }
         }
         let parsedValue = value.range(of: "://") == nil ? "https://\(value)" : value
-        guard var components = URLComponents(string: parsedValue), components.scheme?.lowercased() == "https", let host = components.host?.lowercased() else {
+        guard var components = URLComponents(string: parsedValue), ["http", "https"].contains(components.scheme?.lowercased() ?? ""), let host = components.host?.lowercased() else {
             return value
         }
+        components.scheme = "https"
         self.lock.lock()
         let domains = self.pagePreviewDomains
         self.lock.unlock()
@@ -75,8 +76,10 @@ public final class RegramLinkMetadata {
         }
         var result = sanitizedValue
         for rule in domain.rules {
-            guard let expression = try? NSRegularExpression(pattern: rule.regex) else { continue }
-            result = expression.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: rule.replace)
+            guard let expression = try? NSRegularExpression(pattern: rule.regex),
+                  let match = expression.firstMatch(in: result, range: NSRange(result.startIndex..., in: result)) else { continue }
+            let replacement = expression.replacementString(for: match, in: result, offset: 0, template: rule.replace)
+            result = (result as NSString).replacingCharacters(in: match.range, with: replacement)
         }
         guard result != sanitizedValue, let resultComponents = URLComponents(string: result), resultComponents.scheme?.lowercased() == "https", resultComponents.host != nil, resultComponents.user == nil, resultComponents.password == nil else {
             return value
@@ -135,7 +138,9 @@ public final class RegramLinkMetadata {
             |> map { result, _ in result.messages.map(\.text) }
         }
         holder.set(signal.start(next: { [weak self] messages in
-            guard let self, !messages.isEmpty else { return }
+            guard let self else { return }
+            regramSharedDefaults().set(Date().timeIntervalSince1970, forKey: Self.updateKey)
+            guard !messages.isEmpty else { return }
             let decoded = Self.decodeMessages(messages)
             guard !decoded.pages.isEmpty || !decoded.inline.isEmpty else { return }
             self.lock.lock()
@@ -143,7 +148,6 @@ public final class RegramLinkMetadata {
             if !decoded.inline.isEmpty { self.inlineRules = decoded.inline }
             self.lock.unlock()
             regramSharedDefaults().set(messages, forKey: Self.cacheKey)
-            regramSharedDefaults().set(Date().timeIntervalSince1970, forKey: Self.updateKey)
             DispatchQueue.main.async { NotificationCenter.default.post(name: RGLinkPreviewRules.didChangeNotification, object: nil) }
         }, completed: { [weak self] in
             self?.lock.lock()
@@ -163,11 +167,12 @@ public final class RegramLinkMetadata {
         var inline: [RegramMetadataInlineRule] = []
         let decoder = JSONDecoder()
         for message in messages {
-            if message.hasPrefix("#pagepreview"), let data = String(message.dropFirst("#pagepreview".count)).data(using: .utf8), let payload = try? decoder.decode(PagePreviewPayload.self, from: data) {
-                pages.append(contentsOf: payload.domains.filter(Self.isValidPagePreviewDomain))
-            } else if message.hasPrefix("#inlinebot"), let data = String(message.dropFirst("#inlinebot".count)).data(using: .utf8), let payload = try? decoder.decode(InlineBotPayload.self, from: data) {
-                inline.append(contentsOf: payload.data)
+            if pages.isEmpty, message.hasPrefix("#pagepreview"), let data = String(message.dropFirst("#pagepreview".count)).data(using: .utf8), let payload = try? decoder.decode(PagePreviewPayload.self, from: data) {
+                pages = payload.domains.filter(Self.isValidPagePreviewDomain)
+            } else if inline.isEmpty, message.hasPrefix("#inlinebot"), let data = String(message.dropFirst("#inlinebot".count)).data(using: .utf8), let payload = try? decoder.decode(InlineBotPayload.self, from: data) {
+                inline = payload.data.filter(Self.isValidInlineBotRule)
             }
+            if !pages.isEmpty && !inline.isEmpty { break }
         }
         return (pages, inline)
     }
@@ -186,9 +191,22 @@ public final class RegramLinkMetadata {
         }
     }
 
+    private static func isValidInlineBotRule(_ item: RegramMetadataInlineRule) -> Bool {
+        guard !item.username.isEmpty, item.username.count <= 64,
+              let first = item.username.unicodeScalars.first, CharacterSet.letters.contains(first),
+              item.username.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "_" }),
+              !item.rules.isEmpty, item.rules.count <= 32 else {
+            return false
+        }
+        return item.rules.allSatisfy { pattern in
+            guard !pattern.isEmpty, pattern.count <= 512 else { return false }
+            return (try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])) != nil
+        }
+    }
+
     private static let defaultPagePreviewDomains: [RegramMetadataPageDomain] = [
-        .init(domain: "x.com", rules: [.init(regex: "x\\.com", replace: "fixupx.com")], regex: false),
-        .init(domain: "twitter.com", rules: [.init(regex: "twitter\\.com", replace: "fxtwitter.com")], regex: false),
+        .init(domain: "x.com", rules: [.init(regex: "x\\.com", replace: RGLinkPreviewRules.defaultXHost)], regex: false),
+        .init(domain: "twitter.com", rules: [.init(regex: "twitter\\.com", replace: RGLinkPreviewRules.defaultXHost)], regex: false),
         .init(domain: "coolapk.com", rules: [.init(regex: "coolapk\\.com", replace: "coolapk1s.com")], regex: false),
         .init(domain: "www.coolapk.com", rules: [.init(regex: "coolapk\\.com", replace: "coolapk1s.com")], regex: false),
         .init(domain: "www.instagram.com", rules: [.init(regex: "www\\.instagram\\.com", replace: RGLinkPreviewRules.defaultInstagramHost)], regex: false),
@@ -200,7 +218,7 @@ public final class RegramLinkMetadata {
         .init(domain: "bsky.app", rules: [.init(regex: "bsky\\.app", replace: "fxbsky.app")], regex: false),
         .init(domain: "www.pixiv.net", rules: [.init(regex: "www\\.pixiv\\.net", replace: "www.phixiv.net")], regex: false),
         .init(domain: "www.miyoushe.com", rules: [.init(regex: "www\\.miyoushe\\.com", replace: "www.miyoushe.pp.ua")], regex: false),
-        .init(domain: "m.miyoushe.com", rules: [.init(regex: "m\\.miyoushe\\.com", replace: "www.miyoushe.pp.ua"), .init(regex: "(/#)|(\\?.*?/#)", replace: "")], regex: false),
+        .init(domain: "m.miyoushe.com", rules: [.init(regex: "m\\.miyoushe\\.com", replace: "www.miyoushe.pp.ua"), .init(regex: "(/#)|(\\?.*?/#)", replace: ""), .init(regex: "#/", replace: "/")], regex: false),
         .init(domain: "www.hoyolab.com", rules: [.init(regex: "www\\.hoyolab\\.com", replace: "www.hoyolab.pp.ua")], regex: false),
         .init(domain: "m.moec.top", rules: [.init(regex: "m\\.moec\\.top/notes", replace: "t.me/iv?rhash=06c9960651c612&url=https://m.moec.top/notes")], regex: false),
         .init(domain: "sir.social", rules: [.init(regex: "sir\\.social", replace: "t.me/iv?rhash=f71a01ee06ddcd&url=https://sir.social")], regex: false),

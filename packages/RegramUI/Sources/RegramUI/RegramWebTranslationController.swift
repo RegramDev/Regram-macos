@@ -69,7 +69,8 @@ private final class RegramWebpageTranslation {
         changed()
         let accountId = context.peerId.toInt64()
         let settings = RegramPreferences.shared.settings(accountId: accountId)
-        let language = appCurrentLanguage.primaryLanguage.languageCode
+        let appearance = appAppearance
+        let language = RegramChatLanguagePolicy.interfaceCode(primary: appearance.language.primaryLanguage.languageCode, base: appearance.languageCode)
         evaluate(RegramWebTranslationScript.collect) { [weak self] value, error in
             guard let self, self.generation == token else { return }
             guard error == nil, let texts = value as? [String], !texts.isEmpty else { self.fail("webTranslation.noText", token: token); return }
@@ -92,11 +93,29 @@ private final class RegramWebpageTranslation {
         guard RegramPreferences.shared.settings(accountId: accountId).translationIdentity == settings.translationIdentity else { fail("webTranslation.outdated", token: token); return }
         guard texts.indices.contains(index) else { running = false; translated = true; changed(); return }
         let batch = Array(texts[index..<min(texts.count, index + 8)])
+        let target = RegramChatLanguagePolicy.targetCode(language)
+        func externalBatch(_ configuration: RegramAccountSettings) -> Signal<[String], TranslateFetchError> {
+            let items = batch.map { text -> Signal<String, TranslateFetchError> in
+                regramProtectedTranslation(text: text, to: language, accountId: accountId, settings: configuration, ranges: [], protectedIds: []) |> map(\.text)
+            }
+            return regramTranslateConcurrently(items, limit: regramTranslationConcurrency(backend: configuration["translationBackend"].string), chunkTimeout: 120, failure: .network)
+        }
         let signal: Signal<[String], TranslateFetchError>
         if settings["translationBackend"].string == "default" {
-            signal = context.engine.messages.translate(texts: batch.map { ($0, []) }, toLang: language) |> mapError { _ in TranslateFetchError.network } |> map { $0.map { $0.0 } }
+            var fallback = settings
+            fallback["translationBackend"] = .string("google")
+            signal = context.engine.messages.translate(texts: batch.map { ($0, []) }, toLang: target)
+            |> mapError { _ in TranslateFetchError.network }
+            |> map { $0.map { $0.0 } }
+            |> `catch` { _ -> Signal<[String], TranslateFetchError> in .single([]) }
+            |> mapToSignal { values -> Signal<[String], TranslateFetchError> in
+                if values.count == batch.count, values.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                    return .single(values)
+                }
+                return externalBatch(fallback)
+            }
         } else {
-            signal = combineLatest(batch.map { regramProtectedTranslation(text: $0, to: language, accountId: accountId, settings: settings, ranges: [], protectedIds: []) |> map(\.text) })
+            signal = externalBatch(settings)
         }
         request.set((signal |> timeout(120, queue: .mainQueue(), alternate: .fail(.network)) |> deliverOnMainQueue).start(next: { [weak self] values in
             guard let self, self.generation == token else { return }

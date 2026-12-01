@@ -85,7 +85,8 @@ private func peerImage(account: Account, peer: Peer, displayDimensions: NSSize, 
                     }
 
                     let def = deferred({ () -> Signal<(CGImage?, Bool), NoError> in
-                        let key = NSStringFromSize(displayDimensions)
+                        let effectiveCorner = isForum ? floor(max(15, displayDimensions.height) / 4) : (cornerRadius ?? -1)
+                        let key = "\(NSStringFromSize(displayDimensions))_\(theme.colors.grayBackground.argb)_\(isForum)_\(isMonoforum)_\(effectiveCorner)"
                         if let image = capHolder.with({ $0[key] }) {
                             return .single((image, false))
                         } else {

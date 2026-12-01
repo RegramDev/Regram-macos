@@ -150,7 +150,9 @@ public final class DownloadsControl : Control {
         switch state {
         case let .downloading(bytesLoaded, totalBytes, _):
             let attr = NSMutableAttributedString()
-            let status = String.prettySized(with: Int(bytesLoaded), forceDecimal: true) + " / " + String.prettySized(with: Int(totalBytes))
+            let loaded = bytesLoaded.isFinite ? max(0.0, bytesLoaded) : 0.0
+            let total = totalBytes.isFinite ? max(0.0, totalBytes) : 0.0
+            let status = String.prettySized(with: Int(min(loaded, Double(Int.max))), forceDecimal: true) + " / " + String.prettySized(with: Int(min(total, Double(Int.max))))
             _ = attr.append(string: status, color: theme.colors.grayText, font: .normal(.text))
             return attr
         case let .hasUnseen(msgs):
@@ -190,10 +192,10 @@ public final class DownloadsSummary {
         public var totalProgress: Double {
             switch self {
             case let .downloading(bytesLoaded, totalBytes, _):
-                if totalBytes.isZero {
+                if !totalBytes.isFinite || !bytesLoaded.isFinite || totalBytes <= 0 {
                     return 0.0
                 } else {
-                    return bytesLoaded / totalBytes
+                    return min(1.0, max(0.0, bytesLoaded / totalBytes))
                 }
             case .hasUnseen:
                 return 0
@@ -219,7 +221,7 @@ public final class DownloadsSummary {
             case .empty:
                 return true
             case let .downloading(bytesLoaded, totalBytes, msgs):
-                return msgs.isEmpty || bytesLoaded == totalBytes
+                return msgs.isEmpty || (totalBytes > 0 && bytesLoaded >= totalBytes)
             case let .hasUnseen(msgs):
                 return msgs.isEmpty
             }
@@ -340,9 +342,9 @@ public final class DownloadsSummary {
                             }
                             progress = 0.0
                         case let .Paused(value):
-                            progress = Double(value)
+                            progress = value.isFinite ? min(1.0, max(0.0, Double(value))) : 0.0
                         case let .Fetching(_, value):
-                            progress = Double(value)
+                            progress = value.isFinite ? min(1.0, max(0.0, Double(value))) : 0.0
                         }
                         result.append((context.entry, progress))
                     }
@@ -397,12 +399,15 @@ public final class DownloadsSummary {
                 var totalBytes = 0.0
                 var totalProgressInBytes = 0.0
                 for (entry, progress) in entries {
-                    var size = Int64(1024 * 1024 * 1024)
-                    if let sizeValue = entry.resourceReference.resource.size {
+                    let size: Int64
+                    if let sizeValue = entry.resourceReference.resource.size, sizeValue >= 0 {
                         size = sizeValue
+                    } else {
+                        size = Int64(1024 * 1024 * 1024)
                     }
+                    let clampedProgress = progress.isFinite ? min(1.0, max(0.0, progress)) : 0.0
                     totalBytes += Double(size)
-                    totalProgressInBytes += Double(size) * progress
+                    totalProgressInBytes += Double(size) * clampedProgress
                 }
                 
                 let ids: [MessageId] = entries.compactMap { DownloadsSummary.messageId($0.entry) }

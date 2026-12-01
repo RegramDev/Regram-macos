@@ -19,6 +19,7 @@ import InstantPageUI
 import ArchiveUtils
 import AlertsUI
 import ChatModeTypes
+import ChatHistoryModel
 
 public class ChatFileContentView: ChatMediaContentView {
     
@@ -94,6 +95,9 @@ public class ChatFileContentView: ChatMediaContentView {
                     return
                 }
 
+                if parameters?.isProtected ?? !regramCanSaveMessage(parent, accountId: context.peerId.toInt64()) {
+                    return
+                }
                 ChatMediaUIHooks.shared.showQuickLookPreview(context, media, parent.chatStableId, self.table)
             }
         }
@@ -172,10 +176,11 @@ public class ChatFileContentView: ChatMediaContentView {
         }
         switch status {
         case let .Fetching(_, progress), let .Paused(progress):
+            let safeProgress = progress.isFinite ? min(1.0, max(0.0, progress)) : 0.0
             if let parent = parent, parent.flags.contains(.Unsent) && !parent.flags.contains(.Failed) {
-                let _ = attr.append(string: strings().messagesFileStateFetchingOut2("\(Int(progress * 100.0))%"), color: presentation.grayText, font: .normalMonospaced(.text))
+                let _ = attr.append(string: strings().messagesFileStateFetchingOut2("\(Int(safeProgress * 100.0))%"), color: presentation.grayText, font: .normalMonospaced(.text))
             } else {
-                let current = String.prettySized(with: Int(Float(file.elapsedSize) * progress), removeToken: false, forceDecimal: true)
+                let current = String.prettySized(with: Int(Float(file.elapsedSize) * safeProgress), removeToken: false, forceDecimal: true)
                 let size = "\(current) / \(String.prettySized(with: file.elapsedSize))"
                 let _ = attr.append(string: size, color: presentation.grayText, font: .normalMonospaced(.text))
             }
@@ -262,15 +267,15 @@ public class ChatFileContentView: ChatMediaContentView {
         }
         
         if !file.previewRepresentations.isEmpty {
-            
+            let scale = backingScaleFactor
             let arguments = TransformImageArguments(corners: ImageCorners(radius: 8), imageSize: file.previewRepresentations[0].dimensions.size, boundingSize: NSMakeSize(70, 70), intrinsicInsets: NSEdgeInsets())
-            thumbView.setSignal(signal: cachedMedia(messageId: stableId, arguments: arguments, scale: backingScaleFactor), clearInstantly: !semanticMedia)
+            thumbView.setSignal(signal: cachedMedia(messageId: stableId, arguments: arguments, scale: scale), clearInstantly: !semanticMedia)
             
             let reference = parent != nil ? FileMediaReference.message(message: MessageReference(parent!), media: file) : FileMediaReference.standalone(media: file)
             
             if !thumbView.isFullyLoaded {
-                thumbView.setSignal(chatMessageImageFile(account: context.account, fileReference: reference, progressive: false, scale: backingScaleFactor, synchronousLoad: false), clearInstantly: false, animate: true, synchronousLoad: false, cacheImage: { result in
-                    cacheMedia(result, messageId: stableId, arguments: arguments, scale: System.backingScale)
+                thumbView.setSignal(chatMessageImageFile(account: context.account, fileReference: reference, progressive: false, scale: scale, synchronousLoad: false), clearInstantly: false, animate: true, synchronousLoad: false, cacheImage: { result in
+                    cacheMedia(result, messageId: stableId, arguments: arguments, scale: scale)
                 })
             }
             

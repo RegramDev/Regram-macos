@@ -211,6 +211,27 @@ final class RegramCoreTests: XCTestCase {
         XCTAssertTrue(transformed.text.contains("链接abc"))
     }
 
+    func testPanguAttributedProtectsLinksCodeDatesAndCodeBlockquotes() {
+        final class QuoteStub: NSObject {
+            let isCode: Bool
+            init(isCode: Bool) { self.isCode = isCode }
+        }
+        let input = NSMutableAttributedString(string: "看abc 链接def 代码ghi 日期jkl 引用mno 代码块pqr")
+        let ns = input.string as NSString
+        input.addAttribute(.link, value: "https://example.com", range: ns.range(of: "链接def"))
+        input.addAttribute(NSAttributedString.Key("Attribute__Code"), value: true, range: ns.range(of: "代码ghi"))
+        input.addAttribute(NSAttributedString.Key("Attribute__FormattedDate"), value: 123, range: ns.range(of: "日期jkl"))
+        input.addAttribute(NSAttributedString.Key("Attribute__Blockquote"), value: QuoteStub(isCode: false), range: ns.range(of: "引用mno"))
+        input.addAttribute(NSAttributedString.Key("Attribute__Blockquote"), value: QuoteStub(isCode: true), range: ns.range(of: "代码块pqr"))
+        let result = RGFeaturePangu.transform(input).string
+        XCTAssertTrue(result.contains("看 abc"))
+        XCTAssertTrue(result.contains("链接def"))
+        XCTAssertTrue(result.contains("代码ghi"))
+        XCTAssertTrue(result.contains("日期jkl"))
+        XCTAssertTrue(result.contains("引用 mno"))
+        XCTAssertTrue(result.contains("代码块pqr"))
+    }
+
     func testPreviewRepairOnlyChangesTheRequestHost() {
         let original = "https://x.com/example/status/123?text=a%20b#media"
         XCTAssertEqual(RGLinkPreviewRules.repair(original, enabled: false, xHost: "fixupx.com", instagramHost: "ddinstagram.com"), original)

@@ -2541,7 +2541,7 @@ public class PreviewSenderController: ModalViewController, Notifable {
                         verifyChatSendPayment(for: chatInteraction.interactionContext.window, header: strings().chatPayStarsConfirmTitle, information: strings().chatPayStarsConfirmText(peer.displayTitle, amount, amount, messageCountText), ok: strings().chatPayStarsConfirmPayMediaOther(messagesCount), option: strings().chatPayStarsConfirmCheckbox, analyticsContext: submissionContext, successHandler: { [weak self] result in
                             guard let self, !self.pendingActions.isClosed, !self.sent else { return }
                             guard chatPaidMessagePriceIsCurrent(self.chatInteraction, payStars) else { return }
-                            if starsState.balance.value > starsPrice {
+                            if starsState.balance.value >= starsPrice {
                                 invoke(result == .thrid)
                             } else {
                                 guard submissionAction() else { return }
@@ -2554,7 +2554,7 @@ public class PreviewSenderController: ModalViewController, Notifable {
                             if submissionAction() { journey?.discard() }
                         })
                     } else {
-                        if starsState.balance.value > starsPrice {
+                        if starsState.balance.value >= starsPrice {
                             invoke(nil)
                         } else {
                             guard submissionAction() else { return }

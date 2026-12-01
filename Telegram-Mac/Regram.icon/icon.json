@@ -1,11 +1,42 @@
 {
-  "fill": "system-light",
+  "fill-specializations": [
+    {
+      "value": "system-light"
+    },
+    {
+      "appearance": "dark",
+      "value": "system-dark"
+    }
+  ],
   "groups": [
     {
       "layers": [
         {
+          "hidden-specializations": [
+            {
+              "value": false
+            },
+            {
+              "appearance": "dark",
+              "value": true
+            }
+          ],
           "image-name": "Regram.png",
-          "name": "Regram",
+          "name": "RegramLight",
+          "glass": false
+        },
+        {
+          "hidden-specializations": [
+            {
+              "value": true
+            },
+            {
+              "appearance": "dark",
+              "value": false
+            }
+          ],
+          "image-name": "Regram-dark.png",
+          "name": "RegramDark",
           "glass": false
         }
       ],

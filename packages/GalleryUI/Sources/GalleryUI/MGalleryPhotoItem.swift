@@ -40,12 +40,15 @@ public class MGalleryPhotoItem: MGalleryItem {
     private let livePhotoStatusDisposable = MetaDisposable()
     private let livePhotoRotateDisposable = MetaDisposable()
     private let livePhotoFetching = MetaDisposable()
+    private let sourceFile: TelegramMediaFile?
+    private let sourceWebpage: TelegramMediaWebpage?
     public override init(_ context: any AccountContextProtocol, _ entry: GalleryEntry, _ pagerSize: NSSize) {
         var originalResource: MediaResource?
+        var resolvedSourceFile: TelegramMediaFile?
+        var resolvedSourceWebpage: TelegramMediaWebpage?
+        let fallbackDimensions = PixelDimensions(width: max(1, Int32(pagerSize.width)), height: max(1, Int32(pagerSize.height)))
         switch entry {
         case .message(let entry):
-            // Rich messages carry their media inside the instant page (`message.media` is empty),
-            // so `anyMedia` is nil — fall back to the effective (instant-page) media.
             let media = entry.message!.anyMedia ?? entry.message!.effectiveMedia.first(where: { value in
                 if value is TelegramMediaImage { return true }
                 if let file = value as? TelegramMediaFile { return file.isGraphicFile }
@@ -56,7 +59,10 @@ public class MGalleryPhotoItem: MGalleryItem {
                     self.media = image
                 } else if case let .Loaded(content) = webpage.content, let media = content.file  {
                     originalResource = media.resource
-                    let represenatation = TelegramMediaImageRepresentation(dimensions: media.dimensions ?? PixelDimensions(0, 0), resource: media.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
+                    resolvedSourceFile = media
+                    resolvedSourceWebpage = webpage
+                    let dims = [media.dimensions, media.previewRepresentations.last?.dimensions].compactMap { $0 }.first(where: { $0.width > 0 && $0.height > 0 }) ?? fallbackDimensions
+                    let represenatation = TelegramMediaImageRepresentation(dimensions: dims, resource: media.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
                     var representations = media.previewRepresentations
                     representations.append(represenatation)
                     self.media = TelegramMediaImage(imageId: MediaId(namespace: 0, id: 0), representations: representations, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
@@ -67,7 +73,9 @@ public class MGalleryPhotoItem: MGalleryItem {
             } else {
                 if let media = media as? TelegramMediaFile {
                     originalResource = media.resource
-                    let represenatation = TelegramMediaImageRepresentation(dimensions: media.dimensions ?? PixelDimensions(0, 0), resource: media.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
+                    resolvedSourceFile = media
+                    let dims = [media.dimensions, media.previewRepresentations.last?.dimensions].compactMap { $0 }.first(where: { $0.width > 0 && $0.height > 0 }) ?? fallbackDimensions
+                    let represenatation = TelegramMediaImageRepresentation(dimensions: dims, resource: media.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
                     var representations = media.previewRepresentations
                     representations.append(represenatation)
                     self.media = TelegramMediaImage(imageId: MediaId(namespace: 0, id: 0), representations: representations, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
@@ -88,6 +96,8 @@ public class MGalleryPhotoItem: MGalleryItem {
         default:
             fatalError("photo item not supported entry type")
         }
+        self.sourceFile = resolvedSourceFile
+        self.sourceWebpage = resolvedSourceWebpage
         
         self.representation = galleryFullImageRepresentation(media.representations, preferredResource: originalResource)!
         if let message = entry.message, !message.containsSecretMedia {
@@ -243,26 +253,31 @@ public class MGalleryPhotoItem: MGalleryItem {
     
     
     public override var sizeValue: NSSize {
-        if let largest = media.representations.last {
-            if let modifiedSize = modifiedSize {
-                return modifiedSize.fitted(pagerSize)
-            }
-            return largest.dimensions.size.fitted(pagerSize)
+        if let modifiedSize = modifiedSize, modifiedSize.width > 0, modifiedSize.height > 0 {
+            return modifiedSize.fitted(pagerSize)
         }
-        return NSZeroSize
+        let dims = representation.dimensions.size
+        if dims.width > 0 && dims.height > 0 {
+            return dims.fitted(pagerSize)
+        }
+        return pagerSize
     }
     
     public override func smallestValue(for size: NSSize) -> NSSize {
-        if let largest = media.representations.last {
-            if let modifiedSize = modifiedSize {
-                let lhsProportion = modifiedSize.width/modifiedSize.height
-                let rhsProportion = largest.dimensions.size.width/largest.dimensions.size.height
-                
+        let dims = representation.dimensions.size
+        if let modifiedSize = modifiedSize, modifiedSize.width > 0, modifiedSize.height > 0 {
+            if dims.width > 0 && dims.height > 0 {
+                let lhsProportion = modifiedSize.width / modifiedSize.height
+                let rhsProportion = dims.width / dims.height
                 if lhsProportion != rhsProportion {
                     return modifiedSize.fitted(size)
                 }
+            } else {
+                return modifiedSize.fitted(size)
             }
-            return largest.dimensions.size.fitted(size)
+        }
+        if dims.width > 0 && dims.height > 0 {
+            return dims.fitted(size)
         }
         return pagerSize
     }
@@ -384,8 +399,14 @@ public class MGalleryPhotoItem: MGalleryItem {
     }
     
     public override func fetch() -> Void {
-        if let message = entry.message, let file = entry.message?.anyMedia as? TelegramMediaFile {
-            fetching.set(messageMediaFileInteractiveFetched(context: context, messageId: message.id, messageReference: .init(message), file: file, userInitiated: true).start())
+        if let file = self.sourceFile {
+            if let webpage = self.sourceWebpage {
+                fetching.set(freeMediaFileInteractiveFetched(context: context, fileReference: .webPage(webPage: WebpageReference(webpage), media: file)).start())
+            } else if let message = entry.message {
+                fetching.set(messageMediaFileInteractiveFetched(context: context, messageId: message.id, messageReference: .init(message), file: file, userInitiated: true).start())
+            } else {
+                fetching.set(freeMediaFileInteractiveFetched(context: context, fileReference: .standalone(media: file)).start())
+            }
         } else {
             let reference = entry.imageReference(media)
             fetching.set(fetchedMediaResource(mediaBox: context.account.postbox.mediaBox, userLocation: reference.userLocation, userContentType: reference.userContentType, reference: reference.resourceReference(representation.resource), statsCategory: .image).start())
@@ -398,6 +419,15 @@ public class MGalleryPhotoItem: MGalleryItem {
     public override func cancel() -> Void {
         super.cancel()
         livePhotoFetching.set(nil)
+        if let file = self.sourceFile {
+            if self.sourceWebpage != nil {
+                cancelFreeMediaFileInteractiveFetch(context: context, resource: file.resource)
+            } else if let message = entry.message {
+                messageMediaFileCancelInteractiveFetch(context: context, messageId: message.id, file: file)
+            } else {
+                cancelFreeMediaFileInteractiveFetch(context: context, resource: file.resource)
+            }
+        }
         context.account.postbox.mediaBox.cancelInteractiveResourceFetch(representation.resource)
     }
 

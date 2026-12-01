@@ -306,7 +306,7 @@ final class DocumentCanvasView: NSView {
 
     /// Host-supplied syntax highlighter: (language, text, completion). nil disables highlighting entirely.
     /// The editor cannot call libprisma itself — see `RichTextSyntaxToken`.
-    var syntaxHighlighter: ((String, String, @escaping ([RichTextSyntaxToken]) -> Void) -> Void)?
+    var syntaxHighlighter: ((String, String, @escaping ([RichTextSyntaxToken]?) -> Void) -> Void)?
     /// Answers, keyed by (normalized language, exact text), each stamped with the palette it was produced
     /// under. In-memory and per-canvas; nothing persists.
     var syntaxHighlightCache: [CodeHighlightSpec: CachedSyntaxHighlight] = [:]

@@ -1374,11 +1374,11 @@ public final class TextViewLayout : Equatable {
                     coreTextLine = originalLine
                 } else {
                     
-                    let lastIndex = attributedString.length - lastLineCharacterIndex
+                    let colorIndex = max(0, min(lastLineCharacterIndex, attributedString.length - 1))
                     
                     var truncationTokenAttributes: [NSAttributedString.Key : Any] = [:]
                     truncationTokenAttributes[NSAttributedString.Key(kCTFontAttributeName as String)] = font
-                    truncationTokenAttributes[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = truncatingColor ?? attributedString.attribute(.foregroundColor, at: min(lastIndex, attributedString.length - 1), effectiveRange: nil) as? NSColor ?? NSColor.black
+                    truncationTokenAttributes[NSAttributedString.Key(kCTForegroundColorAttributeName as String)] = truncatingColor ?? (attributedString.length > 0 ? attributedString.attribute(.foregroundColor, at: colorIndex, effectiveRange: nil) as? NSColor : nil) ?? NSColor.black
                     
                     let tokenString = "\u{2026}"
                     let truncatedTokenString = NSAttributedString(string: tokenString, attributes: truncationTokenAttributes)

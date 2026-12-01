@@ -60,7 +60,8 @@ private func regramPeerSettingListController(context: any AccountContextProtocol
     }
     let peersSignal: Signal<[(Int64, Peer?)], NoError> = combineLatest(regramPreferenceChanges(accountId: accountId), appearanceSignal) |> mapToSignal { settings, _ in
         context.account.postbox.transaction { transaction in
-            let records: [(Int64, Peer?)] = settings[key].strings.compactMap(Int64.init).map { ($0, transaction.getPeer(PeerId($0))) }
+            var seen = Set<Int64>()
+            let records: [(Int64, Peer?)] = settings[key].strings.compactMap(Int64.init).filter { seen.insert($0).inserted }.map { ($0, transaction.getPeer(PeerId($0))) }
             return records.sorted {
                 ($0.1?.displayTitle ?? "ID \($0.0)").localizedCaseInsensitiveCompare($1.1?.displayTitle ?? "ID \($1.0)") == .orderedAscending
             }

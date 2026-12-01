@@ -3,12 +3,12 @@
   "architecture": "MiniRBT-H256-6L",
   "sequenceLength": 128,
   "weightBits": 16,
-  "threshold": 0.9835,
-  "modelSHA256": "cc22ed4e6b12635a72ebed20c407cd53d8a5af0d498884eb73ec9c082b401e10",
+  "threshold": 0.96,
+  "modelSHA256": "dbd553efc057d0638ca7c42fa4c342af1290ef289565af65d14c8cfaa49780a4",
   "vocabularySHA256": "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c",
   "labels": [
     "content",
     "promotion"
   ],
-  "maxConversionError": 0.0025036633014678955
+  "maxConversionError": 0.0031456351280212402
 }

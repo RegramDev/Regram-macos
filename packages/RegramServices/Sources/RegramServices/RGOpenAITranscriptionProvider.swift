@@ -135,7 +135,16 @@ public enum RGOpenAITranscriptionProvider {
                             subscriber.putError(.invalidResponse)
                         }
                     }
-                    taskDisposable.set(ActionDisposable { task.cancel(); session.invalidateAndCancel() })
+                    taskDisposable.set(ActionDisposable {
+                        task.cancel()
+                        session.invalidateAndCancel()
+                        try? FileManager.default.removeItem(at: directory)
+                    })
+                    if cancelled.with({ $0 }) {
+                        session.invalidateAndCancel()
+                        try? FileManager.default.removeItem(at: directory)
+                        return
+                    }
                     task.resume()
                 } catch {
                     try? FileManager.default.removeItem(at: directory)

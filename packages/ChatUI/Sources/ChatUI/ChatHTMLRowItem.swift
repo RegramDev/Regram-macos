@@ -102,7 +102,7 @@ public final class ChatHTMLRowItem: ChatRowItem, HTMLTwidgetRow {
         let spoilerColor = bubbled ? theme.chat.grayText(incoming, bubbled) : theme.chat.textColor(incoming, bubbled)
         let isSpoilerRevealed = chatInteraction.presentation.interfaceState.revealedSpoilers.contains(message.id)
         let textLayout = FoldingTextLayout.make(caption, context: context, revealed: entry.additionalData.quoteRevealed, takeLayout: { [weak self] string in
-            let textLayout = TextViewLayout(string, alignment: .left, selectText: theme.chat.selectText(incoming, bubbled), strokeLinks: bubbled, alwaysStaticItems: true, disableTooltips: false, mayItems: !message.isCopyProtected(cachedData: self?.chatInteraction.presentation.cachedData), spoilerColor: spoilerColor, isSpoilerRevealed: isSpoilerRevealed, onSpoilerReveal: { [weak self] in
+            let textLayout = TextViewLayout(string, alignment: .left, selectText: theme.chat.selectText(incoming, bubbled), strokeLinks: bubbled, alwaysStaticItems: true, disableTooltips: false, mayItems: regramCanCopyMessageText(message, accountId: context.peerId.toInt64(), cachedData: self?.chatInteraction.presentation.cachedData), spoilerColor: spoilerColor, isSpoilerRevealed: isSpoilerRevealed, onSpoilerReveal: { [weak self] in
                 self?.chatInteraction.update({
                     $0.updatedInterfaceState({
                         $0.withRevealedSpoiler(message.id)
@@ -121,6 +121,7 @@ public final class ChatHTMLRowItem: ChatRowItem, HTMLTwidgetRow {
             copyToClipboard(text)
             showModalText(for: context.window, text: strings().shareLinkCopied)
         }
+        restrictCopying(interactions, message: message, layout: textLayout, chatInteraction: chatInteraction)
         interactions.menuItems = { [weak self, weak textLayout] type in
             if let self = self, let textLayout = textLayout {
                 return chatMenuItems(for: message, entry: entry, textLayout: (textLayout.merged, type), chatInteraction: self.chatInteraction)

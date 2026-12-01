@@ -497,7 +497,12 @@ public class InputContextViewController : GenericViewController<InputContextView
                 }
             } else if let selectedItem = selectedItem as? ContextClueRowItem, selectedItem.selectedIndex != -1 {
                 let sources:[ContextClueRowItem.Source] = selectedItem.sources
-                let clue = selectedItem.selectedIndex != nil ? sources[selectedItem.selectedIndex!] : nil
+                let clue: ContextClueRowItem.Source?
+                if let index = selectedItem.selectedIndex, index >= 0 && index < sources.count {
+                    clue = sources[index]
+                } else {
+                    clue = nil
+                }
                 
                 if let clue = clue {
                     let textInputState = chatInteraction.presentation.effectiveInput
@@ -574,7 +579,7 @@ public class InputContextViewController : GenericViewController<InputContextView
             } else if let selectedItem = selectedItem as? ContextClueRowItem {
                 let clue: ContextClueRowItem.Source?
                 let items = selectedItem.sources
-                if let index = selectedItem.selectedIndex {
+                if let index = selectedItem.selectedIndex, index >= 0 && index < items.count {
                     clue = items[index]
                 } else {
                     clue = items.first

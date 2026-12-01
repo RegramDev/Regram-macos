@@ -164,7 +164,11 @@ public final class SelectColorParentController : SectionViewController {
             let profileColor = profileData.selected_profile
             let profileBackgroundEmojiId = profileData.backgroundEmojiId_profile
             if regramLocalGiftsEnabled(context: context) {
-                if regramSaveLocalGiftAppearance(context: context, nameColor: nameColor, profileColor: profileColor?.nameColor, replyFileId: backgroundEmojiId, backgroundFileId: profileBackgroundEmojiId, emojiStatus: profileData.emojiStatus) { self.executeReturn() }
+                if regramSaveLocalGiftAppearance(context: context, nameColor: nameColor, profileColor: profileColor?.nameColor, replyFileId: backgroundEmojiId, backgroundFileId: profileBackgroundEmojiId, emojiStatus: profileData.emojiStatus) {
+                    self.executeReturn()
+                } else {
+                    showModalText(for: window, text: strings().unknownError)
+                }
                 return
             }
             guard (profileData.emojiStatus?.fileId ?? 0) >= 0, !regramIsLocalGiftAppearance(nameColor: nameColor, emojiStatus: profileData.emojiStatus), (backgroundEmojiId ?? 0) >= 0, (profileBackgroundEmojiId ?? 0) >= 0, profileData.emojiStatusGift.map({ !regramIsLocalGift(.unique($0)) }) ?? true else { self.executeReturn(); return }

@@ -150,7 +150,7 @@ private func bookmarkEntries(_ state: BookmarkState, arguments: BookmarkArgument
         rows.append(.sectionId(8, type: .normal))
         rows.append(.general(sectionId: 9, index: 0, value: .none, error: nil, identifier: InputDataIdentifier("bookmarks_more"), data: .init(name: regramString("bookmarks.loadMore"), color: theme.colors.accent, type: .none, viewType: .singleItem, action: arguments.loadMore)))
     }
-    rows.append(.desc(sectionId: 10, index: 0, text: .plain(regramString("Bookmarks.LocalNotice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
+    rows.append(.desc(sectionId: 10, index: 1, text: .plain(regramString("Bookmarks.LocalNotice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
     return rows
 }
 

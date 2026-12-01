@@ -118,7 +118,7 @@ func installChatInputUIHooks() {
                                                italicFont: .italicMonospace(fontSize),
                                                mediumFont: .semiboldMonospace(fontSize),
                                                themeKeys: themeKeys) else {
-            completion([])
+            completion(nil)
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {

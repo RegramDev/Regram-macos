@@ -918,7 +918,7 @@ public class SearchController<Context: AccountContextProtocol>: GenericViewContr
                             let peerId = PeerId(id)
                             guard let peer = transaction.getPeer(peerId), transaction.getPeerChatListIndex(peerId) != nil else { return nil }
                             if let group = peer as? TelegramGroup, group.migrationReference == nil { return RenderedPeer(peer: group) }
-                            if let channel = peer as? TelegramChannel, case .group = channel.info { return RenderedPeer(peer: channel) }
+                            if let channel = peer as? TelegramChannel { return RenderedPeer(peer: channel) }
                             return nil
                         }
                     }

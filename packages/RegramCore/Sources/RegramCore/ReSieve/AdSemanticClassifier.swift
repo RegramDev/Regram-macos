@@ -327,7 +327,13 @@ public final class RGAdSemanticClassifier {
                 let quoted = input.entities.contains { $0.kind == .quote && $0.range.intersects(range) }
                 var contextualLead = true
                 if range == substantive.first, substantive.count >= 3, let score, score >= value.threshold {
-                    let lead = RGAdRange(range.lower, blocks.count >= 2 ? blocks[1].upper : substantive[1].upper)
+                    let leadUpper: Int
+                    if let firstBlockIndex = blocks.firstIndex(where: { $0.contains(range) }), firstBlockIndex + 1 < blocks.count {
+                        leadUpper = blocks[firstBlockIndex + 1].upper
+                    } else {
+                        leadUpper = substantive[1].upper
+                    }
+                    let lead = RGAdRange(range.lower, max(range.upper, leadUpper))
                     contextualLead = (try classificationScore(source.substring(with: lead.nsRange)) ?? 0) >= value.threshold
                     if !contextualLead, score >= max(0.99, value.threshold),
                         let reference = input.entities.first(where: { entity in

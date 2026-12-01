@@ -90,7 +90,7 @@ public enum RegramClipboardImages {
         let files = items.compactMap { $0.string(forType: .fileURL).flatMap(URL.init(string:)) }.filter { $0.isFileURL }
         if !files.isEmpty { return snapshot(urls: files) }
         var urls: [URL] = []
-        let types: [NSPasteboard.PasteboardType] = [.png, .tiff, .init("public.jpeg"), .init("public.heic"), .init("public.heif"), .init("org.webmproject.webp"), .init("com.compuserve.gif")]
+        let types: [NSPasteboard.PasteboardType] = [.init("com.compuserve.gif"), .init("org.webmproject.webp"), .init("public.heic"), .init("public.heif"), .init("public.jpeg"), .png, .tiff]
         for item in items {
             for type in types {
                 if let data = item.data(forType: type), let bytes = imageBytes(data), let url = try? temporaryFile(bytes) { urls.append(url); break }

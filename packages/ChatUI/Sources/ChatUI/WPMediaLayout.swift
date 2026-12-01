@@ -8,6 +8,7 @@ import Strings
 import TelegramContext
 import TelegramMediaUtils
 import TelegramTheme
+import ChatHistoryModel
 
 
 
@@ -21,12 +22,14 @@ public class WPMediaLayout: WPLayout {
         if let representations = content.image?.representations, let file = self.media as? TelegramMediaFile {
             self.media = file.withUpdatedPreviewRepresentations(representations)
         }
+        let isCopyProtected = !regramCanSaveMessage(parent, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
         if let media = media as? TelegramMediaFile {
-            self.parameters = ChatMediaGalleryParameters.layout(for: media, isWebpage: true, chatInteraction: chatInteraction, presentation: .make(theme: theme), automaticDownload: downloadSettings.isDownloable(parent), isIncoming: parent.isIncoming(context.account, presentation.renderType == .bubble), autoplayMedia: autoplayMedia, isChatRelated: true, isCopyProtected: mayCopyText, isRevealed: false)
+            self.parameters = ChatMediaGalleryParameters.layout(for: media, isWebpage: true, chatInteraction: chatInteraction, presentation: .make(theme: theme), automaticDownload: downloadSettings.isDownloable(parent), isIncoming: parent.isIncoming(context.account, presentation.renderType == .bubble), autoplayMedia: autoplayMedia, isChatRelated: true, isCopyProtected: isCopyProtected, isRevealed: false)
 
         } else {
             self.parameters = ChatMediaGalleryParameters(isWebpage: true, media: self.media, automaticDownload: downloadSettings.isDownloable(parent))
         }
+        self.parameters?.isProtected = isCopyProtected
         
                 
         

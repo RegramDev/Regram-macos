@@ -40,11 +40,15 @@ public struct RGFeaturePanguTransform: Equatable {
 
 public enum RGFeaturePangu {
     private static let protectedAttributeKeyNames: Set<String> = [
+        "NSLink",
         "Attribute__Monospace",
+        "Attribute__Code",
         "Attribute__TextMention",
         "Attribute__TextUrl",
         "Attribute__Date",
+        "Attribute__FormattedDate",
         "Attribute__CustomEmoji",
+        "Attribute__EmbeddedItem",
         "Attribute__OriginalText",
         "Attribute__Blockquote",
         "Attribute__CollapsedBlockquote",
@@ -188,6 +192,9 @@ public enum RGFeaturePangu {
         for child in Mirror(reflecting: value).children {
             if child.label == "kind" {
                 return String(describing: child.value).hasPrefix("code")
+            }
+            if child.label == "isCode", let isCode = child.value as? Bool {
+                return isCode
             }
         }
         return false

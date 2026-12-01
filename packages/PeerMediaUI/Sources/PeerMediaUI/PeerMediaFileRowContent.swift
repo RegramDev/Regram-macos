@@ -13,6 +13,7 @@ import TelegramMediaUtils
 import TelegramTheme
 import TelegramUtils
 import ChatModeTypes
+import ChatHistoryModel
 import Strings
 
 
@@ -28,14 +29,17 @@ public class PeerMediaFileRowItem: PeerMediaRowItem {
     public private(set) var docIcon:CGImage?
 
     public private(set) var file:TelegramMediaFile?
+    public let canSave: Bool
     
     public private(set) var docTitle:NSAttributedString?
-    public override init(_ initialSize:NSSize, _ interface:ChatInteraction, _ object: PeerMediaSharedEntry, galleryType: GalleryAppearType = .history, gallery: @escaping(Message, GalleryAppearType)->Void, viewType: GeneralViewType = .legacy, inset: NSEdgeInsets = NSEdgeInsetsZero, customTheme: GeneralRowItem.Theme? = nil) {
+    public override init(_ initialSize:NSSize, _ interface:ChatInteraction, _ object: PeerMediaSharedEntry, galleryType: GalleryAppearType = .history, gallery: @escaping(Message, GalleryAppearType)->Void, viewType: GeneralViewType = .legacy, inset: NSEdgeInsets = NSEdgeInsetsZero, customTheme: GeneralRowItem.Theme? = nil, stableId: AnyHashable? = nil) {
         
         
         let message = object.message!
         let file = message.file!
         self.file = file
+        let canSave = regramCanSaveMessage(message, accountId: interface.interactionContext.peerId.toInt64(), cachedData: interface.presentation.cachedData)
+        self.canSave = canSave
         
         nameLayout = TextViewLayout(.initialize(string: file.fileName ?? "Unknown", color: theme.colors.text, font: .medium(.text)), maximumNumberOfLines: 1, truncationType: .end)
         
@@ -46,10 +50,14 @@ public class PeerMediaFileRowItem: PeerMediaRowItem {
         actionLayout = TextViewLayout(NSAttributedString.initialize(string: "\(dataSizeString(file.size ?? 0, formatting: DataSizeStringFormatting.current)) • \(dateString)",color: theme.colors.grayText, font: NSFont.normal(12.5)), maximumNumberOfLines: 1, truncationType: .end, alwaysStaticItems: true)
         
         let localAction = NSMutableAttributedString()
-        let range = localAction.append(string: strings().contextShowInFinder, color: theme.colors.link, font: .normal(.text))
-        localAction.add(link: LinkHooks.shared.callbackLink("finder", { _ in
-            showInFinder(file, account: interface.interactionContext.account)
-        }), for: range)
+        if canSave {
+            let range = localAction.append(string: strings().contextShowInFinder, color: theme.colors.link, font: .normal(.text))
+            localAction.add(link: LinkHooks.shared.callbackLink("finder", { _ in
+                showInFinder(file, account: interface.interactionContext.account)
+            }), for: range)
+        } else {
+            _ = localAction.append(string: "\(dataSizeString(file.size ?? 0, formatting: DataSizeStringFormatting.current)) • \(dateString)", color: theme.colors.grayText, font: NSFont.normal(12.5))
+        }
         actionLayoutLocal = TextViewLayout(localAction, maximumNumberOfLines: 1, truncationType: .end, alwaysStaticItems: true)
         actionLayoutLocal.interactions = LinkHooks.shared.globalLinkExecutor()
         
@@ -75,7 +83,7 @@ public class PeerMediaFileRowItem: PeerMediaRowItem {
             docTitle = NSAttributedString.initialize(string: fileExtension, color: theme.colors.text, font: .medium(.text))
 
         }
-        super.init(initialSize, interface, object, galleryType: galleryType, gallery: gallery, viewType: viewType, inset: inset, customTheme: customTheme)
+        super.init(initialSize, interface, object, galleryType: galleryType, gallery: gallery, viewType: viewType, inset: inset, customTheme: customTheme, stableId: stableId)
     }
     
     
@@ -129,6 +137,7 @@ public class PeerMediaFileRowView : PeerMediaRowView {
     private let fetchControls = Atomic<FetchControls?>(value: nil)
     private var fetchStatus: MediaResourceStatus?
     private let fetchDisposable = MetaDisposable()
+    private let openDisposable = MetaDisposable()
     
     public required init(frame frameRect: NSRect) {
         nameView.isSelectable = false
@@ -171,7 +180,24 @@ public class PeerMediaFileRowView : PeerMediaRowView {
             if file.isGraphicFile {
                 item.gallery(item.message, item.galleryType)
             } else {
-               PeerMediaUIHooks.shared.showQuickLookPreview(item.interface.interactionContext, file, item.message.chatStableId, item.table)
+                guard item.canSave else {
+                    return
+                }
+                if item.interface.presentation.cachedData != nil {
+                    PeerMediaUIHooks.shared.showQuickLookPreview(item.interface.interactionContext, file, item.message.chatStableId, item.table)
+                } else {
+                    let context = item.interface.interactionContext
+                    let message = item.message
+                    let table = item.table
+                    openDisposable.set((context.account.postbox.transaction { transaction -> Bool in
+                        let cachedData = transaction.getPeerCachedData(peerId: message.id.peerId)
+                        return regramCanSaveMessage(message, accountId: context.peerId.toInt64(), cachedData: cachedData)
+                    } |> deliverOnMainQueue).start(next: { canSave in
+                        if canSave {
+                            PeerMediaUIHooks.shared.showQuickLookPreview(context, file, message.chatStableId, table)
+                        }
+                    }))
+                }
             }
         }
     }
@@ -204,7 +230,7 @@ public class PeerMediaFileRowView : PeerMediaRowView {
                 if item.galleryType == .recentDownloaded {
                     toggleInteractiveFetchPaused(context: item.context, file: file, isPaused: false)
                 } else {
-                    cancel()
+                    fetch(userInitiated: true)
                 }
             case .Local:
                 open()
@@ -255,6 +281,8 @@ public class PeerMediaFileRowView : PeerMediaRowView {
     
     deinit {
         statusDisposable.dispose()
+        fetchDisposable.dispose()
+        openDisposable.dispose()
     }
     public required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -264,7 +292,8 @@ public class PeerMediaFileRowView : PeerMediaRowView {
         super.updateSelectingMode(with: selectingMode, animated: animated)
         if let status = fetchStatus {
             if case .Local = status {
-               self.actionView.userInteractionEnabled = !selectingMode
+               let canSave = (self.item as? PeerMediaFileRowItem)?.canSave ?? false
+               self.actionView.userInteractionEnabled = canSave && !selectingMode
             } else {
                self.actionView.userInteractionEnabled = false
             }
@@ -279,14 +308,13 @@ public class PeerMediaFileRowView : PeerMediaRowView {
         
         
         statusDisposable.set(nil)
+        openDisposable.set(nil)
         if let item = item as? PeerMediaFileRowItem {
             
 
             
             nameView.update(item.nameLayout, origin: NSMakePoint(item.contentInset.left, item.contentInset.top + 2))
-            if actionView.textLayout == nil {
-                actionView.update(item.actionLayout, origin: NSMakePoint(item.contentInset.left, item.contentSize.height - item.actionLayout.layoutSize.height - item.contentInset.bottom - 2))
-            }
+            actionView.update(item.actionLayout, origin: NSMakePoint(item.contentInset.left, item.contentSize.height - item.actionLayout.layoutSize.height - item.contentInset.bottom - 2))
 
             let updateIconImageSignal:Signal<ImageDataTransformation,NoError>
             if let icon = item.icon {
@@ -336,7 +364,7 @@ public class PeerMediaFileRowView : PeerMediaRowView {
                     if let strongSelf = self {
                         strongSelf.fetchStatus = status
                         if case .Local = status {
-                            strongSelf.actionView.userInteractionEnabled = (strongSelf.item as? PeerMediaRowItem)?.interface.presentation.state != .selecting
+                            strongSelf.actionView.userInteractionEnabled = item.canSave && (strongSelf.item as? PeerMediaRowItem)?.interface.presentation.state != .selecting
                         } else {
                             strongSelf.actionView.userInteractionEnabled = false
                         }
@@ -410,6 +438,7 @@ public class PeerMediaFileRowView : PeerMediaRowView {
                             strongSelf.downloadProgressView?.set(progress: CGFloat(progress), animated: animated)
                             
                             strongSelf.downloadStatusControl?.image = theme.icons.peerMediaDownloadFilePause
+                            strongSelf.actionView.update(item.actionLayout)
                             
                             break
                         }

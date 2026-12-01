@@ -6,6 +6,7 @@ import SwiftSignalKit
 import TelegramContext
 import TelegramMediaUtils
 import MessageUtils
+import ChatHistoryModel
 import FilePanels
 import AlertsUI
 import Localization
@@ -23,13 +24,12 @@ enum ChatPhotoSaveAction {
         case write
     }
 
-    static func items(from messages: [Message], cachedData: CachedPeerData?) -> [Item] {
+    static func items(from messages: [Message], accountId: Int64, cachedData: CachedPeerData?) -> [Item] {
         var seen = Set<MessageId>()
         return messages.sorted { $0.index < $1.index }.compactMap { message in
             guard seen.insert(message.id).inserted,
                   message.adAttribute == nil,
-                  !message.containsSecretMedia,
-                  !message.isCopyProtected(cachedData: cachedData),
+                  regramCanSaveMessage(message, accountId: accountId, cachedData: cachedData),
                   let image = message.media.first(where: { $0 is TelegramMediaImage }) as? TelegramMediaImage,
                   let representation = image.representations.max(by: {
                       Int64($0.dimensions.width) * Int64($0.dimensions.height) < Int64($1.dimensions.width) * Int64($1.dimensions.height)
@@ -62,9 +62,11 @@ enum ChatPhotoSaveAction {
         let window = context.window
         selectFolder(for: window) { directory in
             let currentItems = context.account.postbox.transaction { transaction -> [Item] in
-                return messages.flatMap { message in
-                    let current = transaction.getMessage(message.id) ?? message
-                    return items(from: [current], cachedData: transaction.getPeerCachedData(peerId: current.id.peerId))
+                return messages.flatMap { message -> [Item] in
+                    guard let current = transaction.getMessage(message.id) else {
+                        return []
+                    }
+                    return items(from: [current], accountId: context.peerId.toInt64(), cachedData: transaction.getPeerCachedData(peerId: current.id.peerId))
                 }
             }
             |> castError(SaveError.self)

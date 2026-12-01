@@ -71,7 +71,7 @@ public extension CGImage {
         
         thumbnailContext.withContext { ctx in
             ctx.interpolationQuality = .none
-            ctx.draw(thumbnailImage, in: CGRect(origin: CGPoint(), size: thumbnailContextSize))
+            ctx.draw(thumbnailImage, in: CGRect(origin: CGPoint(), size: thumbnailContextSmallSize))
         }
         
         telegramFastBlurMore(Int32(thumbnailContextSmallSize.width), Int32(thumbnailContextSmallSize.height), Int32(thumbnailContext.bytesPerRow), thumbnailContext.bytes)

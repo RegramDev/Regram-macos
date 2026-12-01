@@ -262,6 +262,7 @@ public class GalleryViewer: NSResponder {
     }
     private let indexDisposable:MetaDisposable = MetaDisposable()
     private let messagesActionDisposable = MetaDisposable()
+    private let cachedDataDisposable = MetaDisposable()
     
     public let interactions:GalleryInteractions = GalleryInteractions()
     public let contentInteractions:(any GalleryContentInteractions)?
@@ -557,8 +558,28 @@ public class GalleryViewer: NSResponder {
         }))
     }
 
+    private func loadCachedPeerDataIfNeeded(peerId: PeerId) {
+        guard self.cachedPeerData == nil else {
+            return
+        }
+        let signal = context.account.postbox.transaction { transaction -> CachedPeerData? in
+            return transaction.getPeerCachedData(peerId: peerId)
+        } |> deliverOnMainQueue
+        cachedDataDisposable.set(signal.start(next: { [weak self] data in
+            guard let self, let data else {
+                return
+            }
+            self.cachedPeerData = data
+            self.controls.update(self.pager.selectedItem, cachedData: data)
+            self.updateCaptureExclusion()
+        }))
+    }
+
     fileprivate convenience init(context: any AccountContextProtocol, instantMedias:[InstantPageMedia], firstIndex:Int, firstStableId: AnyHashable? = nil, parent: Message? = nil, _ delegate:InteractionContentViewProtocol? = nil, _ contentInteractions:(any GalleryContentInteractions)? = nil, reversed: Bool = false, chatMode: ChatMode?, chatLocation: ChatLocation?, cachedPeerData: CachedPeerData? = nil) {
         self.init(context: context, delegate, contentInteractions, type: .history, reversed: reversed, chatMode: chatMode, chatLocation: chatLocation, cachedPeerData: cachedPeerData)
+        if let parent {
+            self.loadCachedPeerDataIfNeeded(peerId: parent.id.peerId)
+        }
         self.firstStableId = firstStableId
         let pagerSize = self.pagerSize
         
@@ -602,6 +623,7 @@ public class GalleryViewer: NSResponder {
 
     fileprivate convenience init(context: any AccountContextProtocol, media:[Media], firstIndex: Int, firstStableId: AnyHashable? = nil, parent: Message, _ delegate:InteractionContentViewProtocol? = nil, _ contentInteractions:(any GalleryContentInteractions)? = nil, cachedPeerData: CachedPeerData? = nil) {
         self.init(context: context, delegate, contentInteractions, type: .history, reversed: false, chatMode: nil, chatLocation: nil, cachedPeerData: cachedPeerData)
+        self.loadCachedPeerDataIfNeeded(peerId: parent.id.peerId)
         self.firstStableId = firstStableId
         let pagerSize = self.pagerSize
         
@@ -679,6 +701,7 @@ public class GalleryViewer: NSResponder {
     fileprivate convenience init(context: any AccountContextProtocol, message:Message, _ delegate:InteractionContentViewProtocol? = nil, _ contentInteractions:(any GalleryContentInteractions)? = nil, type: GalleryAppearType = .history, item: MGalleryItem? = nil, reversed: Bool = false, chatMode: ChatMode?, chatLocation: ChatLocation?, contextHolder: Atomic<ChatLocationContextHolder?> = Atomic(value: nil), cachedPeerData: CachedPeerData? = nil, analyticsContext: AnalyticsContext? = nil) {
         
         self.init(context: context, delegate, contentInteractions, type: type, reversed: reversed, chatMode: chatMode, chatLocation: chatLocation, cachedPeerData: cachedPeerData, analyticsContext: analyticsContext, analyticsMessages: [message])
+        self.loadCachedPeerDataIfNeeded(peerId: message.id.peerId)
 
         let chatMode = self.chatMode
         let chatLocation = self.chatLocation
@@ -1096,28 +1119,29 @@ public class GalleryViewer: NSResponder {
                     
                     
                     if context.isPremium {
-                        if let size = item.media.size {
-                            downloadMenu.addItem(ContextMenuItem(strings().galleryContextOriginal + " (\(String.prettySized(with: size)))", handler: {
-                                downloadOrShow(item.media)
-                            }))
-                        }
+                        let sizeSuffix = item.media.size.map { " (\(String.prettySized(with: $0)))" } ?? ""
+                        downloadMenu.addItem(ContextMenuItem(strings().galleryContextOriginal + sizeSuffix, handler: {
+                            downloadOrShow(item.media)
+                        }))
                     }
+                    let hlsQualitySet = HLSQualitySet(baseFile: item.entry.fileReference(item.media))
                     for value in quality.available {
                         let q = "\(roundToStandardQuality(size: value))p"
-                        
-                        let file = item.media.alternativeRepresentations.first(where: {
-                            $0.dimensions?.height == Int32(value)
+                        let file = hlsQualitySet?.qualityFiles[value]?.media ?? item.media.alternativeRepresentations.first(where: {
+                            guard let dimensions = $0.dimensions else { return false }
+                            return min(dimensions.width, dimensions.height) == Int32(value) && $0.mimeType.hasPrefix("video/")
                         })
-                                                
-                        if let file = file, let size = file.size {
-                            downloadMenu.addItem(ContextMenuItem(q + " (\(String.prettySized(with: size)))", handler: {
+                        if let file = file {
+                            let sizeSuffix = file.size.map { " (\(String.prettySized(with: $0)))" } ?? ""
+                            downloadMenu.addItem(ContextMenuItem(q + sizeSuffix, handler: {
                                 downloadOrShow(file)
                             }))
                         }
                     }
-                    download.submenu = downloadMenu
-                    items.append(download)
-                    keepSaveAs = false
+                    if !downloadMenu.items.isEmpty {
+                        download.submenu = downloadMenu
+                        items.append(download)
+                    }
                 }
             }
             if keepSaveAs {
@@ -1503,7 +1527,8 @@ public class GalleryViewer: NSResponder {
                     if recognition.canTranslate() {
                         let text: String = !recognition.hasTranslation() ? strings().galleryTranslate : strings().galleryHideTranslation
                         menu.addItem(ContextMenuItem.init(text, handler: { [weak recognition] in
-                            textAction { [weak recognition] in recognition?.toggleTranslate(to: appAppearance.languageCode) }
+                            let target = RegramChatLanguagePolicy.interfaceCode(primary: appAppearance.language.primaryLanguage.languageCode, base: appAppearance.languageCode)
+                            textAction { [weak recognition] in recognition?.toggleTranslate(to: target) }
                         }, itemImage: MenuAnimation.menu_translate.value))
                     }
                 }
@@ -1536,17 +1561,26 @@ public class GalleryViewer: NSResponder {
         if let item = self.pager.selectedItem, item.entry.message?.adAttribute == nil {
             let generation = presentationGeneration
             let entryId = item.entry.stableId
-            let version = item.entry.message?.stableVersion
             let exportContext = context
             let exportIsCurrent: () -> Bool = { [weak self] in
                 guard let self, viewer === self, self.presentationGeneration == generation, let selected = self.pager.selectedItem,
-                      selected.entry.stableId == entryId, selected.entry.message?.stableVersion == version else { return false }
+                      selected.entry.stableId == entryId else { return false }
                 return selected.entry.regramCanExport(accountId: self.context.peerId.toInt64(), cachedData: self.cachedPeerData)
             }
             let isProtected = !item.entry.regramCanExport(accountId: context.peerId.toInt64(), cachedData: cachedPeerData)
 
             if !(item is MGalleryExternalVideoItem), !isProtected {
                 let isPhoto = item is MGalleryPhotoItem || item is MGalleryPeerPhotoItem
+                let defaultFileName: String?
+                if let video = item as? MGalleryVideoItem {
+                    defaultFileName = video.media.fileName
+                } else if let gif = item as? MGalleryGIFItem {
+                    defaultFileName = gif.media.fileName
+                } else if let photo = item as? MGalleryPhotoItem {
+                    defaultFileName = photo.entry.file?.fileName
+                } else {
+                    defaultFileName = item.entry.file?.fileName
+                }
                 let path = item.realStatus |> take(1) |> deliverOnMainQueue |> mapToSignal { [weak self] status -> Signal<String, NoError> in
                     guard let self else {
                         return .complete()
@@ -1555,6 +1589,29 @@ public class GalleryViewer: NSResponder {
                     case .Local:
                         return item.path.get() |> take(1)
                     default:
+                        if !fast, let message = item.entry.message {
+                            if let video = item as? MGalleryVideoItem {
+                                TelegramMediaUtils.saveAs(video.media, context: exportContext, message: message)
+                                return .complete()
+                            } else if let gif = item as? MGalleryGIFItem {
+                                TelegramMediaUtils.saveAs(gif.media, context: exportContext, message: message)
+                                return .complete()
+                            } else if let photo = item as? MGalleryPhotoItem {
+                                if let file = photo.entry.file {
+                                    TelegramMediaUtils.saveAs(file, context: exportContext, message: message)
+                                } else {
+                                    saveImageAs(photo.media, context: exportContext, message: message)
+                                }
+                                return .complete()
+                            }
+                        } else if fast, let video = item as? MGalleryVideoItem, let message = item.entry.message {
+                            _ = messageMediaFileInteractiveFetched(context: exportContext, messageId: message.id, messageReference: .init(message), file: video.media, userInitiated: true).startStandalone()
+                            showModalText(for: self.window, text: strings().galleryContextAlertDownloading, callback: { [weak self] _ in
+                                self?.close()
+                                GalleryHooks.shared.openDownloadSearch(exportContext)
+                            })
+                            return .complete()
+                        }
                         alert(for: self.window, info: isPhoto ? strings().galleryWaitDownloadPhoto : strings().galleryWaitDownloadVideo)
                         return .complete()
                     }
@@ -1564,7 +1621,7 @@ public class GalleryViewer: NSResponder {
                 }
                 operationDisposable.set((validated |> deliverOnMainQueue).start(next: { [weak self] path in
                     if let strongSelf = self, viewer === strongSelf, strongSelf.presentationGeneration == generation,
-                       let selected = strongSelf.pager.selectedItem, selected.entry.stableId == entryId, selected.entry.message?.stableVersion == version,
+                       let selected = strongSelf.pager.selectedItem, selected.entry.stableId == entryId,
                        selected.entry.regramCanExport(accountId: strongSelf.context.peerId.toInt64(), cachedData: strongSelf.cachedPeerData) {
                         if fast {
 
@@ -1587,9 +1644,15 @@ public class GalleryViewer: NSResponder {
                             } else if let item = item as? MGalleryGIFItem {
                                 file = item.media
                             } else if let photo = item as? MGalleryPhotoItem {
-                                file = photo.entry.file ?? TelegramMediaFile(fileId: MediaId(namespace: 0, id: arc4random64()), partialReference: nil, resource: photo.media.representations.last!.resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "image/jpeg", size: nil, attributes: [.FileName(fileName: "photo_\(dateFormatter.string(from: Date())).jpeg")], alternativeRepresentations: [])
-                            } else if let photo = item as? MGalleryPeerPhotoItem {
-                                file = TelegramMediaFile(fileId: MediaId(namespace: 0, id: arc4random64()), partialReference: nil, resource: photo.media.representations.last!.resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "image/jpeg", size: nil, attributes: [.FileName(fileName: "photo_\(dateFormatter.string(from: Date())).jpeg")], alternativeRepresentations: [])
+                                if let entryFile = photo.entry.file {
+                                    file = entryFile
+                                } else if let resource = largestImageRepresentation(photo.media.representations)?.resource {
+                                    file = TelegramMediaFile(fileId: MediaId(namespace: 0, id: arc4random64()), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "image/jpeg", size: nil, attributes: [.FileName(fileName: "photo_\(dateFormatter.string(from: Date())).jpeg")], alternativeRepresentations: [])
+                                } else {
+                                    file = nil
+                                }
+                            } else if let photo = item as? MGalleryPeerPhotoItem, let resource = largestImageRepresentation(photo.media.representations)?.resource {
+                                file = TelegramMediaFile(fileId: MediaId(namespace: 0, id: arc4random64()), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "image/jpeg", size: nil, attributes: [.FileName(fileName: "photo_\(dateFormatter.string(from: Date())).jpeg")], alternativeRepresentations: [])
                             } else {
                                 file = nil
                             }
@@ -1609,13 +1672,19 @@ public class GalleryViewer: NSResponder {
                             layout.measure(width: 160)
 
                             if let file = file {
-
-                                _ = (copyToDownloads(file, postbox: context.account.postbox, saveAnyway: true) |> map { _ in } |> deliverOnMainQueue |> take(1) |> then (showSaveModal(for: strongSelf.window, context: context, animation: LocalAnimatedSticker.success_saved, shouldBlur: false, text: layout, delay: 3.0))).start()
+                                _ = (copyToDownloads(file, postbox: context.account.postbox, saveAnyway: true) |> take(1) |> deliverOnMainQueue).start(next: { [weak strongSelf] savedPath in
+                                    guard let strongSelf else { return }
+                                    if savedPath != nil {
+                                        _ = showSaveModal(for: strongSelf.window, context: context, animation: LocalAnimatedSticker.success_saved, shouldBlur: false, text: layout, delay: 3.0).start()
+                                    } else {
+                                        alert(for: strongSelf.window, info: strings().unknownError)
+                                    }
+                                })
                             } else {
-                                regramSaveGalleryFile(path: path, window: strongSelf.window, isCurrent: exportIsCurrent, validate: { regramValidateGalleryExport(context: exportContext, entry: item.entry) })
+                                regramSaveGalleryFile(path: path, defaultName: defaultFileName, window: strongSelf.window, isCurrent: exportIsCurrent, validate: { regramValidateGalleryExport(context: exportContext, entry: item.entry) })
                             }
                         } else {
-                            regramSaveGalleryFile(path: path, window: strongSelf.window, isCurrent: exportIsCurrent, validate: { regramValidateGalleryExport(context: exportContext, entry: item.entry) })
+                            regramSaveGalleryFile(path: path, defaultName: defaultFileName, window: strongSelf.window, isCurrent: exportIsCurrent, validate: { regramValidateGalleryExport(context: exportContext, entry: item.entry) })
                         }
                     }
                 }))
@@ -1879,6 +1948,7 @@ public class GalleryViewer: NSResponder {
         window.removeAllHandlers(for: self)
         readyDispose.dispose()
         messagesActionDisposable.dispose()
+        cachedDataDisposable.dispose()
         self.contentInteractions?.remove_timeCodeInitializer()
     }
 

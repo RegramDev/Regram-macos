@@ -44,12 +44,25 @@ private func rgAdRichTexts(_ block: InstantPageBlock, depth: Int = 0) -> [(RichT
         return [(title, nil)] + cells
     case let .postEmbed(_, _, _, _, _, blocks, value), let .collage(blocks, value), let .slideshow(blocks, value):
         return nested(blocks) + caption(value)
-    case let .image(_, value, _, _, _), let .video(_, value, _, _, _), let .audio(_, value), let .document(_, value), let .webEmbed(_, _, _, value, _, _, _), let .map(_, _, _, _, value):
+    case let .image(_, value, url, _, _):
+        let text: RichText = (url.map { !$0.isEmpty } ?? false) ? .url(text: value.text, url: url!, webpageId: nil) : value.text
+        return [(text, nil), (value.credit, nil)]
+    case let .video(_, value, _, _, _), let .audio(_, value), let .document(_, value), let .webEmbed(_, _, _, value, _, _, _), let .map(_, _, _, _, value):
         return caption(value)
     case let .buttonRow(_, buttons):
         return buttons.map { button -> (RichText, RGAdEntity.Kind?) in (RichText.url(text: button.text, url: rgAdButtonTarget(button.action) ?? "", webpageId: nil), nil) }
-    case let .relatedArticles(title, _):
-        return [(title, nil)]
+    case let .relatedArticles(title, articles):
+        let items: [(RichText, RGAdEntity.Kind?)] = articles.flatMap { article -> [(RichText, RGAdEntity.Kind?)] in
+            var result: [(RichText, RGAdEntity.Kind?)] = []
+            if let articleTitle = article.title, !articleTitle.isEmpty {
+                result.append((article.url.isEmpty ? .plain(articleTitle) : .url(text: .plain(articleTitle), url: article.url, webpageId: nil), nil))
+            }
+            if let description = article.description, !description.isEmpty {
+                result.append((.plain(description), nil))
+            }
+            return result
+        }
+        return [(title, nil)] + items
     default:
         return []
     }
@@ -110,16 +123,36 @@ func rgAdRichLayout(_ page: InstantPage) -> RGAdRichLayout {
     var blocks: [RGAdRange] = []
     var blockTexts: [String] = []
     for block in page.blocks {
+        let blockText = NSMutableString()
+        var blockEntities: [RGAdEntity] = []
+        for part in rgAdRichTexts(block) {
+            let partText = NSMutableString()
+            var partEntities: [RGAdEntity] = []
+            rgAdAppend(part.0, kind: part.1, text: partText, entities: &partEntities)
+            guard partText.length > 0 else { continue }
+            if blockText.length > 0, !blockText.hasSuffix("\n") { blockText.append("\n") }
+            let partBase = blockText.length
+            blockText.append(partText as String)
+            for entity in partEntities {
+                blockEntities.append(RGAdEntity(range: RGAdRange(entity.range.lower + partBase, entity.range.upper + partBase), kind: entity.kind, value: entity.value))
+            }
+        }
+        guard blockText.length > 0 else {
+            blocks.append(RGAdRange(text.length, text.length))
+            blockTexts.append("")
+            continue
+        }
         if text.length > 0 { text.append("\n") }
         let start = text.length
-        for (index, part) in rgAdRichTexts(block).enumerated() {
-            if index > 0, text.length > start, !text.hasSuffix("\n") { text.append("\n") }
-            rgAdAppend(part.0, kind: part.1, text: text, entities: &entities)
+        text.append(blockText as String)
+        for entity in blockEntities {
+            entities.append(RGAdEntity(range: RGAdRange(entity.range.lower + start, entity.range.upper + start), kind: entity.kind, value: entity.value))
         }
         blocks.append(RGAdRange(start, text.length))
-        blockTexts.append(text.substring(with: NSRange(location: start, length: text.length - start)))
+        blockTexts.append(blockText as String)
     }
-    return RGAdRichLayout(text: text as String, entities: entities, blocks: blocks, blockTexts: blockTexts)
+    let resultText = text as String
+    return RGAdRichLayout(text: resultText, entities: rgAdSanitizeEntities(entities, in: resultText), blocks: blocks, blockTexts: blockTexts)
 }
 
 func rgAdRichPage(_ message: Message) -> InstantPage? {
@@ -127,42 +160,368 @@ func rgAdRichPage(_ message: Message) -> InstantPage? {
     return rich.fullInstantPage ?? rich.instantPage
 }
 
-private func rgAdFilteredRichAttribute(_ message: Message, removedRanges: [RGAdRange]) -> RichTextMessageAttribute? {
-    guard let rich = message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute else { return nil }
-    let layout = rgAdRichLayout(rich.fullInstantPage ?? rich.instantPage)
-    let source = layout.text as NSString
-    var removed = Set<String>()
-    for (index, block) in layout.blocks.enumerated() where block.upper > block.lower {
-        var lower = block.lower
-        var upper = block.upper
-        while lower < upper, let scalar = UnicodeScalar(source.character(at: lower)), CharacterSet.whitespacesAndNewlines.contains(scalar) { lower += 1 }
-        while upper > lower, let scalar = UnicodeScalar(source.character(at: upper - 1)), CharacterSet.whitespacesAndNewlines.contains(scalar) { upper -= 1 }
-        guard upper > lower else { continue }
-        var cursor = lower
-        for range in removedRanges.sorted(by: { $0.lower < $1.lower }) where range.upper > cursor && range.lower <= cursor {
-            cursor = max(cursor, range.upper)
-            if cursor >= upper { break }
+private func rgAdRichTextUTF16Length(_ rich: RichText, depth: Int = 0) -> Int {
+    guard depth <= 64 else { return 0 }
+    func walk(_ value: RichText) -> Int { rgAdRichTextUTF16Length(value, depth: depth + 1) }
+    switch rich {
+    case .empty, .image: return 0
+    case let .plain(string): return (string as NSString).length
+    case let .formula(latex): return (latex as NSString).length
+    case let .textCustomEmoji(_, alt): return (alt as NSString).length
+    case let .concat(values): return values.reduce(0) { $0 + walk($1) }
+    case let .url(value, _, _), let .textAutoUrl(value), let .textMention(value), let .textMentionName(value, _),
+         let .fixed(value), let .bold(value), let .italic(value), let .underline(value), let .strikethrough(value),
+         let .subscript(value), let .superscript(value), let .marked(value), let .textSpoiler(value),
+         let .textAutoEmail(value), let .textAutoPhone(value), let .textBankCard(value), let .textTonAddress(value),
+         let .textBotCommand(value), let .textCashtag(value), let .textHashtag(value),
+         let .email(value, _), let .phone(value, _), let .anchor(value, _), let .textDate(value, _, _):
+        return walk(value)
+    case let .textButton(button):
+        return walk(button.text)
+    }
+}
+
+private func rgAdRangeIsFullyRemoved(_ range: RGAdRange, source: NSString, removed: [RGAdRange]) -> Bool {
+    var lower = range.lower
+    var upper = range.upper
+    while lower < upper, let scalar = UnicodeScalar(source.character(at: lower)), CharacterSet.whitespacesAndNewlines.contains(scalar) { lower += 1 }
+    while upper > lower, let scalar = UnicodeScalar(source.character(at: upper - 1)), CharacterSet.whitespacesAndNewlines.contains(scalar) { upper -= 1 }
+    guard upper > lower else { return false }
+    var cursor = lower
+    for cut in removed where cut.upper > cursor && cut.lower <= cursor {
+        cursor = max(cursor, cut.upper)
+        if cursor >= upper { return true }
+    }
+    return cursor >= upper
+}
+
+private func rgAdStripString(_ string: String, base: Int, removed: [RGAdRange]) -> String {
+    let ns = string as NSString
+    let length = ns.length
+    guard length > 0 else { return string }
+    let range = RGAdRange(base, base + length)
+    guard removed.contains(where: { $0.intersects(range) }) else { return string }
+    let out = NSMutableString()
+    var local = 0
+    for cut in removed {
+        let cutStart = max(0, min(length, cut.lower - base))
+        let cutEnd = max(0, min(length, cut.upper - base))
+        if cutStart > local {
+            out.append(ns.substring(with: NSRange(location: local, length: cutStart - local)))
         }
-        if cursor >= upper { removed.insert(layout.blockTexts[index]) }
+        local = max(local, cutEnd)
+        if local >= length { break }
     }
-    guard !removed.isEmpty else { return nil }
-    func filtered(_ page: InstantPage) -> InstantPage {
-        let current = rgAdRichLayout(page)
-        let blocks = page.blocks.enumerated().filter { !removed.contains(current.blockTexts[$0.offset]) }.map(\.element)
-        return InstantPage(blocks: blocks, media: page.media, isComplete: page.isComplete, rtl: page.rtl, url: page.url, views: page.views)
+    if local < length {
+        out.append(ns.substring(with: NSRange(location: local, length: length - local)))
     }
-    let instant = filtered(rich.instantPage)
-    let full = rich.fullInstantPage.map(filtered)
-    guard !(full ?? instant).blocks.isEmpty else { return nil }
-    return RichTextMessageAttribute(instantPage: instant, fullInstantPage: full)
+    return out as String
+}
+
+private func rgAdTrimRichText(_ rich: RichText, cursor: inout Int, removed: [RGAdRange], depth: Int = 0) -> RichText {
+    guard depth <= 64 else { return rich }
+    func trim(_ value: RichText) -> RichText { rgAdTrimRichText(value, cursor: &cursor, removed: removed, depth: depth + 1) }
+    switch rich {
+    case .empty, .image:
+        return rich
+    case let .plain(string):
+        let length = (string as NSString).length
+        let base = cursor
+        cursor += length
+        return .plain(rgAdStripString(string, base: base, removed: removed))
+    case let .formula(latex):
+        let length = (latex as NSString).length
+        let range = RGAdRange(cursor, cursor + length)
+        cursor += length
+        return removed.contains(where: { $0.intersects(range) }) ? .empty : rich
+    case let .textCustomEmoji(_, alt):
+        let length = (alt as NSString).length
+        let range = RGAdRange(cursor, cursor + length)
+        cursor += length
+        return removed.contains(where: { $0.intersects(range) }) ? .empty : rich
+    case let .concat(values):
+        let mapped = values.map(trim).filter { !$0.plainText.isEmpty || rgAdRichTextHasNonTextAtom($0) }
+        return mapped.isEmpty ? .empty : (mapped.count == 1 ? mapped[0] : .concat(mapped))
+    case let .bold(value): return .bold(trim(value))
+    case let .italic(value): return .italic(trim(value))
+    case let .underline(value): return .underline(trim(value))
+    case let .strikethrough(value): return .strikethrough(trim(value))
+    case let .fixed(value): return .fixed(trim(value))
+    case let .subscript(value): return .subscript(trim(value))
+    case let .superscript(value): return .superscript(trim(value))
+    case let .marked(value): return .marked(trim(value))
+    case let .textSpoiler(value): return .textSpoiler(text: trim(value))
+    case let .url(value, url, webpageId):
+        let inner = trim(value)
+        return inner.plainText.isEmpty && !rgAdRichTextHasNonTextAtom(inner) ? .empty : .url(text: inner, url: url, webpageId: webpageId)
+    case let .email(value, email):
+        let inner = trim(value)
+        return inner.plainText.isEmpty ? .empty : .email(text: inner, email: email)
+    case let .phone(value, phone):
+        let inner = trim(value)
+        return inner.plainText.isEmpty ? .empty : .phone(text: inner, phone: phone)
+    case let .anchor(value, name):
+        return .anchor(text: trim(value), name: name)
+    case let .textAutoEmail(value): return .textAutoEmail(text: trim(value))
+    case let .textAutoPhone(value): return .textAutoPhone(text: trim(value))
+    case let .textAutoUrl(value): return .textAutoUrl(text: trim(value))
+    case let .textBankCard(value): return .textBankCard(text: trim(value))
+    case let .textTonAddress(value): return .textTonAddress(text: trim(value))
+    case let .textBotCommand(value): return .textBotCommand(text: trim(value))
+    case let .textCashtag(value): return .textCashtag(text: trim(value))
+    case let .textHashtag(value): return .textHashtag(text: trim(value))
+    case let .textMention(value): return .textMention(text: trim(value))
+    case let .textMentionName(value, peerId): return .textMentionName(text: trim(value), peerId: peerId)
+    case let .textDate(value, date, format): return .textDate(text: trim(value), date: date, format: format)
+    case let .textButton(button):
+        let inner = trim(button.text)
+        return inner.plainText.isEmpty && !rgAdRichTextHasNonTextAtom(inner) ? .empty : .textButton(InstantPageButton(text: inner, action: button.action, color: button.color, isLink: button.isLink))
+    }
+}
+
+private func rgAdRichTextHasNonTextAtom(_ rich: RichText, depth: Int = 0) -> Bool {
+    guard depth <= 64 else { return false }
+    switch rich {
+    case .image, .formula, .textCustomEmoji: return true
+    case let .concat(values): return values.contains { rgAdRichTextHasNonTextAtom($0, depth: depth + 1) }
+    case let .bold(v), let .italic(v), let .underline(v), let .strikethrough(v), let .fixed(v),
+         let .subscript(v), let .superscript(v), let .marked(v), let .textSpoiler(v),
+         let .url(v, _, _), let .email(v, _), let .phone(v, _), let .anchor(v, _),
+         let .textAutoEmail(v), let .textAutoPhone(v), let .textAutoUrl(v), let .textBankCard(v),
+         let .textTonAddress(v), let .textBotCommand(v), let .textCashtag(v), let .textHashtag(v),
+         let .textMention(v), let .textMentionName(v, _), let .textDate(v, _, _):
+        return rgAdRichTextHasNonTextAtom(v, depth: depth + 1)
+    case let .textButton(button):
+        return rgAdRichTextHasNonTextAtom(button.text, depth: depth + 1)
+    case .empty, .plain:
+        return false
+    }
+}
+
+private func rgAdRichTextHasVisibleContent(_ rich: RichText) -> Bool {
+    !rich.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rgAdRichTextHasNonTextAtom(rich)
+}
+
+private func rgAdTrimBlock(_ block: InstantPageBlock, cursor: inout Int, emittedPart: inout Bool, endedWithNewline: inout Bool, source: NSString, removed: [RGAdRange], depth: Int = 0) -> InstantPageBlock? {
+    guard depth <= 32 else { return block }
+    func advanceAndTrim(_ rich: RichText) -> RichText {
+        let length = rgAdRichTextUTF16Length(rich)
+        guard length > 0 else { return rich }
+        if emittedPart, !endedWithNewline, cursor < source.length, source.character(at: cursor) == 10 {
+            cursor += 1
+        }
+        emittedPart = true
+        let end = cursor + length
+        endedWithNewline = end > 0 && end <= source.length && source.character(at: end - 1) == 10
+        return rgAdTrimRichText(rich, cursor: &cursor, removed: removed)
+    }
+    func trimCaption(_ caption: InstantPageCaption) -> InstantPageCaption {
+        InstantPageCaption(text: advanceAndTrim(caption.text), credit: advanceAndTrim(caption.credit))
+    }
+    switch block {
+    case let .title(text):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .title(trimmed) : nil
+    case let .subtitle(text):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .subtitle(trimmed) : nil
+    case let .header(text):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .header(trimmed) : nil
+    case let .subheader(text):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .subheader(trimmed) : nil
+    case let .heading(text, level):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .heading(text: trimmed, level: level) : nil
+    case let .paragraph(text):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .paragraph(trimmed) : nil
+    case let .footer(text):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .footer(trimmed) : nil
+    case let .kicker(text):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .kicker(trimmed) : nil
+    case let .thinking(text):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .thinking(trimmed) : nil
+    case let .authorDate(text, date):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .authorDate(author: trimmed, date: date) : nil
+    case let .preformatted(text, language):
+        let trimmed = advanceAndTrim(text)
+        return rgAdRichTextHasVisibleContent(trimmed) ? .preformatted(text: trimmed, language: language) : nil
+    case let .list(items, ordered):
+        let filteredItems = items.compactMap { item -> InstantPageListItem? in
+            switch item {
+            case .unknown: return .unknown
+            case let .text(text, number, checked):
+                let trimmed = advanceAndTrim(text)
+                return rgAdRichTextHasVisibleContent(trimmed) ? .text(trimmed, number, checked) : nil
+            case let .blocks(blocks, number, checked):
+                let inner = blocks.compactMap { rgAdTrimBlock($0, cursor: &cursor, emittedPart: &emittedPart, endedWithNewline: &endedWithNewline, source: source, removed: removed, depth: depth + 1) }
+                return inner.isEmpty ? nil : .blocks(inner, number, checked)
+            }
+        }
+        return filteredItems.isEmpty ? nil : .list(items: filteredItems, ordered: ordered)
+    case let .blockQuote(blocks, caption, collapsed):
+        let inner = blocks.compactMap { rgAdTrimBlock($0, cursor: &cursor, emittedPart: &emittedPart, endedWithNewline: &endedWithNewline, source: source, removed: removed, depth: depth + 1) }
+        let trimmedCaption = advanceAndTrim(caption)
+        guard !inner.isEmpty || rgAdRichTextHasVisibleContent(trimmedCaption) else { return nil }
+        return .blockQuote(blocks: inner, caption: trimmedCaption, collapsed: collapsed)
+    case let .details(title, blocks, expanded):
+        let trimmedTitle = advanceAndTrim(title)
+        let inner = blocks.compactMap { rgAdTrimBlock($0, cursor: &cursor, emittedPart: &emittedPart, endedWithNewline: &endedWithNewline, source: source, removed: removed, depth: depth + 1) }
+        guard rgAdRichTextHasVisibleContent(trimmedTitle) || !inner.isEmpty else { return nil }
+        return .details(title: trimmedTitle, blocks: inner, expanded: expanded)
+    case let .pullQuote(text, caption):
+        let trimmedText = advanceAndTrim(text)
+        let trimmedCaption = advanceAndTrim(caption)
+        guard rgAdRichTextHasVisibleContent(trimmedText) || rgAdRichTextHasVisibleContent(trimmedCaption) else { return nil }
+        return .pullQuote(text: trimmedText, caption: trimmedCaption)
+    case let .cover(inner):
+        return rgAdTrimBlock(inner, cursor: &cursor, emittedPart: &emittedPart, endedWithNewline: &endedWithNewline, source: source, removed: removed, depth: depth + 1).map { .cover($0) }
+    case let .table(title, rows, bordered, striped, compact):
+        let trimmedTitle = advanceAndTrim(title)
+        let filteredRows = rows.compactMap { row -> InstantPageTableRow? in
+            let cells = row.cells.map { cell -> InstantPageTableCell in
+                InstantPageTableCell(text: cell.text.map(advanceAndTrim), header: cell.header, alignment: cell.alignment, verticalAlignment: cell.verticalAlignment, colspan: cell.colspan, rowspan: cell.rowspan)
+            }
+            return cells.contains(where: { $0.text.map(rgAdRichTextHasVisibleContent) ?? false }) ? InstantPageTableRow(cells: cells) : nil
+        }
+        guard rgAdRichTextHasVisibleContent(trimmedTitle) || !filteredRows.isEmpty else { return nil }
+        return .table(title: trimmedTitle, rows: filteredRows, bordered: bordered, striped: striped, compact: compact)
+    case let .postEmbed(url, webpageId, avatarId, author, date, blocks, caption):
+        let inner = blocks.compactMap { rgAdTrimBlock($0, cursor: &cursor, emittedPart: &emittedPart, endedWithNewline: &endedWithNewline, source: source, removed: removed, depth: depth + 1) }
+        let trimmedCaption = trimCaption(caption)
+        guard !inner.isEmpty || rgAdRichTextHasVisibleContent(trimmedCaption.text) || rgAdRichTextHasVisibleContent(trimmedCaption.credit) else { return nil }
+        return .postEmbed(url: url, webpageId: webpageId, avatarId: avatarId, author: author, date: date, blocks: inner, caption: trimmedCaption)
+    case let .collage(blocks, caption):
+        let inner = blocks.compactMap { rgAdTrimBlock($0, cursor: &cursor, emittedPart: &emittedPart, endedWithNewline: &endedWithNewline, source: source, removed: removed, depth: depth + 1) }
+        let trimmedCaption = trimCaption(caption)
+        return inner.isEmpty ? nil : .collage(items: inner, caption: trimmedCaption)
+    case let .slideshow(blocks, caption):
+        let inner = blocks.compactMap { rgAdTrimBlock($0, cursor: &cursor, emittedPart: &emittedPart, endedWithNewline: &endedWithNewline, source: source, removed: removed, depth: depth + 1) }
+        let trimmedCaption = trimCaption(caption)
+        return inner.isEmpty ? nil : .slideshow(items: inner, caption: trimmedCaption)
+    case let .image(id, caption, url, webpageId, spoiler):
+        return .image(id: id, caption: trimCaption(caption), url: url, webpageId: webpageId, spoiler: spoiler)
+    case let .video(id, caption, autoplay, loop, spoiler):
+        return .video(id: id, caption: trimCaption(caption), autoplay: autoplay, loop: loop, spoiler: spoiler)
+    case let .audio(id, caption):
+        return .audio(id: id, caption: trimCaption(caption))
+    case let .document(id, caption):
+        return .document(id: id, caption: trimCaption(caption))
+    case let .webEmbed(url, html, dimensions, caption, stretchToWidth, allowScrolling, coverId):
+        return .webEmbed(url: url, html: html, dimensions: dimensions, caption: trimCaption(caption), stretchToWidth: stretchToWidth, allowScrolling: allowScrolling, coverId: coverId)
+    case let .map(latitude, longitude, zoom, dimensions, caption):
+        return .map(latitude: latitude, longitude: longitude, zoom: zoom, dimensions: dimensions, caption: trimCaption(caption))
+    case let .buttonRow(alignment, buttons):
+        let filteredButtons = buttons.compactMap { button -> InstantPageButton? in
+            let trimmed = advanceAndTrim(button.text)
+            return rgAdRichTextHasVisibleContent(trimmed) ? InstantPageButton(text: trimmed, action: button.action, color: button.color, isLink: button.isLink) : nil
+        }
+        return filteredButtons.isEmpty ? nil : .buttonRow(alignment: alignment, buttons: filteredButtons)
+    case let .relatedArticles(title, articles):
+        let trimmedTitle = advanceAndTrim(title)
+        let filteredArticles = articles.compactMap { article -> InstantPageRelatedArticle? in
+            let nextTitle: String? = article.title.flatMap { value in
+                guard !value.isEmpty else { return nil }
+                let trimmed = advanceAndTrim(.plain(value)).plainText
+                return trimmed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : trimmed
+            }
+            let nextDescription: String? = article.description.flatMap { value in
+                guard !value.isEmpty else { return nil }
+                let trimmed = advanceAndTrim(.plain(value)).plainText
+                return trimmed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : trimmed
+            }
+            guard nextTitle != nil || nextDescription != nil else { return nil }
+            return InstantPageRelatedArticle(url: article.url, webpageId: article.webpageId, title: nextTitle, description: nextDescription, photoId: article.photoId, author: article.author, date: article.date)
+        }
+        guard rgAdRichTextHasVisibleContent(trimmedTitle) || !filteredArticles.isEmpty else { return nil }
+        return .relatedArticles(title: trimmedTitle, articles: filteredArticles)
+    case .unsupported, .formula, .divider, .anchor, .channelBanner:
+        return block
+    }
+}
+
+private func rgAdBlockHasMedia(_ block: InstantPageBlock) -> Bool {
+    switch block {
+    case .image, .video, .audio, .document, .webEmbed, .map, .collage, .slideshow, .cover: return true
+    default: return false
+    }
+}
+
+func rgAdFilterPage(_ page: InstantPage, removedRanges: [RGAdRange]) -> InstantPage {
+    let sorted = removedRanges.sorted { $0.lower < $1.lower }
+    guard !sorted.isEmpty else { return page }
+    let layout = rgAdRichLayout(page)
+    let source = layout.text as NSString
+    var blocks: [InstantPageBlock] = []
+    for (index, block) in page.blocks.enumerated() {
+        let range = layout.blocks[index]
+        guard range.upper > range.lower, sorted.contains(where: { $0.intersects(range) }) else {
+            blocks.append(block)
+            continue
+        }
+        if rgAdRangeIsFullyRemoved(range, source: source, removed: sorted), !rgAdBlockHasMedia(block) {
+            continue
+        }
+        var cursor = range.lower
+        var emittedPart = false
+        var endedWithNewline = false
+        if let trimmed = rgAdTrimBlock(block, cursor: &cursor, emittedPart: &emittedPart, endedWithNewline: &endedWithNewline, source: source, removed: sorted) {
+            blocks.append(trimmed)
+        }
+    }
+    return InstantPage(blocks: blocks, media: page.media, isComplete: page.isComplete, rtl: page.rtl, url: page.url, views: page.views)
+}
+
+private func rgAdFilteredRichAttribute(_ message: Message, removedRanges: [RGAdRange]) -> (attribute: RichTextMessageAttribute?, removedAllBlocks: Bool) {
+    guard let rich = message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute else { return (nil, false) }
+    guard !removedRanges.isEmpty else { return (rich, false) }
+    if let fullPage = rich.fullInstantPage {
+        let filteredFull = rgAdFilterPage(fullPage, removedRanges: removedRanges)
+        let filteredInstant: InstantPage
+        if fullPage.blocks.starts(with: rich.instantPage.blocks) {
+            let instantLength = rgAdRichLayout(rich.instantPage).text.utf16.count
+            let prefixRemoved = removedRanges.compactMap { range -> RGAdRange? in
+                let lower = max(0, min(range.lower, instantLength))
+                let upper = max(0, min(range.upper, instantLength))
+                return upper > lower ? RGAdRange(lower, upper) : nil
+            }
+            filteredInstant = rgAdFilterPage(rich.instantPage, removedRanges: prefixRemoved)
+        } else {
+            filteredInstant = filteredFull
+        }
+        if filteredFull.blocks.isEmpty { return (nil, true) }
+        return (RichTextMessageAttribute(instantPage: filteredInstant.blocks.isEmpty ? filteredFull : filteredInstant, fullInstantPage: filteredFull), false)
+    }
+    let filteredInstant = rgAdFilterPage(rich.instantPage, removedRanges: removedRanges)
+    if filteredInstant.blocks.isEmpty { return (nil, true) }
+    return (RichTextMessageAttribute(instantPage: filteredInstant, fullInstantPage: nil), false)
+}
+
+private func rgAdAllMedia(_ message: Message) -> [Media] {
+    var result = message.media
+    if let page = rgAdRichPage(message), !page.media.isEmpty {
+        let richMedia = page.media.sorted { lhs, rhs in
+            if lhs.key.namespace != rhs.key.namespace { return lhs.key.namespace < rhs.key.namespace }
+            return lhs.key.id < rhs.key.id
+        }.map { $0.value._asMedia() }
+        result.append(contentsOf: richMedia)
+    }
+    return result
 }
 
 public func rgAdInput(_ message: Message) -> RGAdInput {
+    let hasMedia = rgAdAllMedia(message).contains { !($0 is TelegramMediaWebpage) }
     if let page = rgAdRichPage(message) {
         let layout = rgAdRichLayout(page)
         return RGAdInput(
             text: layout.text, peerId: message.id.peerId.toInt64(), entities: layout.entities, buttons: rgAdButtons(message),
-            hasMedia: message.media.contains { !($0 is TelegramMediaWebpage) }, previewTarget: nil)
+            hasMedia: hasMedia, previewTarget: nil)
     }
     let source = message.text as NSString
     let entities = (message.textEntitiesAttribute?.entities ?? []).compactMap { entity -> RGAdEntity? in
@@ -204,8 +563,8 @@ public func rgAdInput(_ message: Message) -> RGAdInput {
         return nil
     }.first
     return RGAdInput(
-        text: message.text, peerId: message.id.peerId.toInt64(), entities: entities, buttons: buttons,
-        hasMedia: message.media.contains { !($0 is TelegramMediaWebpage) }, previewTarget: preview)
+        text: message.text, peerId: message.id.peerId.toInt64(), entities: rgAdSanitizeEntities(entities, in: message.text), buttons: buttons,
+        hasMedia: hasMedia, previewTarget: preview)
 }
 
 private func rgAdButtons(_ message: Message) -> [[RGAdButton]] {
@@ -240,13 +599,13 @@ public func rgAdSampleDraft(_ message: Message, store: RGAdSampleStore) throws -
         mediaIdentity: rgAdMediaIdentity(message))
 }
 private func rgAdSampleKey(_ message: Message) -> String { "\(message.id.peerId.toInt64()):\(message.id.namespace):\(message.id.id)" }
-private func rgAdMediaIdentity(_ message: Message) -> String { message.media.map { String(describing: $0.id) }.joined(separator: ":") }
+private func rgAdMediaIdentity(_ message: Message) -> String { rgAdAllMedia(message).map { String(describing: $0.id) }.joined(separator: ":") }
 private func rgAdMediaKinds(_ message: Message) -> [String] {
-    message.media.filter { !($0 is TelegramMediaWebpage) }.map { media in
+    Array(rgAdAllMedia(message).filter { !($0 is TelegramMediaWebpage) }.prefix(32).map { media in
         if media is TelegramMediaImage { return "image" }
         if let file = media as? TelegramMediaFile { return file.isVideo ? "video" : file.isVoice ? "voice" : "file" }
         return "other"
-    }
+    })
 }
 
 private final class RGAdOriginalAttribute: MessageAttribute {
@@ -256,7 +615,13 @@ private final class RGAdOriginalAttribute: MessageAttribute {
     init(_ source: Message, projection: RGAdProjection? = nil) {
         self.source = source
         removedRanges = projection?.removedRanges ?? []
-        bodyLength = projection?.text.utf16.count ?? source.text.utf16.count
+        if let projection {
+            bodyLength = projection.text.utf16.count
+        } else if let page = rgAdRichPage(source) {
+            bodyLength = rgAdRichLayout(page).text.utf16.count
+        } else {
+            bodyLength = source.text.utf16.count
+        }
     }
     required init(decoder: PostboxDecoder) {
         source = nil
@@ -272,13 +637,32 @@ public func rgAdOriginalMessage(_ message: Message) -> Message {
 
 public func rgAdMessageWasFiltered(_ message: Message) -> Bool { message.attributes.contains { $0 is RGAdOriginalAttribute } }
 
-func rgAdTextWasFiltered(_ message: Message) -> Bool {
+public func rgAdTextWasFiltered(_ message: Message) -> Bool {
     message.attributes.contains { ($0 as? RGAdOriginalAttribute)?.removedRanges.isEmpty == false }
 }
 
 public func rgAdQuoteIsVisible(_ quote: EngineMessageReplyQuote, in message: Message) -> Bool {
     guard let attribute = message.attributes.first(where: { $0 is RGAdOriginalAttribute }) as? RGAdOriginalAttribute else { return true }
-    guard attribute.bodyLength > 0, let original = attribute.source, let offset = quote.offset else { return false }
+    guard attribute.bodyLength > 0, let original = attribute.source else { return false }
+    if attribute.removedRanges.isEmpty { return true }
+    if let page = rgAdRichPage(original) {
+        let source = rgAdRichLayout(page).text as NSString
+        guard !quote.text.isEmpty, quote.text.utf16.count <= source.length else { return false }
+        if let offset = quote.offset, offset >= 0, offset <= source.length - quote.text.utf16.count {
+            let range = RGAdRange(offset, offset + quote.text.utf16.count)
+            return source.substring(with: range.nsRange) == quote.text && !attribute.removedRanges.contains(where: { $0.intersects(range) })
+        }
+        var searchLocation = 0
+        while searchLocation <= source.length - quote.text.utf16.count {
+            let found = source.range(of: quote.text, options: [], range: NSRange(location: searchLocation, length: source.length - searchLocation))
+            guard found.location != NSNotFound else { break }
+            let range = RGAdRange(found.location, found.location + found.length)
+            if !attribute.removedRanges.contains(where: { $0.intersects(range) }) { return true }
+            searchLocation = found.location + 1
+        }
+        return false
+    }
+    guard let offset = quote.offset else { return false }
     let source = original.text as NSString
     guard offset >= 0, quote.text.utf16.count <= source.length, offset <= source.length - quote.text.utf16.count else { return false }
     let range = RGAdRange(offset, offset + quote.text.utf16.count)
@@ -290,9 +674,10 @@ public func rgAdOriginalRange(_ message: Message, range: NSRange) -> NSRange? {
     guard let source = attribute.source, range.location >= 0, range.length > 0, range.location <= attribute.bodyLength,
         range.length <= attribute.bodyLength - range.location
     else { return nil }
+    let sourceLength = rgAdRichPage(source).map { rgAdRichLayout($0).text.utf16.count } ?? source.text.utf16.count
     var originalStart = 0
     var displayStart = 0
-    for cut in attribute.removedRanges + [RGAdRange(source.text.utf16.count, source.text.utf16.count)] {
+    for cut in attribute.removedRanges + [RGAdRange(sourceLength, sourceLength)] {
         let length = cut.lower - originalStart
         if range.location >= displayStart, NSMaxRange(range) <= displayStart + length {
             return NSRange(location: originalStart + range.location - displayStart, length: range.length)
@@ -549,11 +934,11 @@ public final class RegramAdFilterSession {
     }
 
     private func changed(_ scope: Scope? = nil, urgent: Bool = false) {
+        lock.lock()
+        defer { lock.unlock() }
         let now = ProcessInfo.processInfo.systemUptime
         let delay = max(0.008, lastRefresh + 0.016 - now)
         let deadline = now + delay
-        lock.lock()
-        defer { lock.unlock() }
         if let scope {
             refreshScopes.insert(scope)
         } else {
@@ -661,7 +1046,6 @@ public final class RegramAdFilterSession {
             }
             let eligible = sources.filter { self.canProject($0, accountPeerId: accountPeerId) }
             if !eligible.isEmpty, !self.loadedSamples {
-                self.loadedSamples = true
                 try? self.reload()
             }
             var inputs: [MessageId: RGAdInput] = [:]
@@ -870,7 +1254,8 @@ public final class RegramAdFilterSession {
                         self.scheduleRetry()
                     }
                     self.accept(
-                        result.0, message: message, batch: batch, completed: result.1.completed, preservesMedia: work.preservesMedia)
+                        result.0, message: message, batch: batch, completed: result.1.completed, preservesMedia: work.preservesMedia,
+                        record: result.1.completed)
                     completion()
                 }
             })
@@ -1129,12 +1514,44 @@ public final class RegramAdFilterSession {
             projection.disposition == .trim || clearHiddenBody
         else { return message }
         let removed = projection.removedRanges
+        let stripTranslation = projection.disposition == .hide || !removed.isEmpty
         if rgAdRichPage(message) != nil {
-            guard projection.disposition == .trim, let rich = rgAdFilteredRichAttribute(message, removedRanges: removed) else { return message }
-            var attributes = message.attributes.filter { !($0 is RichTextMessageAttribute || $0 is TranslationMessageAttribute || $0 is RegramTranslationMessageAttribute) }
-            attributes.append(rich)
+            if projection.disposition == .hide {
+                let attributes = message.attributes.filter {
+                    !($0 is RichTextMessageAttribute || $0 is ReplyMarkupMessageAttribute || $0 is TranslationMessageAttribute || $0 is RegramTranslationMessageAttribute)
+                } + [RGAdOriginalAttribute(message, projection: projection)]
+                return message.withUpdatedText("").withUpdatedAttributes(attributes).withUpdatedMedia([]).withUpdatedStableVersion(
+                    stableVersion: message.stableVersion &+ 0x8000_0000 &+ value.revision)
+            }
+            let filteredRich = rgAdFilteredRichAttribute(message, removedRanges: removed)
+            var attributes: [MessageAttribute] = []
+            for attribute in message.attributes {
+                if attribute is RichTextMessageAttribute {
+                    if let nextRich = filteredRich.attribute {
+                        attributes.append(nextRich)
+                    }
+                } else if let markup = attribute as? ReplyMarkupMessageAttribute, markup.flags.contains(.inline) {
+                    let ids = Set(projection.removedButtonIds)
+                    let rows = markup.rows.enumerated().compactMap { row, item -> ReplyMarkupRow? in
+                        let buttons = item.buttons.enumerated().compactMap { column, button in ids.contains("\(row):\(column)") ? nil : button }
+                        return buttons.isEmpty ? nil : ReplyMarkupRow(buttons: buttons)
+                    }
+                    if !rows.isEmpty {
+                        attributes.append(ReplyMarkupMessageAttribute(rows: rows, flags: markup.flags, placeholder: markup.placeholder))
+                    }
+                } else if stripTranslation && (attribute is TranslationMessageAttribute || attribute is RegramTranslationMessageAttribute) {
+                    continue
+                } else {
+                    attributes.append(attribute)
+                }
+            }
             attributes.append(RGAdOriginalAttribute(message, projection: projection))
-            return message.withUpdatedAttributes(attributes).withUpdatedStableVersion(stableVersion: message.stableVersion &+ 0x8000_0000 &+ value.revision)
+            var result = message.withUpdatedAttributes(attributes).withUpdatedStableVersion(
+                stableVersion: message.stableVersion &+ 0x8000_0000 &+ value.revision)
+            if projection.hideLinkPreview {
+                result = result.withUpdatedMedia(message.media.filter { !($0 is TelegramMediaWebpage) })
+            }
+            return result
         }
         func mapped(_ range: Range<Int>) -> [Range<Int>] {
             var result: [Range<Int>] = []
@@ -1166,7 +1583,9 @@ public final class RegramAdFilterSession {
                 if !rows.isEmpty {
                     attributes.append(ReplyMarkupMessageAttribute(rows: rows, flags: markup.flags, placeholder: markup.placeholder))
                 }
-            } else if !(attribute is TranslationMessageAttribute) && !(attribute is RegramTranslationMessageAttribute) {
+            } else if stripTranslation && (attribute is TranslationMessageAttribute || attribute is RegramTranslationMessageAttribute) {
+                continue
+            } else {
                 attributes.append(attribute)
             }
         }

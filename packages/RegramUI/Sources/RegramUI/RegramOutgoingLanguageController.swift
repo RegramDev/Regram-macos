@@ -50,7 +50,7 @@ public func RegramOutgoingLanguageController(context: any AccountContextProtocol
         let visible = languages.filter { value.isEmpty || [$0.0, $0.1, $0.2].contains { $0.range(of: value, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil } }
         for (index, language) in visible.enumerated() {
             rows.append(.general(sectionId: 3, index: Int32(index + 1), value: .none, error: nil, identifier: InputDataIdentifier("outgoingTranslation." + language.0), data: .init(name: language.1, color: theme.colors.text, type: .selectable(selected == language.0), viewType: visible.count == 1 ? .singleItem : index == 0 ? .firstItem : index + 1 == visible.count ? .lastItem : .innerItem, description: language.2, action: {
-                let code = language.0 == "nb" ? "no" : language.0 == "pt-br" ? "pt" : language.0
+                let code = language.0 == "nb" ? "no" : language.0.lowercased() == "pt-br" ? "pt" : language.0
                 select(code)
             })))
         }

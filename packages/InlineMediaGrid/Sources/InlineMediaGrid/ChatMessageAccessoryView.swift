@@ -127,7 +127,7 @@ public class ChatMessageAccessoryView: Control {
             switch status {
             case .Remote:
                  self.fetch?()
-            case .Fetching:
+            case .Fetching, .Paused:
                 self.cancelFetch?()
             default:
                 break
@@ -327,7 +327,7 @@ public class ChatMessageAccessoryView: Control {
             switch status {
             case .Remote:
                 self.fetch?()
-            case .Fetching:
+            case .Fetching, .Paused:
                 self.cancelFetch?()
             default:
                 self.click?()

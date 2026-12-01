@@ -65,7 +65,7 @@ public struct RegramSettingsRoute: Equatable {
         let scheme = components.scheme?.lowercased() ?? "", host = components.host?.lowercased() ?? ""
         let aliases = ["rg", "regram", "reza"]
         let supported = scheme == "tg" || aliases.contains(scheme) || (scheme != "sg" && scheme == appSpecificScheme.lowercased())
-        guard supported, (aliases.contains(host) && components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "settings") || (aliases.contains(scheme) && host == "settings" && components.path.isEmpty) else { return nil }
+        guard supported, (aliases.contains(host) && components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == "settings") || (aliases.contains(scheme) && host == "settings" && components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty) else { return nil }
         let items = components.queryItems ?? []
         guard items.allSatisfy({ ["page", "item"].contains($0.name) && $0.value != nil }), Set(items.map(\.name)).count == items.count, let page = items.first(where: { $0.name == "page" })?.value else { return nil }
         self.init(page: page, item: items.first(where: { $0.name == "item" })?.value)

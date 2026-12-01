@@ -2707,11 +2707,12 @@ public class WebpageModalController: ModalViewController, WKNavigationDelegate, 
             enum FetchResult {
                 case result(Data)
                 case progress(Float)
+                case failed
             }
             
             let signal = (showModalProgress(signal: fetchHttpResource(url: url), for: window)
             |> map(Optional.init)
-            |> `catch` { error in
+            |> `catch` { _ in
                 return .single(nil)
             }
             |> mapToSignal { value -> Signal<FetchResult, NoError> in
@@ -2719,22 +2720,31 @@ public class WebpageModalController: ModalViewController, WKNavigationDelegate, 
                     return .single(.result(data))
                 } else if case let .progressUpdated(progress) = value {
                     return .single(.progress(progress))
+                } else if value == nil {
+                    return .single(.failed)
                 } else {
                     return .complete()
                 }
             })
             
             _ = signal.startStandalone(next: { [weak self, weak window] result in
-                guard self != nil, let window = window else {
+                guard let self, let window = window else {
                     return
                 }
                 switch result {
                 case let .result(data):
                     let tempFile = TempBox.shared.tempFile(fileName: fileName)
-                    try? data.write(to: URL(fileURLWithPath: tempFile.path), options: .atomic)
+                    do {
+                        try data.write(to: URL(fileURLWithPath: tempFile.path), options: .atomic)
+                    } catch {
+                        TempBox.shared.dispose(tempFile)
+                        alert(for: window, info: strings().unknownError)
+                        self.sendEvent(name: "file_download_requested", data: "{status: \"cancelled\"}")
+                        return
+                    }
                     
-    
-                    savePanel(file: tempFile.path, named: fileName, for: window, completion: { [weak window] path  in
+                    savePanel(file: tempFile.path, named: fileName, for: window, completion: { [weak window] path in
+                        TempBox.shared.dispose(tempFile)
                         if let window {
                             
                             let attributedText = parseMarkdownIntoAttributedString(downloadedText, attributes: MarkdownAttributes(body: MarkdownAttributeSet(font: .bold(15), textColor: .white), bold: MarkdownAttributeSet(font: .bold(15), textColor: .white), link: MarkdownAttributeSet(font: .bold(15), textColor: .link), linkAttribute: { contents in
@@ -2749,6 +2759,9 @@ public class WebpageModalController: ModalViewController, WKNavigationDelegate, 
                             BrowserHooks.shared.showSavedToDownloads(context, window, layout)
                         }
                     })
+                case .failed:
+                    alert(for: window, info: strings().unknownError)
+                    self.sendEvent(name: "file_download_requested", data: "{status: \"cancelled\"}")
                 default:
                     break
                 }

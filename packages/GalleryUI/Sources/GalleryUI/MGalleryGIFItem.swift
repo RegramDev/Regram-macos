@@ -222,5 +222,10 @@ public class MGalleryGIFItem: MGalleryItem {
         fetching.set(chatMessageFileInteractiveFetched(account: context.account, fileReference: entry.fileReference(media)).start())
     }
 
+    public override func cancel() -> Void {
+        super.cancel()
+        context.account.postbox.mediaBox.cancelInteractiveResourceFetch(media.resource)
+    }
+
     
 }

@@ -133,6 +133,7 @@ public final class InstantPageMediaView: View, InstantPageView, SlideViewProtoco
                 self.progressView.isHidden = media.media is TelegramMediaImage || self.imageView is GIFPlayerView
                 self.progressView.setState(media.media is TelegramMediaImage || self.imageView is GIFPlayerView ? .None : .Play, animated: animated)
             case .Remote:
+                self.progressView.isHidden = false
                 self.progressView.setState(.Remote, animated: animated)
             }
         }
@@ -141,9 +142,9 @@ public final class InstantPageMediaView: View, InstantPageView, SlideViewProtoco
             
             self.imageView.setSignal( chatMessagePhoto(account: context.account, imageReference: ImageMediaReference.webPage(webPage: WebpageReference(media.webpage), media: image), scale: backingScaleFactor))
             self.fetchedDisposable.set(chatMessagePhotoInteractiveFetched(account: context.account, imageReference: ImageMediaReference.webPage(webPage: WebpageReference(media.webpage), media: image)).start())
-            if let largest = largestImageRepresentation(image.representations) {
+            if let displayRepresentation = image.representationForDisplayAtSize(PixelDimensions(1280, 1280)) ?? largestImageRepresentation(image.representations) {
                 if arguments.isInteractive {
-                    statusDisposable.set((context.account.postbox.mediaBox.resourceStatus(largest.resource) |> deliverOnMainQueue).start(next: updateProgressState))
+                    statusDisposable.set((context.account.postbox.mediaBox.resourceStatus(displayRepresentation.resource) |> deliverOnMainQueue).start(next: updateProgressState))
                 }
             }
             
@@ -200,7 +201,9 @@ public final class InstantPageMediaView: View, InstantPageView, SlideViewProtoco
             let signal = chatWebpageSnippetPhoto(account: context.account, imageReference: imageReference, scale: backingScaleFactor, small: false)
             self.imageView.setSignal(signal)
             self.fetchedDisposable.set(chatMessagePhotoInteractiveFetched(account: context.account, imageReference: imageReference).start())
-            statusDisposable.set((context.account.postbox.mediaBox.resourceStatus(image.representations.last!.resource) |> deliverOnMainQueue).start(next: updateProgressState))
+            if let displayRepresentation = image.representationForDisplayAtSize(PixelDimensions(1280, 1280)) ?? largestImageRepresentation(image.representations) {
+                statusDisposable.set((context.account.postbox.mediaBox.resourceStatus(displayRepresentation.resource) |> deliverOnMainQueue).start(next: updateProgressState))
+            }
         }
         
     }

@@ -411,7 +411,7 @@ private final class ChatExportRun {
         let initials = initialsFor(name)
         let textHtml: String
         if let richText = message.richText {
-            textHtml = ChatExportHtmlWriter.renderInstantPage(richText.instantPage)
+            textHtml = ChatExportHtmlWriter.renderInstantPage(richText.fullInstantPage ?? richText.instantPage)
         } else {
             textHtml = ChatExportHtmlWriter.renderEntities(text: message.text, entities: message.textEntities?.entities ?? [])
         }
@@ -457,7 +457,19 @@ private final class ChatExportRun {
 
     private func buildMedia(_ message: Message, colorIndex: Int) -> [ExportMediaRender] {
         var result: [ExportMediaRender] = []
-        for (index, media) in message.media.enumerated() {
+        var allMedia: [Media] = message.media
+        if let richText = message.richText {
+            let page = richText.fullInstantPage ?? richText.instantPage
+            var existingIds = Set(allMedia.compactMap(\.id))
+            let richMedia = page.media.sorted { lhs, rhs in
+                if lhs.key.namespace != rhs.key.namespace { return lhs.key.namespace < rhs.key.namespace }
+                return lhs.key.id < rhs.key.id
+            }
+            for (mediaId, item) in richMedia where existingIds.insert(mediaId).inserted {
+                allMedia.append(item._asMedia())
+            }
+        }
+        for (index, media) in allMedia.enumerated() {
             if media is TelegramMediaAction {
                 continue
             }
@@ -839,7 +851,7 @@ private final class ChatExportRun {
             object["edited"] = true
         }
         if let richText = message.richText {
-            object["text"] = richText.instantPage.plainText
+            object["text"] = ChatExportHtmlWriter.plainText(for: richText.fullInstantPage ?? richText.instantPage)
         } else {
             object["text"] = message.text
             let entities = message.textEntities?.entities ?? []

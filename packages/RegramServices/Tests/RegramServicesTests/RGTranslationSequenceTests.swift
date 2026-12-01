@@ -178,4 +178,22 @@ final class RGTranslationSequenceTests: XCTestCase {
         task.dispose()
         XCTAssertEqual(cancelled, 1)
     }
+
+    func testRequestLimiterCancelledWaiterDoesNotLeakPermit() {
+        let limiter = RGTranslateRequestLimiter(limit: 1)
+        var started: [Int] = []
+        let firstToken = limiter.acquire { started.append(1); return true }
+        XCTAssertNil(firstToken)
+        let secondToken = limiter.acquire { started.append(2); return false }
+        XCTAssertNotNil(secondToken)
+        let thirdToken = limiter.acquire { started.append(3); return true }
+        XCTAssertNotNil(thirdToken)
+        limiter.release()
+        XCTAssertEqual(started, [1, 2, 3])
+        limiter.release()
+        let fourthToken = limiter.acquire { started.append(4); return true }
+        XCTAssertNil(fourthToken)
+        XCTAssertEqual(started, [1, 2, 3, 4])
+        limiter.release()
+    }
 }

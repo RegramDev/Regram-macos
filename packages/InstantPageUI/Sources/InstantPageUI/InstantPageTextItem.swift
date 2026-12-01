@@ -442,7 +442,7 @@ public final class InstantPageTextItem: InstantPageItem {
         self.drawInTile(context: context, backingScaleFactor: nil)
     }
 
-    public func drawInTile(context: CGContext, backingScaleFactor: CGFloat?) {
+    public func drawInTile(context: CGContext, backingScaleFactor: CGFloat?, selectionColor: NSColor? = nil) {
         context.saveGState()
         context.textMatrix = CGAffineTransform(scaleX: 1.0, y: -1.0)
         context.translateBy(x: self.frame.minX, y: self.frame.minY)
@@ -500,7 +500,7 @@ public final class InstantPageTextItem: InstantPageItem {
                 }
                 context.restoreGState()
             }
-            context.setFillColor(theme.colors.selectText.cgColor)
+            context.setFillColor((selectionColor ?? theme.colors.selectText).cgColor)
             context.fill(line.selectRect)
 
             let clipsSpoilers = !line.spoilerItems.isEmpty && !self.isSpoilerRevealed

@@ -203,6 +203,9 @@ private final class MediaPlayerContext {
     deinit {
         assert(self.queue.isCurrent())
         
+        if case let .seeking(_, _, _, disposable, _, _) = self.state {
+            disposable.dispose()
+        }
         self.tickTimer?.invalidate()
     }
 
@@ -240,6 +243,7 @@ private final class MediaPlayerContext {
                 self.state = .seeking(frameSource: previousFrameSource, timestamp: previousTimestamp, seekState: seekStateValue, disposable: previousDisposable, action: action, enableSound: self.enableSound)
                 return
             } else {
+                previousDisposable.dispose()
                 seekState = seekStateValue
             }
         }
@@ -505,12 +509,13 @@ private final class MediaPlayerContext {
         var loadedState: MediaPlayerLoadedState?
         switch self.state {
         case .empty:
-            break
+            self.enableSound = !self.enableSound
         case let .playing(currentLoadedState):
             loadedState = currentLoadedState
         case let .paused(currentLoadedState):
             loadedState = currentLoadedState
-        case let .seeking(_, timestamp, _, _, action, _):
+        case let .seeking(_, timestamp, _, disposable, action, _):
+            disposable.dispose()
             self.state = .empty
             self.enableSound = !self.enableSound
             self.seek(timestamp: timestamp, action: action)
@@ -545,8 +550,9 @@ private final class MediaPlayerContext {
                 loadedState = currentLoadedState
             case let .paused(currentLoadedState):
                 loadedState = currentLoadedState
-            case let .seeking(_, timestamp, _, _, action, _):
+            case let .seeking(_, timestamp, _, disposable, action, _):
                 if self.enableSound {
+                    disposable.dispose()
                     self.state = .empty
                     self.enableSound = false
                     self.seek(timestamp: timestamp, action: action)

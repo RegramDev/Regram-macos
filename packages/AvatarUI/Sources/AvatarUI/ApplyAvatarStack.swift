@@ -40,13 +40,25 @@ public func applyAvatarStack(_ peers: [Avatar], current: inout [Avatar], avatars
         }
     }
     for updated in updated {
-        let control = avatars[updated.0]
+        let oldControl = avatars[updated.0]
+        let oldOrigin = oldControl.frame.origin
+        let control = makeControl(updated.1)
         control.updateLayout(size: photoSize, isClipped: updated.0 != 0, animated: animated)
+        control.userInteractionEnabled = false
+        control.setFrameSize(photoSize)
         let updatedPoint = NSMakePoint(CGFloat(updated.0) * (photoSize.width - 20), 0)
-        if animated {
-            control.layer?.animatePosition(from: control.frame.origin - updatedPoint, to: .zero, duration: duration, timingFunction: timingFunction, additive: true)
-        }
         control.setFrameOrigin(updatedPoint)
+        if let subviewIndex = avatarsContainer.subviews.firstIndex(of: oldControl) {
+            oldControl.removeFromSuperview()
+            avatarsContainer.subviews.insert(control, at: min(subviewIndex, avatarsContainer.subviews.count))
+        } else {
+            oldControl.removeFromSuperview()
+            avatarsContainer.subviews.insert(control, at: min(updated.0, avatarsContainer.subviews.count))
+        }
+        avatars[updated.0] = control
+        if animated && oldOrigin != updatedPoint {
+            control.layer?.animatePosition(from: oldOrigin - updatedPoint, to: .zero, duration: duration, timingFunction: timingFunction, additive: true)
+        }
     }
     var index: CGFloat = 10
     for control in avatarsContainer.subviews.compactMap({ $0 as? AvatarContentView }) {

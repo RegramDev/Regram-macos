@@ -223,7 +223,7 @@ public final class RichTextEditorView: NSView {
     /// The editor cannot do this itself — it cannot see the app's libprisma wrapper (`CodeSyntax`).
     public func registerSyntaxHighlighter(
         _ provider: ((_ language: String, _ text: String,
-                      _ completion: @escaping ([RichTextSyntaxToken]) -> Void) -> Void)?
+                      _ completion: @escaping ([RichTextSyntaxToken]?) -> Void) -> Void)?
     ) {
         canvas.syntaxHighlighter = provider
         canvas.scheduleSyntaxHighlightPass()

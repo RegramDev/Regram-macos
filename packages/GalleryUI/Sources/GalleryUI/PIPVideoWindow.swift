@@ -373,7 +373,7 @@ public func pausepip() {
 }
 
 public func playPipIfNeeded() {
-    if let window = window as? ModernPictureInPictureVideoWindow, window.forcePaused, window.control.isPlaying()  {
+    if let window = window as? ModernPictureInPictureVideoWindow, window.forcePaused, !window.control.isPlaying() {
         window.control.play()
         window.forcePaused = false
     }

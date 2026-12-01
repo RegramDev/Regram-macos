@@ -1,13 +1,20 @@
 import XCTest
 import AppKit
+import RegramCore
 @testable import RegramServices
 
 final class RegramBrandingAssetsTests: XCTestCase {
     func testBundledSourceArtworkAndAdditionalFontCatalogHaveExactChoices() {
-        XCTAssertEqual(RegramBranding.icons.count, 15)
-        XCTAssertEqual(RegramBranding.defaultIcon, "RGCatOrange")
-        XCTAssertEqual(RegramBranding.titleKey(RegramBranding.defaultIcon), "AppIcon.Name.orangeTabby")
+        XCTAssertEqual(RegramBranding.icons.count, 28)
+        XCTAssertEqual(RegramBranding.defaultIcon, "RGCatFluffyMint")
+        XCTAssertEqual(RegramBranding.titleKey(RegramBranding.defaultIcon), "AppIcon.Name.fluffyGingerMint")
         XCTAssertEqual(RegramBranding.titleKey(RegramBranding.telegramIconName), "AppIcon.Name.telegram")
+        for name in RegramBranding.icons {
+            let key = RegramBranding.titleKey(name)
+            for language in ["en", "zh-Hans", "zh-Hant"] {
+                XCTAssertNotEqual(regramLocalizedString(key, languageCode: language), key, "\(name) \(language)")
+            }
+        }
         for name in RegramBranding.icons where name != RegramBranding.telegramIconName {
             XCTAssertNotNil(RegramBranding.image(name, dark: false), name)
             XCTAssertNotNil(RegramBranding.image(name, dark: true), name)
@@ -19,7 +26,36 @@ final class RegramBrandingAssetsTests: XCTestCase {
     }
 
     func testNativeApplicationIconsHavePaddingMaskAndAllDockRepresentations() throws {
-        XCTAssertEqual(RegramBranding.icons, ["RGCatOrange", "RGCatCalico", "RGCatSiamese", "RGCatTuxedo", "RGConversation", "RGAzure", "RGIris", "RGMint", "RGGathering", "RGAmber", "RGNebula", "RGJade", "RGSilver", "RGClassic", "AppIcon"])
+        XCTAssertEqual(RegramBranding.icons, [
+            "RGCatFluffyMint",
+            "RGCatFluffySky",
+            "RGCatFluffyNight",
+            "RGCatSitOrange",
+            "RGCatSitSilver",
+            "RGCatSitBlack",
+            "RGCatSitCalico",
+            "RGCatSitMidnight",
+            "RGCatLoafCalico",
+            "RGCatLoafSiamese",
+            "RGCatLoafWhite",
+            "RGCatLoafOrange",
+            "RGCatLoafBlack",
+            "RGCatOrange",
+            "RGCatCalico",
+            "RGCatSiamese",
+            "RGCatTuxedo",
+            "RGConversation",
+            "RGAzure",
+            "RGIris",
+            "RGMint",
+            "RGGathering",
+            "RGAmber",
+            "RGNebula",
+            "RGJade",
+            "RGSilver",
+            "RGClassic",
+            "AppIcon"
+        ])
         for dark in [false, true] {
             var renderedChoices = Set<Data>()
             for name in RegramBranding.icons where name != RegramBranding.telegramIconName {
@@ -39,8 +75,16 @@ final class RegramBrandingAssetsTests: XCTestCase {
                 XCTAssertGreaterThan(alpha(64, 64), 250, name)
                 renderedChoices.insert(pixels)
             }
-            XCTAssertEqual(renderedChoices.count, 14)
+            XCTAssertEqual(renderedChoices.count, 27)
+        }
+        for name in RegramBranding.icons where name.hasPrefix("RGCat") {
+            let light = try XCTUnwrap(RegramBranding.image(name, dark: false)?.tiffRepresentation)
+            let dark = try XCTUnwrap(RegramBranding.image(name, dark: true)?.tiffRepresentation)
+            XCTAssertNotEqual(light, dark, name)
         }
         XCTAssertNil(RegramBranding.applicationIcon("Default.icns", dark: false))
+        let first = try XCTUnwrap(RegramBranding.renderedIcon(RegramBranding.defaultIcon, dark: false, pixelSize: 128))
+        let second = try XCTUnwrap(RegramBranding.renderedIcon(RegramBranding.defaultIcon, dark: false, pixelSize: 128))
+        XCTAssertTrue(first === second)
     }
 }

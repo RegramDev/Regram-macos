@@ -1,4 +1,5 @@
 import Cocoa
+import RegramCore
 
 import TGUIKit
 import TelegramCore
@@ -51,7 +52,7 @@ public class ChatVoiceRowItem: ChatMediaItem {
         self.parameters = parameters
         
         
-        let canTranscribe = canTranscribeMessage(object.message!, context: context)
+        let canTranscribe = canTranscribeMessage(object.message!, context: context, cachedData: chatInteraction.presentation.cachedData)
 
         if canTranscribe, let message = object.message {
             var pending: Bool
@@ -101,7 +102,7 @@ public class ChatVoiceRowItem: ChatMediaItem {
                     let caption: NSAttributedString = .initialize(string: transcribed, color: transcribtedColor, font: .normal(theme.fontSize))
 
                     textLayout = FoldingTextLayout.make(caption, context: context, revealed: Set(), takeLayout: { attr in
-                        let layout = TextViewLayout(attr, alignment: .left, selectText: theme.chat.selectText(isIncoming, object.renderType == .bubble), strokeLinks: object.renderType == .bubble, alwaysStaticItems: true, disableTooltips: false, mayItems: !message.isCopyProtected(cachedData: chatInteraction.presentation.cachedData))
+                        let layout = TextViewLayout(attr, alignment: .left, selectText: theme.chat.selectText(isIncoming, object.renderType == .bubble), strokeLinks: object.renderType == .bubble, alwaysStaticItems: true, disableTooltips: false, mayItems: regramCanCopyMessageText(message, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData))
                         restrictCopying(layout.interactions, message: message, layout: layout, chatInteraction: chatInteraction)
                         return layout
                     })
@@ -115,7 +116,8 @@ public class ChatVoiceRowItem: ChatMediaItem {
                 parameters.transcribeData = .init(state: .state(.collapsed(true)), text: nil, isPending: false, fontColor: transcribtedColor, backgroundColor: bgColor)
             } else {
                 let locked: Bool
-                if let cooldown = context.audioTranscriptionTrial.cooldownUntilTime, cooldown > Int32(Date().timeIntervalSince1970) {
+                let regramSettings = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())
+                if !regramCanTranscribe(message, settings: regramSettings, cachedData: chatInteraction.presentation.cachedData), let cooldown = context.audioTranscriptionTrial.cooldownUntilTime, cooldown > Int32(Date().timeIntervalSince1970) {
                     locked = true
                 } else {
                     locked = false
@@ -161,7 +163,7 @@ public class ChatVoiceRowItem: ChatMediaItem {
         if let parameters = parameters as? ChatMediaVoiceLayoutParameters {
             parameters.durationLayout.measure(width: width - 50)
             
-            let canTranscribe = canTranscribeMessage(message!, context: context)
+            let canTranscribe = canTranscribeMessage(message!, context: context, cachedData: chatInteraction.presentation.cachedData)
 
             
             let maxVoiceWidth:CGFloat = min(min(250, blockWidth), width - 50 - (canTranscribe ? 35 : 0))

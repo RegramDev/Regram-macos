@@ -216,26 +216,23 @@ extension DocumentCanvasView: NSTextInputClient {
             breakUndoCoalescing()
         }
         let composition = inputComposition!
-        replaceInputComposition(with: text, range: range)
         if text.isEmpty {
-            if composition.anchor == composition.head && range == composition.range {
-                inputComposition = nil
-                composition.undoManager?.removeAllActions(withTarget: composition.undoTarget)
-                setModelBlocks(composition.blocks, width: effectiveWidth)
-                anchor = composition.anchor
-                head = composition.head
-                pendingFormatToggles = composition.pendingFormat
-            } else {
-                unmarkText()
+            if range == composition.range {
+                cancelMarkedText()
+                return
             }
-        } else {
-            let length = (text as NSString).length
-            let start = max(0, head - length)
-            inputComposition?.range = NSRange(location: start, length: length)
-            let relative = selectedRange.location == NSNotFound ? length : min(max(0, selectedRange.location), length)
-            anchor = start + relative
-            head = anchor + min(max(0, selectedRange.length), length - relative)
+            replaceInputComposition(with: text, range: range)
+            unmarkText()
+            refreshInputComposition()
+            return
         }
+        replaceInputComposition(with: text, range: range)
+        let length = (text as NSString).length
+        let start = max(0, head - length)
+        inputComposition?.range = NSRange(location: start, length: length)
+        let relative = selectedRange.location == NSNotFound ? length : min(max(0, selectedRange.location), length)
+        anchor = start + relative
+        head = anchor + min(max(0, selectedRange.length), length - relative)
         refreshInputComposition()
     }
 

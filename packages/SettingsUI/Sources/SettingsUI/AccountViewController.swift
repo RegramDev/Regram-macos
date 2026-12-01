@@ -1,5 +1,6 @@
 import RegramCore
 import RegramSignals
+import RegramServices
 import Cocoa
 import AppAnalytics
 import TGUIKit
@@ -170,7 +171,7 @@ private enum AccountInfoEntry<Context: AccountContextProtocol> : TableItemListNo
     case proxy(index: Int, viewType: GeneralViewType, status: String?)
     case stories(index: Int, viewType: GeneralViewType)
     case attach(index: Int, AttachMenuBot, viewType: GeneralViewType)
-    case regram(index: Int, viewType: GeneralViewType)
+    case regram(index: Int, viewType: GeneralViewType, icon: String)
     case savedMessages(index: Int, viewType: GeneralViewType)
     case bookmarks(index: Int, viewType: GeneralViewType)
     case general(index: Int, viewType: GeneralViewType)
@@ -289,7 +290,7 @@ private enum AccountInfoEntry<Context: AccountContextProtocol> : TableItemListNo
             return index
         case let .attach(index, _, _):
             return index
-        case let .regram(index, _):
+        case let .regram(index, _, _):
             return index
         case let .savedMessages(index, _), let .bookmarks(index, _):
             return index
@@ -396,7 +397,7 @@ private enum AccountInfoEntry<Context: AccountContextProtocol> : TableItemListNo
             return GeneralInteractedRowItem(initialSize, stableId: stableId, name: strings().accountSettingsAddAccount, nameStyle: ControlStyle(font: .normal(.title), foregroundColor: theme.colors.accentIcon), type: .none, viewType: viewType, action: {
                 arguments.addAccount(accounts)
             }, thumb: GeneralThumbAdditional(thumb: theme.icons.account_add_account, textInset: 35, thumbInset: 0), inset:NSEdgeInsets(left: 12, right: 12), customTheme: .initialize(theme, background: .clear))
-        case let .regram(_, viewType):
+        case let .regram(_, viewType, _):
             return GeneralInteractedRowItem(initialSize, stableId: stableId, name: "Reza Pro", icon: FeatureNavigationHooks.shared.regramSettingsIcon() ?? theme.icons.settingsGeneral, type: .next, viewType: viewType, action: {
                 if let controller = FeatureNavigationHooks.shared.makeRegramController(arguments.context, nil) {
                     arguments.presentController(controller, true)
@@ -712,7 +713,7 @@ private func accountInfoEntries<Context: AccountContextProtocol>(peerView:PeerVi
     }
     entries.append(.whiteSpace(index: index, height: 10))
     index += 1
-    entries.append(.regram(index: index, viewType: .singleItem))
+    entries.append(.regram(index: index, viewType: .singleItem, icon: RegramBranding.selectedIcon))
     index += 1
     entries.append(.general(index: index, viewType: .singleItem))
     index += 1
@@ -1275,7 +1276,7 @@ open class AccountViewController<Context: AccountContextProtocol> : TelegramGene
         } |> distinctUntilChanged
 
         let settingsQueue = Queue(name: "settings.account-list", qos: .userInitiated)
-        let apply = combineLatest(queue: settingsQueue, context.account.viewTracker.peerView(context.account.peerId), context.sharedContext.activeAccountsWithInfo, combineLatest(appearanceSignal, regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["hidePhoneInSettings", "messageBookmarksEnabled", "features.hideTabBarPermissionWarnings"])) |> map { appearance, _ in appearance }, settings.get(), appUpdateState, hasFilters.get(), sessionsCount, SettingsHooks.shared.authorizationStatus(context), twoStep, storyStats, acceptBots.get(), starsBalance, context.tonContext.state, walletBalance) |> map { peerView, accounts, appearance, settings, appUpdateState, hasFilters, sessionsCount, unAuthStatus, twoStepConfiguration, storyStats, attachMenuBots, stars, ton, walletBalance -> TableUpdateTransition in
+        let apply = combineLatest(queue: settingsQueue, context.account.viewTracker.peerView(context.account.peerId), context.sharedContext.activeAccountsWithInfo, combineLatest(appearanceSignal, regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["hidePhoneInSettings", "messageBookmarksEnabled", "features.hideTabBarPermissionWarnings"]), RegramBranding.selection) |> map { appearance, _, _ in appearance }, settings.get(), appUpdateState, hasFilters.get(), sessionsCount, SettingsHooks.shared.authorizationStatus(context), twoStep, storyStats, acceptBots.get(), starsBalance, context.tonContext.state, walletBalance) |> map { peerView, accounts, appearance, settings, appUpdateState, hasFilters, sessionsCount, unAuthStatus, twoStepConfiguration, storyStats, attachMenuBots, stars, ton, walletBalance -> TableUpdateTransition in
             let entries = accountInfoEntries(peerView: peerView, context: context, accounts: accounts.accounts, language: appearance.language, privacySettings: settings.0, webSessions: settings.1, proxySettings: settings.2, passportVisible: settings.3.0, appUpdateState: appUpdateState, hasFilters: hasFilters, sessionsCount: sessionsCount, unAuthStatus: unAuthStatus, has2fa: settings.3.1, twoStepConfiguration: twoStepConfiguration, storyStats: storyStats, attachMenuBots: attachMenuBots, stars: stars, ton: ton, walletBalance: walletBalance).map {AppearanceWrapperEntry(entry: $0, appearance: appearance)}
             var size = atomicSize.modify {$0}
             size.width = max(size.width, 280)

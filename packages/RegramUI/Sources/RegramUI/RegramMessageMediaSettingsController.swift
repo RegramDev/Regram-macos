@@ -293,6 +293,7 @@ private func regramMessageMediaController(context: any AccountContextProtocol, c
     let focus = focus.map { value -> String in
         if value == "startupFolder" { return "features.chatListStartupFolderMode" }
         if RegramSetting.byKey[value] == nil, RegramSetting.byKey["features." + value] != nil { return "features." + value }
+        if RegramSetting.byKey[value] == nil, RegramSetting.byKey["native." + value] != nil { return "native." + value }
         return value
     }
     let focusTab = focus.flatMap { target in tabs.first(where: { tab in regramParityRows(tab).contains(where: { $0.controlKey == target }) }) }

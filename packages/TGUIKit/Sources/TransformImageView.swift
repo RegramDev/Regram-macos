@@ -164,15 +164,16 @@ final class TransformImageRenderer {
     func setSignal(_ signal: Signal<ImageDataTransformation, NoError>, clearInstantly: Bool, animate: Bool, synchronousLoad: Bool, cacheImage: @escaping (TransformImageResult) -> Void, isProtected: Bool, alreadyRendered: TransformImageArguments?) {
         let version = invalidateSignal()
         guard version == signalVersion else { return }
-        if clearInstantly {
-            self.updateImage(nil)
-        }
-        guard version == signalVersion else { return }
 
         if isFullyLoaded && !ignoreFullyLoad {
             isFullyLoaded = false
             return
         }
+
+        if clearInstantly {
+            self.updateImage(nil)
+        }
+        guard version == signalVersion else { return }
 
         var combine = combineLatest(signal, argumentsPromise.get())
 
@@ -203,7 +204,9 @@ final class TransformImageRenderer {
             let animateFirst = self.image == nil && self.animatesAlphaOnFirstTransition
             let animateContents = !self.first && animate
             self.first = false
-            self.updateImage(result.image, sampleBuffer: result.sampleBuffer, trackDisplay: false)
+            if result.image != nil || clearInstantly {
+                self.updateImage(result.image, sampleBuffer: result.sampleBuffer, trackDisplay: false)
+            }
             guard version == self.signalVersion else { return }
             if animateFirst {
                 host.transformImageHostLayer?.animateAlpha(from: 0, to: 1, duration: 0.2)

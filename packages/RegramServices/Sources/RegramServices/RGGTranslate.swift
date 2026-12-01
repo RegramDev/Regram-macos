@@ -27,23 +27,23 @@ private let rgTranslateQueryAllowedCharacters: CharacterSet = {
 let rgTranslateMaxChunkLength: Int = 1200
 
 
-private final class RGTranslateRequestLimiter {
+final class RGTranslateRequestLimiter {
     private let lock = NSLock()
     private let limit: Int
     private var running = 0
     private var nextToken: UInt64 = 0
-    private var waiting: [(token: UInt64, start: () -> Void)] = []
+    private var waiting: [(token: UInt64, start: () -> Bool)] = []
 
     init(limit: Int) {
         self.limit = limit
     }
 
-    func acquire(_ start: @escaping () -> Void) -> UInt64? {
+    func acquire(_ start: @escaping () -> Bool) -> UInt64? {
         lock.lock()
         if running < limit {
             running += 1
             lock.unlock()
-            start()
+            if !start() { release() }
             return nil
         }
         nextToken &+= 1
@@ -53,21 +53,26 @@ private final class RGTranslateRequestLimiter {
         return token
     }
 
-    func cancel(_ token: UInt64) {
+    @discardableResult
+    func cancel(_ token: UInt64) -> Bool {
         lock.lock()
-        waiting.removeAll { $0.token == token }
-        lock.unlock()
+        defer { lock.unlock() }
+        guard let index = waiting.firstIndex(where: { $0.token == token }) else { return false }
+        waiting.remove(at: index)
+        return true
     }
 
     func release() {
-        lock.lock()
-        if waiting.isEmpty {
-            running -= 1
-            lock.unlock()
-        } else {
+        while true {
+            lock.lock()
+            if waiting.isEmpty {
+                running = max(0, running - 1)
+                lock.unlock()
+                return
+            }
             let next = waiting.removeFirst()
             lock.unlock()
-            next.start()
+            if next.start() { return }
         }
     }
 }
@@ -76,13 +81,18 @@ private let rgTranslateRequestLimiter = RGTranslateRequestLimiter(limit: 10)
 
 func rgTranslatePerform(_ request: URLRequest) -> Signal<Data, TranslateFetchError> {
     return Signal { subscriber in
-        let completed: Atomic<Bool> = Atomic(value: false)
-        let started: Atomic<Bool> = Atomic(value: false)
+        let stateLock = NSLock()
+        var started = false
+        var cancelled = false
+        var released = false
         var request = request
         request.timeoutInterval = min(request.timeoutInterval, 20)
         let downloadTask: URLSessionDataTask = rgTranslateSession.dataTask(with: request, completionHandler: { data, response, _ in
-            let _ = completed.swap(true)
-            rgTranslateRequestLimiter.release()
+            stateLock.lock()
+            let shouldRelease = started && !released
+            released = true
+            stateLock.unlock()
+            if shouldRelease { rgTranslateRequestLimiter.release() }
             guard let response: HTTPURLResponse = response as? HTTPURLResponse, (200 ..< 300).contains(response.statusCode), let data: Data = data else {
                 subscriber.putError(.network)
                 return
@@ -91,17 +101,26 @@ func rgTranslatePerform(_ request: URLRequest) -> Signal<Data, TranslateFetchErr
             subscriber.putCompletion()
         })
         let token = rgTranslateRequestLimiter.acquire {
-            let _ = started.swap(true)
+            stateLock.lock()
+            if cancelled {
+                stateLock.unlock()
+                return false
+            }
+            started = true
+            stateLock.unlock()
             downloadTask.resume()
+            return true
         }
 
         return ActionDisposable {
-            if let token, !started.with({ $0 }) {
-                rgTranslateRequestLimiter.cancel(token)
-                if !started.with({ $0 }) { return }
-            }
-            if !completed.with({ $0 }) {
+            stateLock.lock()
+            cancelled = true
+            let wasStarted = started
+            stateLock.unlock()
+            if wasStarted {
                 downloadTask.cancel()
+            } else if let token {
+                rgTranslateRequestLimiter.cancel(token)
             }
         }
     }

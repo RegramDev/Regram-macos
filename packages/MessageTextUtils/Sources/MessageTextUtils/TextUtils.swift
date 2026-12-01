@@ -317,19 +317,35 @@ public func chatListText(account:Account, for message:Message?, messagesCount: I
         }
     }
 
-    if let message = message {
-    
-        
-           
-        
+    if var message = message {
         if message.text.isEmpty, message.media.isEmpty, let rich = message.attributes.compactMap({ $0 as? RichTextMessageAttribute }).first {
-            let preview = instantPagePreview(rich.instantPage)
+            let page = rich.fullInstantPage ?? rich.instantPage
+            let preview = instantPagePreview(page)
             if !preview.text.isEmpty {
+                let peer = coreMessageMainPeer(message)
                 let attr = NSMutableAttributedString()
+                if !isReplied {
+                    if folder, let peer = peer {
+                        _ = attr.append(string: peer.displayTitle + "\r", color: theme.chatList.peerTextColor, font: .normal(.text))
+                    }
+                    if let author = message.author as? TelegramChannel, let peer = peer, peer.isGroup || peer.isSupergroup, applyUserName {
+                        var peerText: String = (!message.flags.contains(.Incoming) ? "\(strings().chatListYou)" : author.displayTitle)
+                        peerText += (folder ? ": " : "\r")
+                        _ = attr.append(string: peerText, color: theme.chatList.peerTextColor, font: .normal(.text))
+                    } else if let author = message.author as? TelegramUser, let peer = peer, peer as? TelegramUser == nil, !peer.isChannel, applyUserName {
+                        var peerText: String = (author.id == account.peerId ? "\(strings().chatListYou)" : author.displayTitle)
+                        peerText += (folder ? ": " : "\r")
+                        _ = attr.append(string: peerText, color: theme.chatList.peerTextColor, font: .normal(.text))
+                    }
+                }
+                let offset = attr.length
                 _ = attr.append(string: preview.text, color: theme.chatList.grayTextColor, font: .normal(.text))
-                InlineStickerItem.apply(to: attr, associatedMedia: message.associatedMedia, entities: preview.entities, isPremium: isPremium, ignoreSpoiler: true)
+                InlineStickerItem.apply(to: attr, associatedMedia: message.associatedMedia, entities: preview.entities, isPremium: isPremium, ignoreSpoiler: true, offset: offset)
                 attr.setSelected(color: theme.colors.underSelectedColor, range: attr.range)
                 return attr
+            }
+            if let firstMedia = page.media.values.first?._asMedia() {
+                message = message.withUpdatedMedia([firstMedia])
             }
         }
 

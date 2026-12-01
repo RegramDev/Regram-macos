@@ -164,7 +164,7 @@ public func chatHistoryViewForLocation(_ location: ChatHistoryLocation, context:
         switch mode {
         case .history, .thread, .pinned, .customChatContents, .preview:
             if let tag = tag {
-                signal = account.viewTracker.aroundMessageHistoryViewForLocation(chatLocationInput, index: .upperBound, anchorIndex: .upperBound, count: count, ignoreRelatedChats: ignoreRelatedChats, fixedCombinedReadStates: nil, tag: tag, orderStatistics: orderStatistics)
+                signal = account.viewTracker.aroundMessageHistoryViewForLocation(chatLocationInput, index: .upperBound, anchorIndex: .upperBound, count: count, ignoreRelatedChats: ignoreRelatedChats, fixedCombinedReadStates: nil, tag: tag, orderStatistics: orderStatistics, additionalData: additionalData)
             } else {
                 signal = account.viewTracker.aroundMessageOfInterestHistoryViewForLocation(chatLocationInput, count: count, tag: tag, orderStatistics: orderStatistics, additionalData: additionalData)
             }
@@ -181,11 +181,18 @@ public func chatHistoryViewForLocation(_ location: ChatHistoryLocation, context:
             isPeerHiddenByCollapsedCommunity = .single(false)
         }
 
-        return combineLatest(signal, isPeerHiddenByCollapsedCommunity) |> map { viewData, isPeerHiddenByCollapsedCommunity -> ChatHistoryViewUpdate in
+        let scheduledAutodownloadSettings: Signal<AutomaticMediaDownloadSettings?, NoError>
+        if case .scheduled = mode {
+            scheduledAutodownloadSettings = automaticDownloadSettings(postbox: account.postbox) |> map(Optional.init)
+        } else {
+            scheduledAutodownloadSettings = .single(nil)
+        }
+
+        return combineLatest(signal, isPeerHiddenByCollapsedCommunity, scheduledAutodownloadSettings) |> map { viewData, isPeerHiddenByCollapsedCommunity, scheduledAutodownload -> ChatHistoryViewUpdate in
             let (view, updateType, initialData) = viewData
             let effectiveIsAddedToChatList = view.isAddedToChatList || isPeerHiddenByCollapsedCommunity
             let (cachedData, cachedDataMessages, readStateData, limitsConfiguration, autoplayMedia, autodownloadSettings) = extractAdditionalData(view: view, chatLocation: _chatLocation)
-            let combinedInitialData = ChatHistoryCombinedInitialData(initialData: initialData, buttonKeyboardMessage: view.topTaggedMessages.first, cachedData: cachedData, cachedDataMessages: cachedDataMessages, readStateData: readStateData, limitsConfiguration: limitsConfiguration, autoplayMedia: autoplayMedia, autodownloadSettings: autodownloadSettings)
+            let combinedInitialData = ChatHistoryCombinedInitialData(initialData: initialData, buttonKeyboardMessage: view.topTaggedMessages.first, cachedData: cachedData, cachedDataMessages: cachedDataMessages, readStateData: readStateData, limitsConfiguration: limitsConfiguration, autoplayMedia: autoplayMedia, autodownloadSettings: scheduledAutodownload ?? autodownloadSettings)
 
             
             if preloaded {

@@ -5,7 +5,8 @@ class MMMenuItem: NSMenuItem {
     override var title: String {
         get {
             if let identifier = identifier?.rawValue {
-                return _NSLocalizedString("\(identifier).title").replacingOccurrences(of: "Telegram", with: "Regram")
+                let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Reza"
+                return _NSLocalizedString("\(identifier).title").replacingOccurrences(of: "Telegram", with: appName)
             }
             return super.title
         }
@@ -21,7 +22,8 @@ class MMMenu : NSMenu {
        
         get {
             if let identifier = identifier?.rawValue {
-                return _NSLocalizedString("\(identifier).title").replacingOccurrences(of: "Telegram", with: "Regram")
+                let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Reza"
+                return _NSLocalizedString("\(identifier).title").replacingOccurrences(of: "Telegram", with: appName)
             }
             return super.title
         }

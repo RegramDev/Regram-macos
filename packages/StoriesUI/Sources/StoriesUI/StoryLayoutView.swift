@@ -517,6 +517,7 @@ class StoryUnsupportedView : StoryLayoutView {
 class StoryImageView : StoryLayoutView {
     private let imageView = TransformImageView()
     private let awaitingDisposable = MetaDisposable()
+    private var mediaDimensions: NSSize = .zero
     required init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         magnifyView = .init(imageView, contentSize: frameRect.size)
@@ -549,47 +550,53 @@ class StoryImageView : StoryLayoutView {
         
         
         let size = frame.size
+        let scale = backingScaleFactor
         var dimensions: NSSize = size
                 
         if let image = media as? TelegramMediaImage {
-            dimensions = image.representations.first?.dimensions.size ?? dimensions
+            dimensions = largestImageRepresentation(image.representations)?.dimensions.size ?? dimensions
         } else if let file = media as? TelegramMediaFile {
             dimensions = file.dimensions?.size ?? dimensions
         }
+        self.mediaDimensions = dimensions
         
         let arguments = TransformImageArguments(corners: ImageCorners(), imageSize: dimensions.aspectFilled(size), boundingSize: size, intrinsicInsets: NSEdgeInsets(), resizeMode: .none)
 
         var resource: TelegramMediaResource? = nil
         if let image = media as? TelegramMediaImage  {
             let reference = ImageMediaReference.story(peer: peerReference, id: story.id, media: image)
-            updateImageSignal = chatMessagePhoto(account: context.account, imageReference: reference, toRepresentationSize: NSMakeSize(10000, 10000), scale: backingScaleFactor, synchronousLoad: false, autoFetchFullSize: true)
-            resource = image.representations.last?.resource
+            updateImageSignal = chatMessagePhoto(account: context.account, imageReference: reference, toRepresentationSize: NSMakeSize(10000, 10000), scale: scale, synchronousLoad: false, autoFetchFullSize: true)
+            resource = (image.representationForDisplayAtSize(PixelDimensions(10000, 10000)) ?? largestImageRepresentation(image.representations))?.resource
         } else if let file = media as? TelegramMediaFile {
             let fileReference = FileMediaReference.story(peer: peerReference, id: story.id, media: file)
-            updateImageSignal = chatMessageVideo(account: context.account, fileReference: fileReference, scale: backingScaleFactor)
+            updateImageSignal = chatMessageVideo(account: context.account, fileReference: fileReference, scale: scale)
             resource = nil
         }
         
-        self.imageView.setSignal(signal: cachedMedia(media: media, arguments: arguments, scale: backingScaleFactor, positionFlags: nil), clearInstantly: false)
+        self.mediaStatus = nil
+        self.awaitingDisposable.set(nil)
+        self.imageView.setSignal(signal: cachedMedia(media: media, arguments: arguments, scale: scale, positionFlags: nil), clearInstantly: false)
 
-        self.awaitPlaying = !imageView.isFullyLoaded
+        self.awaitPlaying = false
         
         if let updateImageSignal = updateImageSignal, !self.imageView.isFullyLoaded {
             self.imageView.setSignal(updateImageSignal, animate: true, cacheImage: { [weak media, weak self] result in
                 if let media = media {
-                    cacheMedia(result, media: media, arguments: arguments, scale: System.backingScale, positionFlags: nil)
+                    cacheMedia(result, media: media, arguments: arguments, scale: scale, positionFlags: nil)
                 }
                 if result.image != nil {
                     self?.ready.set(true)
                 }
-                self?.awaitPlaying = !result.highQuality
+                if result.highQuality {
+                    self?.mediaStatus = .Local
+                }
             }, isProtected: story.isForwardingDisabled && peerId != context.peerId)
         } else {
             self.ready.set(true)
         }
         self.imageView.set(arguments: arguments)
         
-        if let resource = resource {
+        if let resource = resource, !self.imageView.isFullyLoaded {
             let signal = context.account.postbox.mediaBox.resourceStatus(resource, approximateSynchronousValue: true) |> deliverOnMainQueue
             awaitingDisposable.set(signal.start(next: { [weak self] status in
                 self?.mediaStatus = status
@@ -629,7 +636,13 @@ class StoryImageView : StoryLayoutView {
     
     override func updateLayout(size: NSSize, transition: ContainedViewLayoutTransition) {
         super.updateLayout(size: size, transition: transition)
+        magnifyView.contentSize = size
         transition.updateFrame(view: imageView, frame: size.bounds)
+        if size.width > 0 && size.height > 0 {
+            let dims = mediaDimensions.width > 0 && mediaDimensions.height > 0 ? mediaDimensions : size
+            let arguments = TransformImageArguments(corners: ImageCorners(), imageSize: dims.aspectFilled(size), boundingSize: size, intrinsicInsets: NSEdgeInsets(), resizeMode: .none)
+            imageView.set(arguments: arguments)
+        }
     }
 }
 

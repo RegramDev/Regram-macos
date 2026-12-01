@@ -58,6 +58,7 @@ public class ChatFileLayoutParameters : ChatMediaGalleryParameters {
         
 
         super.init(isWebpage: false, presentation: presentation, media: media, automaticDownload: automaticDownload, autoplayMedia: autoplayMedia, isRevealed: nil)
+        self.isProtected = isCopyProtected
         
     }
     public override func makeLabelsForWidth(_ width: CGFloat) -> CGFloat {

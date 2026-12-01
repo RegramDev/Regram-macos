@@ -179,6 +179,9 @@ final class UNUserNotificationsOld : UNUserNotifications, NSUserNotificationCent
     
 
     @objc func userNotificationCenter(_ center: NSUserNotificationCenter, didDismissAlert notification: NSUserNotification) {
+        guard !manager._lockedValue.passcodeLock else {
+            return
+        }
         if let userInfo = notification.userInfo, let timestamp = userInfo["timestamp"] as? Int32, let _ = userInfo["accountId"] as? Int64, let messageId = getNotificationMessageId(userInfo: userInfo, for: "reply") {
             
             bindings.applyMaxReadIndexInteractively(MessageIndex(id: messageId, timestamp: timestamp))
@@ -372,7 +375,7 @@ final class UNUserNotificationsNew : UNUserNotifications, UNUserNotificationCent
                         }
                     }
                 }
-                UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: Array(remove))
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Array(remove))
             })
         }
     }
