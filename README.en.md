@@ -1,53 +1,106 @@
 <div align="center">
-  <img src="Telegram-Mac/Regram.icon/Assets/Regram.png" alt="Regram" width="120" height="120">
-  <h1>Regram for macOS</h1>
-  <p>Based on Telegram's native macOS client, with more flexible messaging, translation, and appearance settings.</p>
+  <p><a href="README.md">简体中文</a> · <strong>English</strong></p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="Telegram-Mac/Regram.icon/Assets/Regram-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="Telegram-Mac/Regram.icon/Assets/Regram.png">
+    <img src="Telegram-Mac/Regram.icon/Assets/Regram.png" alt="Reza for macOS" width="128" height="128">
+  </picture>
+  <h1>Reza for macOS</h1>
+  <p>An unofficial native Swift / AppKit macOS client based on Telegram for macOS, with on-device ad filtering, multi-engine translation, privacy tools, and appearance customization.</p>
   <p>
-    <a href="README.md">简体中文</a> · <strong>English</strong>
+    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.2.0-283474"><img src="https://img.shields.io/badge/Release-13.2.0%20(283474)-007AFF?style=flat-square" alt="Release 13.2.0 (283474)"></a>
+    <img src="https://img.shields.io/badge/macOS-12.0%2B-34C759?style=flat-square" alt="macOS 12.0+">
+    <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%7C%20Intel-5856D6?style=flat-square" alt="Apple Silicon and Intel">
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-orange?style=flat-square" alt="GPL-2.0 License"></a>
   </p>
   <p>
-    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.2.0-283474">Download</a> ·
+    <a href="#downloads-and-installation">Downloads</a> ·
+    <a href="#features">Features</a> ·
     <a href="CHANGELOG.en.md">Changelog</a> ·
-    <a href="INSTALL.md">Build instructions</a> ·
+    <a href="INSTALL.md">Build guide</a> ·
     <a href="https://github.com/RegramDev/Regram-macos/issues">Report an issue</a> ·
     <a href="https://linux.do/">LINUX DO community</a>
   </p>
 </div>
 
-Regram is an unofficial client based on [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos). It uses the native Swift and AppKit interface and is maintained independently by Regram.
+---
+
+**Reza** (formerly **Regram**) is an independently maintained unofficial client built on [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) using native Swift and AppKit. It uses its own bundle identifier (`app.regram.macos`), isolated Keychain scope, and local data directory, so it can be installed alongside the official Telegram app without conflicts.
 
 ## Features
 
-- **Messages and history**: Customizable message menus and double-click actions, immediate resending and forwarding without attribution, bookmarks, tags, group aliases, and message searches by author or across shared groups.
-- **Translation and speech**: Choose a translation engine for individual messages, entire chats, outgoing messages, web pages, and images; use custom LLM translation and speech transcription.
-- **Privacy and filtering**: Keyword and regular expression filters, hidden users, filter rule imports, and local records of deleted and edited messages.
-- **Images and media**: Copy original images, paste high-quality images, inspect media information, and configure link previews.
-- **Appearance and navigation**: Nine Regram icons, a compact chat list, and adjustable bottom bar items and width.
-- **Settings and networking**: Settings search, backup and restore by category, DNS and proxy policies, and connection diagnostics.
-- **Show Off**: Local Premium appearance, phone number, rating, Stars, TON, and gift displays.
+### On-Device Ad Filtering (ReSieve)
 
-“Show Off” only affects on-device display and local simulation records. It does not change Telegram's server-side Premium benefits, real balances, or gift ownership. External translation, LLM, and speech services use the configuration for your selected provider.
+- **Offline semantic screening**: Bundles a precompiled Core ML model (ReSieve 1.4.0) accelerated by the Neural Engine on Apple silicon to filter Chinese ads locally in groups and channels, updating chat-list previews, pinned messages, replies, and rich-text messages.
+- **Review and corrections**: Channel and group profiles include **ReSieve Filter Records** to inspect filtered original text, correct misjudgements, or remove entries. Manage local samples alongside keyword and regex rules (with rule import) under **Message Filters**.
 
-## Downloads and updates
+### Privacy and Message Retention
 
-Reza 13.2.0 (283474) requires macOS 12.0 or later and provides separate packages:
+- **Ghost Mode**: Suppress online status, typing indicators, and story read receipts.
+- **Local history retention**: Anti-revoke (keep deleted messages with customizable markers, optional dimming, and bot exclusion), local edit history, and ignore auto-delete / self-destruct timers (including view-once media in cloud chats).
+- **Content controls**: Hide sponsored messages, hide specific users, and allow saving copy-protected content and downloading stories.
 
-| Mac | Package |
+### Translation and Speech Transcription
+
+- **Multiple translation engines**: Choose Telegram (with automatic fallback to Google), Google, Yandex, TranSmart, Apple System Translation, or custom OpenAI / Anthropic-compatible LLM endpoints, with parallel requests for faster multi-segment translation.
+- **End-to-end coverage**: Translate individual messages, full chats in real time, outgoing messages before sending, web pages, images (OCR), and rich-text messages, plus an optional quick-translate button.
+- **Speech transcription**: Supports Telegram default, Apple on-device speech recognition, and custom OpenAI-compatible STT providers with a transcription task queue.
+
+### Messaging and Productivity
+
+- **Customizable actions**: Configure message context menus and double-click actions; resend directly or forward without attribution; search messages by author or across shared groups; use message bookmarks, group aliases, and unlimited local pins.
+- **Input and typography**: Optional Pangu CJK/Latin spacing (on edit, send, or receive), rich-text message editing, unified Enter / ⌘Enter sending preferences, and folder selection after joining a chat.
+
+### Media and Link Previews
+
+- **Link preview repair**: Built-in rules for X / Twitter (`fixupx.com`), Instagram (`instagramfix.com`), TikTok, and Reddit, with custom host overrides merged with remote rules.
+- **Media workflow**: Copy original images, paste high-quality images, send large photos with quality control, inspect media metadata, choose default video quality, enable download/upload speed boost, and export directly from Gallery and Stories.
+
+### Appearance, Icons, and Navigation
+
+- **28 app icons**: 17 cat icons with light and dark mode variants (defaulting to **Fluffy Ginger (Mint)**), 10 classic Regram icons, and the original Telegram icon.
+- **Interface customization**: Compact chat list, hide list separators, align your own messages to the left, customize bottom bar items and width, adjust sticker sizes and timestamps, hide top stories and avatar story rings, and show peer ID, DC, registration, and creation dates in profiles.
+
+### Networking, Settings, and Show Off
+
+- **Networking and diagnostics**: Custom DoH (DNS over HTTPS), local DNS resolution for proxy hosts, IPv4 / IPv6 policy, VoIP over TCP, connection diagnostics, datacenter latency checks, and transfer statistics.
+- **Multi-account and backups**: Settings are shared across accounts on the same Mac, with built-in settings search and category-based backup and restore.
+- **Show Off**: Local simulation for Premium appearance, phone number display, rating, Stars, TON, and gifts.
+
+> [!NOTE]
+> “Show Off” only affects on-device display and local simulation records. It does not alter Telegram's server-side Premium benefits, real balances, or gift ownership. External translation, LLM, and speech services use the provider configuration you supply.
+
+## Downloads and Installation
+
+Reza **13.2.0 (283474)** requires **macOS 12.0 or later** and provides separate architecture packages:
+
+| Mac Architecture | Package |
 | --- | --- |
-| Apple Silicon (M series) | [arm64 DMG](https://github.com/RegramDev/Regram-macos/releases/download/v13.2.0-283474/Regram-13.2.0-283474-arm64.dmg) |
-| Intel | [x86_64 DMG](https://github.com/RegramDev/Regram-macos/releases/download/v13.2.0-283474/Regram-13.2.0-283474-x86_64.dmg) |
+| Apple Silicon (M series) | [Regram-13.2.0-283474-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.2.0-283474/Regram-13.2.0-283474-arm64.dmg) |
+| Intel | [Regram-13.2.0-283474-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.2.0-283474/Regram-13.2.0-283474-x86_64.dmg) |
 
-Verify downloads with [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.2.0-283474/SHA256SUMS.txt). See the [changelog](CHANGELOG.en.md) for additions and fixes.
+- SHA-256 checksums: [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.2.0-283474/SHA256SUMS.txt)
+- Full release history: [Changelog](CHANGELOG.en.md) · [All Releases](https://github.com/RegramDev/Regram-macos/releases)
 
-This release is signed with an Apple/Mac Development certificate and has not been notarized by Apple. Open the downloaded DMG, drag Regram to Applications, and launch it from that folder.
+Open the downloaded DMG, drag **Regram** to `Applications`, and launch it from there. Installer filenames, the install location (`/Applications/Regram.app`), and the automatic update feed retain the `Regram` prefix so existing installations upgrade seamlessly while preserving accounts, icons, and local data.
 
-If Gatekeeper blocks the first launch, first confirm that the download came from this repository's GitHub Releases and that you trust its source. On macOS 13 or later, use System Settings → Privacy & Security → Open Anyway. On macOS 12, use System Preferences → Security & Privacy → General → Open Anyway. Confirm opening the app when prompted. See [Apple's official instructions](https://support.apple.com/en-us/102445) and the [macOS Monterey guide](https://support.apple.com/en-gb/guide/mac-help/mh40616/12.0/mac/12.0).
+<details>
+<summary><strong>First-launch Gatekeeper notice (unnotarized development build)</strong></summary>
 
-Regram uses its own application identifier and local data directory, so it can be installed alongside Telegram. This build supports automatic checks, downloads, and installation on quit, configurable in Regram Pro; manual replacement remains available. Updates choose the matching architecture and verify the download digest and app signature. Normal updates retain your existing accounts and local data.
+This release is signed with an Apple / Mac Development certificate and has not been notarized by Apple. If Gatekeeper blocks the first launch, verify that the DMG came from this repository's [GitHub Releases](https://github.com/RegramDev/Regram-macos/releases) and matches `SHA256SUMS.txt`, then allow it:
 
-## Build from source
+- **macOS 13 or later**: Open **System Settings → Privacy & Security → Open Anyway**, then confirm.
+- **macOS 12 (Monterey)**: Open **System Preferences → Security & Privacy → General → Open Anyway**, then confirm.
 
-See [INSTALL.md](INSTALL.md) for the complete toolchain, submodule, and native dependency setup.
+References: [Apple Support — Safely open apps on your Mac](https://support.apple.com/en-us/102445) · [macOS Monterey Guide](https://support.apple.com/en-gb/guide/mac-help/mh40616/12.0/mac/12.0)
+
+</details>
+
+Built-in updates can be configured under **Regram Pro**. The updater selects the matching architecture, verifies the SHA-256 digest and signing identity, and installs updates on quit without touching your accounts or local data.
+
+## Build from Source
+
+See [INSTALL.md](INSTALL.md) (or [中文构建指南](INSTALL.zh-CN.md)) for the complete toolchain, submodule, and native dependency setup.
 
 ```sh
 git clone https://github.com/RegramDev/Regram-macos.git
@@ -55,24 +108,21 @@ cd Regram-macos
 cp Telegram-Mac/ApiCredentials.example.xcconfig Telegram-Mac/ApiCredentials.local.xcconfig
 ```
 
-Enter your own `REGRAM_API_ID` and `REGRAM_API_HASH` in the local configuration file. After preparing the dependencies, use a fixed code-signing certificate to build and install the Release version:
+Enter your own `REGRAM_API_ID` and `REGRAM_API_HASH` in the local config file. After preparing submodules and native libraries, build and install the Release version using a fixed signing certificate:
 
 ```sh
 python3 scripts/install-regram-release.py --identity YOUR_CERTIFICATE_SHA1
 ```
 
-By default, the installer builds only for the current Mac’s architecture. It passes `STABLE` to Swift packages, validates the build, and installs it to `/Applications/Regram.app`. Future releases use separate Apple Silicon and Intel packages; see [packaging](INSTALL.md#separate-apple-silicon-and-intel-packages). For subsequent updates, omit `--identity` to keep using the same certificate. API credentials and local signing configuration are ignored by Git.
+By default, the installer builds only for the current Mac's architecture, passes `STABLE` to Swift packages, validates the build, and installs to `/Applications/Regram.app`. Omit `--identity` on subsequent updates to reuse the same certificate. For separate Apple Silicon and Intel packaging, see [packaging instructions](INSTALL.md#separate-apple-silicon-and-intel-packages). Local API credentials and signing configuration are ignored by Git.
 
-## Report an issue
+## Feedback and Community
 
-Please report problems through this repository's [Issues](https://github.com/RegramDev/Regram-macos/issues), including your Regram version, macOS version, and steps to reproduce.
+- **Report an issue**: Open an issue in [GitHub Issues](https://github.com/RegramDev/Regram-macos/issues) with your Reza version, macOS version, and reproduction steps.
+- **Community**: We support the [LINUX DO](https://linux.do/) community and appreciate the space it provides for developers to share and discuss open-source projects.
 
-## Community
-
-We support the [LINUX DO](https://linux.do/) community and appreciate the space it provides for developers to share and discuss open-source projects.
-
-## Credits and license
+## Credits and License
 
 Thanks to the contributors to [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) and Regram for iOS. Attribution for Regram code and resources is documented in [Core](packages/RegramCore/ATTRIBUTION.md), [Services](packages/RegramServices/ATTRIBUTION.md), and [UI](packages/RegramUI/ATTRIBUTION.md).
 
-This project uses the [GNU GPL v2](LICENSE) license. Derived builds should use their own API credentials, application name, icons, and signing configuration, and retain attribution and license notices for the original authors and third-party resources.
+This project is licensed under the [GNU GPL v2](LICENSE). Derived builds should use their own API credentials, application name, icons, and signing configuration, and retain attribution and license notices for the original authors and third-party resources.
