@@ -4,11 +4,11 @@ import Postbox
 import SwiftSignalKit
 import InAppSettings
 import TGUIKit
-import FilePanels
 import TelegramTheme
 import TelegramUtils
 import FoundationUtils
 import Localization
+import LockdownMode
 import TelegramContext
 
 public func saveAs(_ file: TelegramMediaFile, account: Account) {
@@ -31,17 +31,22 @@ public func saveAs(_ file: TelegramMediaFile, account: Account) {
             return .complete()
         }
         if let ext = file.fileName?.nsstring.pathExtension, !ext.isEmpty {
-            return .single((data.path, ext))
+            return .single((data.storagePath, ext))
         }
-        let ext = data.path.nsstring.pathExtension
+        let ext = data.storagePath.nsstring.pathExtension
         return resourceType(mimeType: file.mimeType) |> map { type in
-            return (data.path, type == "*" || type == nil ? (ext.isEmpty ? "file" : ext) : type!)
+            return (data.storagePath, type == "*" || type == nil ? (ext.isEmpty ? "file" : ext) : type!)
         }
     } |> take(1) |> deliverOnMainQueue
 
-    _ = name.start(next: { path, ext in
-        savePanel(file: path, ext: ext, for: mainWindow, defaultName: file.fileName)
-    })
+    confirmLockdownFileExport(file, for: mainWindow) { confirmed in
+        if confirmed {
+            _ = name.start(next: { path, ext in
+                guard lockdownFileRule(file, scope: .extended) != .never else { return }
+                MediaRenderHooks.shared.savePanel(path, ext, mainWindow, file.fileName)
+            })
+        }
+    }
 }
 
 public func saveAs(_ file: TelegramMediaFile, context: any AccountContextProtocol, message: Message) {
@@ -54,7 +59,28 @@ public func saveAs(_ file: TelegramMediaFile, context: any AccountContextProtoco
         }
     }
     _ = (extSignal |> take(1) |> deliverOnMainQueue).start(next: { ext in
-        saveMediaAs(resource: file.resource, reference: .message(message: MessageReference(message), media: file), context: context, message: message, ext: ext, defaultName: file.fileName, contentType: .init(file: file), statsCategory: statsCategoryForFileWithAttributes(file.attributes))
+        let save = {
+            guard lockdownFileRule(file, scope: .extended) != .never else {
+                explainLockdownFileBlock(for: context.window)
+                return
+            }
+            saveMediaAs(resource: file.resource, reference: .message(message: MessageReference(message), media: file), context: context, message: message, ext: ext, defaultName: file.fileName, contentType: .init(file: file), statsCategory: statsCategoryForFileWithAttributes(file.attributes))
+        }
+        let confirmation = context.account.postbox.mediaBox.resourceData(file.resource) |> take(1) |> mapToSignal { data -> Signal<Bool, NoError> in
+            if lockdownFileRule(file, scope: .extended) == .never {
+                return .single(false)
+            }
+            return data.complete ? .single(true) : confirmLockdownFileDownload(file, for: context.window)
+        }
+        if lockdownFileRule(file, scope: .extended) == .never {
+            explainLockdownFileBlock(for: context.window)
+        } else if lockdownFileRule(file) != .allow {
+            _ = (confirmation |> deliverOnMainQueue).startStandalone(next: { confirmed in
+                if confirmed { save() }
+            })
+        } else {
+            save()
+        }
     })
 }
 
@@ -147,11 +173,11 @@ private func fetchedSaveMediaData(data: Signal<MediaResourceData, NoError>, stat
     } |> runOn(.mainQueue())
 }
 
-private struct SaveMediaDestination {
-    let url: URL
+public struct SaveMediaDestination {
+    private let url: URL
     private let attributes: NSDictionary?
 
-    init(url: URL) throws {
+    public init(url: URL) throws {
         self.url = url
         self.attributes = try SaveMediaDestination.attributes(at: url)
     }
@@ -164,7 +190,7 @@ private struct SaveMediaDestination {
         }
     }
 
-    func copy(from path: String) throws {
+    public func copy(from path: String) throws {
         let resolvedSource = URL(fileURLWithPath: path).resolvingSymlinksInPath()
         if resolvedSource.standardizedFileURL == self.url.standardizedFileURL {
             return
@@ -175,7 +201,7 @@ private struct SaveMediaDestination {
             try? manager.removeItem(at: directory)
         }
         let temporary = directory.appendingPathComponent(self.url.lastPathComponent)
-        try manager.copyItem(atPath: resolvedSource.path, toPath: temporary.path)
+        try MediaBoxContent.copyItem(atPath: path, toPath: temporary.path)
         guard self.attributes == (try SaveMediaDestination.attributes(at: self.url)) else {
             throw CocoaError(.fileWriteFileExists)
         }
@@ -184,6 +210,7 @@ private struct SaveMediaDestination {
         } else {
             try manager.moveItem(at: temporary, to: self.url)
         }
+        FileQuarantine.mark(self.url.path)
     }
 }
 
@@ -210,11 +237,15 @@ private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, 
         guard result == .OK, let url = panel.url else {
             return
         }
+        if let file = reference.media as? TelegramMediaFile, lockdownFileRule(file, scope: .extended) == .never {
+            explainLockdownFileBlock(for: window)
+            return
+        }
         let destination: SaveMediaDestination
         do {
             destination = try SaveMediaDestination(url: url)
         } catch {
-            showModalText(for: window, text: strings().unknownError)
+            showModalText(for: window, text: L.unscoped.unknownError)
             return
         }
         let mediaBox = context.account.postbox.mediaBox
@@ -225,28 +256,42 @@ private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, 
             }
             let fetchSignal = fetchedSaveMediaData(data: mediaBox.resourceData(resource), status: mediaBox.resourceStatus(resource), fetch: fetchedMediaResource(mediaBox: mediaBox, userLocation: .peer(message.id.peerId), userContentType: contentType, reference: reference.resourceReference(resource), statsCategory: statsCategory))
             return showModalProgress(signal: fetchSignal, for: window)
-        } |> deliverOn(resourcesQueue) |> mapToSignal { data -> Signal<Void, FetchResourceError> in
-            do {
-                try destination.copy(from: data.path)
-                return .single(())
-            } catch {
-                return .fail(.generic)
-            }
         } |> deliverOnMainQueue
-        disposable.set(signal.start(next: { _ in
-            delay(0.3, closure: {
-                FilePanelsHooks.shared?.showSavedPathSuccess(url.path)
-            })
+        disposable.set(signal.start(next: { data in
+            if let file = reference.media as? TelegramMediaFile, lockdownFileRule(file, scope: .extended) == .never {
+                explainLockdownFileBlock(for: window)
+                return
+            }
+            let storagePath = data.storagePath
+            Queue.concurrentDefaultQueue().async {
+                if let file = reference.media as? TelegramMediaFile, lockdownFileRule(file, scope: .extended) == .never {
+                    return
+                }
+                let success = (try? destination.copy(from: storagePath)) != nil
+                Queue.mainQueue().async {
+                    if success {
+                        delay(0.3, closure: {
+                            MediaRenderHooks.shared.showSavedPathSuccess(url.path)
+                        })
+                    } else {
+                        showModalText(for: window, text: L.unscoped.unknownError)
+                    }
+                }
+            }
         }, error: { _ in
-            showModalText(for: window, text: strings().unknownError)
+            showModalText(for: window, text: L.unscoped.unknownError)
         }))
     }
 }
 
 public func showInFinder(_ file:TelegramMediaFile, account:Account)  {
-    _ = (copyToDownloads(file, postbox: account.postbox) |> take(1) |> deliverOnMainQueue).start(next: { path in
-        if let path {
-            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    confirmLockdownFileExport(file, for: mainWindow) { confirmed in
+        if confirmed {
+            _ = (copyToDownloads(file, postbox: account.postbox) |> take(1) |> deliverOnMainQueue).startStandalone(next: { path in
+                if let path, lockdownFileRule(file, scope: .extended) != .never {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                }
+            })
         }
-    })
+    }
 }

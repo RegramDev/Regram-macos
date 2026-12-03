@@ -7,7 +7,6 @@ import TelegramUtils
 import SwiftSignalKit
 import TGUIKit
 import InputDataUI
-import GeneralRows
 import AlertsUI
 import RegramSignals
 import ChatHistoryModel
@@ -290,12 +289,17 @@ public func RegramRetainedMessagesController(context: any AccountContextProtocol
             rows.append(.sectionId(2, type: .normal))
             if state.loading { rows.append(.loading) }
             else if state.ended.count < namespaces.count {
-                rows.append(.general(sectionId: 3, index: Int32(visible.count + 3), value: .none, error: nil, identifier: InputDataIdentifier("revokedMessages.loadMore"), data: .init(name: regramString("Revoked.LoadMore"), color: theme.colors.accent, type: .none, viewType: state.messages.isEmpty ? .singleItem : .firstItem, action: load)))
+                rows.append(.general(sectionId: 3, index: Int32(visible.count + 3), value: .none, error: nil, identifier: InputDataIdentifier("revokedMessages.loadMore"), data: .init(name: regramString("Revoked.LoadMore"), color: theme.colors.accent, type: .none, viewType: .singleItem, action: load)))
             } else if visible.isEmpty {
-                rows.append(.desc(sectionId: 3, index: Int32(visible.count + 3), text: .plain(regramString("Revoked.Empty")), data: .init(color: theme.colors.listGrayText, viewType: .singleItem)))
+                let emptyText = regramString("Revoked.Empty")
+                rows.append(.custom(sectionId: 3, index: Int32(visible.count + 3), value: .none, identifier: InputDataIdentifier("revokedMessages.empty"), equatable: InputDataEquatable(emptyText), comparable: nil, item: { size, stableId in
+                    RegramEmptyRowItem(size, stableId: stableId, height: 112, text: emptyText, symbolName: "trash.slash")
+                }))
             }
+            rows.append(.desc(sectionId: 3, index: Int32(visible.count + 4), text: .plain("\(state.scanned) " + regramString("Revoked.Scanned")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
             if !state.messages.isEmpty {
-                rows.append(.general(sectionId: 3, index: Int32(visible.count + 4), value: .none, error: nil, identifier: InputDataIdentifier("revokedMessages.clearLoaded"), data: .init(name: regramString("Revoked.ClearLoaded"), color: theme.colors.redUI, type: .none, viewType: !state.loading && state.ended.count < namespaces.count ? .lastItem : .singleItem, enabled: !state.loading, action: {
+                rows.append(.sectionId(3, type: .normal))
+                rows.append(.general(sectionId: 4, index: Int32(visible.count + 5), value: .none, error: nil, identifier: InputDataIdentifier("revokedMessages.clearLoaded"), data: .init(name: regramString("Revoked.ClearLoaded"), color: theme.colors.redUI, type: .none, viewType: .singleItem, enabled: !state.loading, action: {
                     verifyAlert(for: context.window, header: regramString("Revoked.ClearLoaded"), information: regramString("Revoked.Clear.Notice"), successHandler: { _ in
                         guard stateValue.with({ $0.generation == state.generation && !$0.loading }) else { return }
                         update { $0.loading = true }
@@ -310,7 +314,6 @@ public func RegramRetainedMessagesController(context: any AccountContextProtocol
                     })
                 })))
             }
-            rows.append(.desc(sectionId: 3, index: Int32(visible.count + 5), text: .plain("\(state.scanned) " + regramString("Revoked.Scanned")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
         }
         return InputDataSignalValue(entries: rows)
     }

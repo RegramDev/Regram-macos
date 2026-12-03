@@ -2,7 +2,6 @@ import Cocoa
 import TGUIKit
 import SwiftSignalKit
 import InputDataUI
-import GeneralRows
 import TelegramTheme
 
 class RegramNativeRowView: GeneralContainableRowView {
@@ -43,6 +42,7 @@ final class RegramNativeRowItem: GeneralRowItem {
     var detailFrame = NSRect.zero
     var accessoryFrame = NSRect.zero
     var iconFrame = NSRect.zero
+    var isStacked = false
     let titleText: NSAttributedString
     let detailText: NSAttributedString
     let selectionStyle: RegramSelectionStyle
@@ -136,6 +136,7 @@ final class RegramNativeRowItem: GeneralRowItem {
         }
         if case .twoLinesContext = data.type { accessoryHeight = 40 }
         let stacked = accessoryWidth > 80 && available - accessoryWidth - 16 < 140
+        isStacked = stacked
         accessoryWidth = min(accessoryWidth, available)
         let titleWidth = max(1, available - (stacked || accessoryWidth == 0 ? 0 : accessoryWidth + 16))
         let titleHeight = max(19, regramNativeTextHeight(titleText, width: titleWidth))
@@ -165,6 +166,8 @@ private final class RegramNativeSettingsRowView: RegramNativeRowView, NSMenuDele
     private let detail = NSTextField(wrappingLabelWithString: "")
     private var accessories: [Accessory: NSView] = [:]
     private var menuGeneration = 0
+    private var hoverTrackingArea: NSTrackingArea?
+    private var isHovered = false
 
     private func accessory<T: NSView>(_ kind: Accessory, make: () -> T) -> T {
         if let view = accessories[kind] as? T { return view }
@@ -211,8 +214,8 @@ private final class RegramNativeSettingsRowView: RegramNativeRowView, NSMenuDele
     private var chevron: NSImageView {
         accessory(.chevron) {
             let view = NSImageView()
-            view.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
-            view.contentTintColor = .secondaryLabelColor
+            view.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+            view.contentTintColor = theme.colors.grayIcon.withAlphaComponent(0.7)
             return view
         }
     }
@@ -240,7 +243,47 @@ private final class RegramNativeSettingsRowView: RegramNativeRowView, NSMenuDele
     override var firstResponder: NSResponder? {
         [Accessory.toggle, .check, .popup, .button, .navigation].compactMap { accessories[$0] as? NSControl }.first { !$0.isHidden && $0.isEnabled }
     }
-    override func hasFirstResponder() -> Bool { firstResponder != nil }
+
+    override var backdorColor: NSColor {
+        guard isHovered, let item = item as? RegramNativeRowItem, item.isNavigation, item.enabled else { return super.backdorColor }
+        return theme.colors.background.blended(withFraction: 0.045, of: theme.colors.text) ?? theme.colors.grayHighlight
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+            self.hoverTrackingArea = nil
+        }
+        guard let item = item as? RegramNativeRowItem, item.isNavigation, item.enabled else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        guard let item = item as? RegramNativeRowItem, item.isNavigation, item.enabled else { return }
+        if !isHovered {
+            isHovered = true
+            updateInteractionAppearance()
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        if isHovered {
+            isHovered = false
+            updateInteractionAppearance()
+        }
+    }
+
+    private func updateInteractionAppearance() {
+        containerView.backgroundColor = backdorColor
+        if let chevron = accessories[.chevron] as? NSImageView {
+            chevron.contentTintColor = isHovered ? theme.colors.grayText : theme.colors.grayIcon.withAlphaComponent(0.7)
+        }
+    }
 
     override func updateColors() {
         super.updateColors()
@@ -253,12 +296,14 @@ private final class RegramNativeSettingsRowView: RegramNativeRowView, NSMenuDele
             else { value.textColor = theme.colors.grayText }
         }
         if let button = accessories[.button] as? NSButton { button.contentTintColor = item.themedColor(item.data.color) == theme.colors.redUI ? theme.colors.redUI : nil }
+        if let chevron = accessories[.chevron] as? NSImageView { chevron.contentTintColor = isHovered ? theme.colors.grayText : theme.colors.grayIcon.withAlphaComponent(0.7) }
     }
 
     override func set(item: TableRowItem, animated: Bool = false) {
         super.set(item: item, animated: animated)
         guard let item = item as? RegramNativeRowItem else { return }
         menuGeneration += 1
+        if !item.isNavigation || !item.enabled { isHovered = false }
         for view in accessories.values { view.isHidden = true }
         (accessories[.spinner] as? NSProgressIndicator)?.stopAnimation(nil)
         appearance = theme.appearance
@@ -326,6 +371,9 @@ private final class RegramNativeSettingsRowView: RegramNativeRowView, NSMenuDele
             }
             control.setAccessibilityLabel(item.data.name)
             control.setAccessibilityHelp(item.data.description)
+            if kind == .navigation, !item.contextText.isEmpty {
+                control.setAccessibilityValue(item.contextText)
+            }
             control.toolTip = item.data.description
         }
         if let popup = accessories[.popup] as? NSPopUpButton, !popup.isHidden {
@@ -337,6 +385,7 @@ private final class RegramNativeSettingsRowView: RegramNativeRowView, NSMenuDele
         }
         if let value = accessories[.value] as? NSTextField, !value.isHidden {
             value.stringValue = item.contextText
+            value.alignment = item.isStacked ? .left : .right
             value.textColor = theme.colors.grayText
             if case let .contextColored(_, color) = item.data.type { value.textColor = color }
             value.toolTip = item.contextText
@@ -348,6 +397,7 @@ private final class RegramNativeSettingsRowView: RegramNativeRowView, NSMenuDele
         }
         title.setAccessibilityElement(firstResponder == nil)
         detail.setAccessibilityElement(firstResponder == nil)
+        updateTrackingAreas()
         updateColors()
         needsLayout = true
     }
@@ -388,7 +438,12 @@ private final class RegramNativeSettingsRowView: RegramNativeRowView, NSMenuDele
         accessories[.toggle]?.frame = NSRect(x: item.accessoryFrame.minX, y: floor((containerView.bounds.height - 22) / 2), width: 38, height: 22)
         if let label = accessories[.value] as? NSTextField, !label.isHidden {
             var frame = item.accessoryFrame
-            if item.isNavigation { frame.size.width = max(0, frame.width - regramNativeChevronInset) }
+            if item.isStacked {
+                frame.origin.x = item.titleFrame.minX
+                frame.size.width = max(0, containerView.bounds.width - item.titleFrame.minX - 16 - (item.isNavigation ? regramNativeChevronInset : 0))
+            } else if item.isNavigation {
+                frame.size.width = max(0, frame.width - regramNativeChevronInset)
+            }
             let textBounds = NSRect(x: 0, y: 0, width: frame.width, height: frame.height)
             let textHeight = ceil(label.cell?.cellSize(forBounds: textBounds).height ?? 0)
             frame.size.height = min(frame.height, max(19, textHeight + 2))
@@ -400,16 +455,28 @@ private final class RegramNativeSettingsRowView: RegramNativeRowView, NSMenuDele
         accessories[.spinner]?.frame = item.isStandaloneAction ? NSRect(x: 16, y: 15, width: 16, height: 16) : NSRect(x: item.accessoryFrame.minX, y: floor((containerView.bounds.height - 16) / 2), width: 16, height: 16)
     }
 
+    private func syncControlState() {
+        guard let current = self.item as? RegramNativeRowItem else { return }
+        switch current.data.type {
+        case let .switchable(state): (accessories[.toggle] as? NSSwitch)?.state = state ? .on : .off
+        case let .selectable(state), let .selectableLeft(state): (accessories[.check] as? NSButton)?.state = state ? .on : .off
+        default: break
+        }
+    }
+
     @objc private func activate() {
         guard let item = item as? RegramNativeRowItem, item.enabled else { return }
+        let generation = menuGeneration
+        let attached = item.table != nil
         if case .switchable = item.data.type { (item.data.switchAction ?? item.data.action ?? item.fallbackAction)() }
         else { (item.data.action ?? item.fallbackAction)() }
-        if let current = self.item as? RegramNativeRowItem {
-            switch current.data.type {
-            case let .switchable(state): (accessories[.toggle] as? NSSwitch)?.state = state ? .on : .off
-            case let .selectable(state), let .selectableLeft(state): (accessories[.check] as? NSButton)?.state = state ? .on : .off
-            default: break
+        if attached {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.menuGeneration == generation else { return }
+                self.syncControlState()
             }
+        } else {
+            syncControlState()
         }
     }
 

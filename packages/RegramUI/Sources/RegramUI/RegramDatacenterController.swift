@@ -75,23 +75,28 @@ public func RegramDatacenterController(context: any AccountContextProtocol, focu
         func title(_ dc: Int) -> String { "DC\(dc) · " + (dc == 5 ? "Singapore" : dc == 1 || dc == 3 ? "Miami" : "Amsterdam") }
         var page = RegramPageBuilder(page: "datacenters")
         page.section("Diagnostics.Connection.Title")
-        page.text(regramString(state.route))
-        page.row("currentDC", title: regramString("Diagnostics.Connection.CurrentDC"), type: .context(title(context.account.network.datacenterId)))
-        page.text(regramString(state.connection))
+        page.row("currentDC", title: regramString("Diagnostics.Connection.CurrentDC"), type: .context(title(context.account.network.datacenterId)), description: regramString(state.route) + " · " + regramString(state.connection))
         page.section()
         page.row("start", title: regramString(state.running ? "Diagnostics.DC.Cancel" : "Diagnostics.DC.Start"), type: state.running ? .loading : .none, action: { if state.running { cancel() } else { start() } })
         page.text(regramString("Diagnostics.DC.Notice"))
+        page.section("Diagnostics.DC.Title")
         for dc in 1...5 {
             guard let result = state.results[dc] else { continue }
-            page.section()
-            page.text(title(dc), header: true)
-            page.row("average.\(dc)", title: regramString("Diagnostics.DC.Average"), type: state.running && !result.completed ? .loading : .context(ms(result.average)))
-            page.row("minimum.\(dc)", title: regramString("Diagnostics.DC.Minimum"), type: .context(ms(result.minimum)))
-            page.row("variation.\(dc)", title: regramString("Diagnostics.DC.Variation"), type: .context(ms(result.variation)))
-            page.row("connection.\(dc)", title: regramString("Diagnostics.DC.Connection"), type: .context(result.connectionFailed ? regramString(result.connectionTimedOut ? "Diagnostics.DC.Timeout" : "Diagnostics.DC.Failed") : ms(result.connectionMilliseconds)))
-            page.row("samples.\(dc)", title: regramString("Diagnostics.DC.Samples"), type: .context("\(result.samples.count)/3"))
-            page.row("failures.\(dc)", title: regramString("Diagnostics.DC.Failures"), type: .context("\(result.failures)/3"))
-            page.row("timeouts.\(dc)", title: regramString("Diagnostics.DC.Timeouts"), type: .context("\(result.timeouts)"))
+            let connectionText = result.connectionFailed ? regramString(result.connectionTimedOut ? "Diagnostics.DC.Timeout" : "Diagnostics.DC.Failed") : ms(result.connectionMilliseconds)
+            var metrics = [
+                regramString("Diagnostics.DC.Minimum") + ": " + ms(result.minimum),
+                regramString("Diagnostics.DC.Variation") + ": " + ms(result.variation),
+                regramString("Diagnostics.DC.Connection") + ": " + connectionText,
+                regramString("Diagnostics.DC.Samples") + ": \(result.samples.count)/3"
+            ]
+            if result.failures > 0 { metrics.append(regramString("Diagnostics.DC.Failures") + ": \(result.failures)/3") }
+            if result.timeouts > 0 { metrics.append(regramString("Diagnostics.DC.Timeouts") + ": \(result.timeouts)") }
+            let dcTitle = title(dc) + (dc == context.account.network.datacenterId ? " ★" : "")
+            let valueType: GeneralInteractedType
+            if state.running && !result.completed { valueType = .loading }
+            else if result.connectionFailed && result.samples.isEmpty { valueType = .contextColored(connectionText, theme.colors.redUI) }
+            else { valueType = .context(ms(result.average)) }
+            page.row("dc.\(dc)", title: dcTitle, type: valueType, description: metrics.joined(separator: " · "))
         }
         page.section()
         if state.cancelled { page.text(regramString("Diagnostics.DC.Cancelled")) }
@@ -100,6 +105,7 @@ public func RegramDatacenterController(context: any AccountContextProtocol, focu
             let report = (1...5).map { dc in "DC\(dc): " + ms(results[dc]?.average) }.joined(separator: "\n")
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(report, forType: .string)
+            showModalText(for: context.window, text: regramString("Common.Copied"))
         })
         return InputDataSignalValue(entries: page.entries)
     }

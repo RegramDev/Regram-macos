@@ -30,14 +30,17 @@ public func RegramNetworkPolicyController(context: any AccountContextProtocol, f
     let signal = combineLatest(promise.get(), appearanceSignal) |> map { state, _ -> InputDataSignalValue in
         let policy = state.policy
         var page = RegramPageBuilder(page: "networkPolicy")
-        page.section()
+        page.section("NetworkPolicy.DNSMode")
         page.row("enabled", title: regramString("NetworkPolicy.DNSMode"), type: .contextSelector(regramString(policy.dnsMode.titleKey), RegramNetworkPolicy.DNSMode.allCases.map { mode in ContextMenuItem(regramString(mode.titleKey), handler: { update { $0.policy.dnsMode = mode } }, state: mode == policy.dnsMode ? .on : .off) }))
         if policy.dnsMode == .custom {
-            page.text(regramString("NetworkPolicy.Endpoint"), header: true)
-            page.input("endpoint", value: policy.endpoint, title: "", placeholder: "https://dns.google/resolve")
+            page.input("endpoint", value: policy.endpoint, title: regramString("NetworkPolicy.Endpoint"), placeholder: "https://dns.google/resolve")
+            if !RegramNetworkPolicy.validEndpoint(policy.endpoint) {
+                page.text("", attributed: NSAttributedString(string: regramString("NetworkPolicy.InvalidURL"), attributes: [.font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: theme.colors.redUI]))
+            }
+            if let failure = state.failure {
+                page.text("", attributed: NSAttributedString(string: regramString("NetworkPolicy.DoHFailure." + failure), attributes: [.font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: theme.colors.redUI]))
+            }
         }
-        if policy.dnsMode == .custom, let failure = state.failure { page.text(regramString("NetworkPolicy.DoHFailure." + failure)) }
-        if policy.dnsMode == .custom && !RegramNetworkPolicy.validEndpoint(policy.endpoint) { page.text(regramString("NetworkPolicy.InvalidURL")) }
         page.text(regramString("NetworkPolicy.DoHNotice"))
         page.section()
         page.row("ipVersion", title: regramString("NetworkPolicy.IP"), type: .contextSelector(regramString(policy.ipVersion.titleKey), RegramNetworkPolicy.IPVersion.sourceOrder.map { version in ContextMenuItem(regramString(version.titleKey), handler: { update { $0.policy.ipVersion = version } }, state: version == policy.ipVersion ? .on : .off) }))
@@ -49,6 +52,7 @@ public func RegramNetworkPolicyController(context: any AccountContextProtocol, f
         page.row("test", title: regramString("DNSDiagnostics.Title"), type: .next, action: {
             context.bindings.rootNavigation().push(RegramDNSController(context: context, policy: value.with { $0.policy }))
         })
+        page.section()
         page.row("apply", title: regramString("NetworkPolicy.Apply"), enabled: policy.dnsMode != .custom || RegramNetworkPolicy.validEndpoint(policy.endpoint), action: {
             let policy = value.with { $0.policy }
             guard policy.dnsMode != .custom || RegramNetworkPolicy.validEndpoint(policy.endpoint) else { return }

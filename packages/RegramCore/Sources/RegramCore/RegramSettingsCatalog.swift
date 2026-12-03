@@ -2,7 +2,9 @@ import Foundation
 
 public enum RegramSettingsScope {
     public static let includesNotifications = false
-    public static let includesUpdates = true
+    public static var includesUpdates: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true
+    }
 }
 
 public struct RegramSettingsSearchQuery {
@@ -151,7 +153,7 @@ public enum RegramSettingsCatalog {
         .init("settings.messageActions", "messageDoubleTapActionWithoutEditPermission", "setting.messageDoubleTapActionWithoutEditPermission", keywords: "double click double tap edit unavailable 双击 不可编辑 雙擊 無法編輯 按兩下 點兩下"),
         .init("settings.messageActions", "contextMenuOrder", "Settings.ContextMenu.Customize"),
         .init("settings.app", "hideChannelBottomButton", "Settings.showChannelBottomButton"),
-        .init("settings.appearance", "wideChannelPosts", "Settings.wideChannelPosts"),
+        .init("settings.messageActions", "wideChannelPosts", "Settings.wideChannelPosts"),
         .init("settings.messageActions", "secondsInMessages", "Settings.secondsInMessages"),
         .init("settings.messageActions", "alignOwnMessagesLeft", "setting.alignOwnMessagesLeft", keywords: "left align outgoing own messages group fullscreen 左侧 左側 左对齐 靠左 自己 消息 全屏 群组 群組"),
         .init("settings.messageActions", "showMessageId", "Settings.ShowMessageId"),

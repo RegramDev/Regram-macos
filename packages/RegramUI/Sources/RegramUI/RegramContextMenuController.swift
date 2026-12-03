@@ -4,7 +4,7 @@ import SwiftSignalKit
 import TelegramContext
 import TelegramTheme
 import InputDataUI
-import GeneralRows
+import AlertsUI
 import RegramCore
 import RegramSignals
 
@@ -33,6 +33,18 @@ public func RegramContextMenuController(context: any AccountContextProtocol) -> 
         var rows: [InputDataEntry] = [.sectionId(0, type: .normal)]
         for (index, id) in items.enumerated() {
             let type: GeneralViewType = items.count == 1 ? .singleItem : index == 0 ? .firstItem : index == items.count - 1 ? .lastItem : .innerItem
+            let canMoveUp = index > 0
+            let canMoveDown = index + 1 < items.count
+            let menu = {
+                var actions: [ContextMenuItem] = []
+                if canMoveUp {
+                    actions.append(ContextMenuItem(regramString("messageMenu.moveUp"), handler: { reorder(from: index, to: index - 1) }))
+                }
+                if canMoveDown {
+                    actions.append(ContextMenuItem(regramString("messageMenu.moveDown"), handler: { reorder(from: index, to: index + 1) }))
+                }
+                return actions
+            }
             rows.append(.general(sectionId: 1, index: Int32(index), value: .none, error: nil, identifier: menuIdentifier(id), data: .init(name: regramString("menu." + id.rawValue), color: theme.colors.text, type: .switchable(configuration.isEnabled(id)), viewType: type, action: {
                 RegramPreferences.shared.update(accountId: accountId) { settings in
                     if let key = RegramContextMenuConfiguration.settingKey(id) {
@@ -44,30 +56,26 @@ public func RegramContextMenuController(context: any AccountContextProtocol) -> 
                         settings["contextMenuDisabledItems"] = .strings(disabled.sorted())
                     }
                 }
-            })))
+            }, menuItems: menu)))
         }
         rows.append(.desc(sectionId: 1, index: Int32(items.count), text: .plain(regramString("ios.Settings.ContextMenu.Notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
+        rows.append(.sectionId(1, type: .normal))
+        rows.append(.general(sectionId: 2, index: Int32(items.count + 1), value: .none, error: nil, identifier: InputDataIdentifier("regram_menu_reset"), data: .init(name: regramString("messageMenu.reset"), color: theme.colors.redUI, type: .none, viewType: .singleItem, action: {
+            verifyAlert(for: context.window, header: regramString("messageMenu.reset"), information: regramString("ios.Settings.ContextMenu.Notice"), successHandler: { _ in
+                RegramPreferences.shared.update(accountId: accountId) { settings in
+                    settings.values.removeValue(forKey: "contextMenuOrder")
+                    settings.values.removeValue(forKey: "contextMenuDisabledItems")
+                    for id in RGContextMenuItemId.allCases {
+                        if let key = RegramContextMenuConfiguration.settingKey(id) {
+                            settings.values.removeValue(forKey: key)
+                        }
+                    }
+                }
+            })
+        })))
         return InputDataSignalValue(entries: rows)
     }
     let controller = RegramFormController(dataSignal: signal, title: regramString("ios.Settings.ContextMenu"), removeAfterDisappear: false, hasDone: false, identifier: "regram.contextMenu")
-    controller.afterTransaction = { controller in
-        let ids = Set(visible(RegramPreferences.shared.settings(accountId: accountId)).map(menuIdentifier))
-        var range = NSRange(location: NSNotFound, length: 0)
-        controller.tableView.enumerateItems { item in
-            if let entry = item.stableId.base as? InputDataEntryId, let id = entry.identifier, ids.contains(id) {
-                if range.location == NSNotFound { range.location = item.index }
-                range.length += 1
-            }
-            return true
-        }
-        if range.location != NSNotFound {
-            controller.tableView.resortController = .init(resortRange: range, start: { _ in }, resort: { _ in }, complete: { from, to in
-                reorder(from: from - range.location, to: to - range.location)
-            })
-        } else {
-            controller.tableView.resortController = nil
-        }
-    }
     disposables.add(regramPreferenceChanges(accountId: accountId).start(next: { promise.set($0) }))
     let observer = NotificationCenter.default.addObserver(forName: RegramMessageMenuInventory.didChange, object: nil, queue: .main) { _ in
         promise.set(RegramPreferences.shared.settings(accountId: accountId))

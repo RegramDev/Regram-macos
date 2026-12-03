@@ -1,20 +1,14 @@
 import Cocoa
+import ImageDecodeXPC
+import DocumentXPC
 import TelegramCore
-
 import SwiftSignalKit
 import Postbox
 import TGUIKit
 import TelegramContext
-import TelegramTheme
 import TelegramUtils
 import TelegramMedia
 import TelegramMediaUtils
-import TelegramMediaResources
-import InAppSettings
-import Localization
-import ColorPalette
-import MessageUtils
-import FoundationUtils
 import ChatHistoryModel
 import AlertsUI
 import PremiumUI
@@ -33,6 +27,32 @@ private func regramPastedPhotoPath(_ path: String) -> String {
 }
 
 public class InputPasteboardParser: NSObject {
+
+    public class func attributedText(_ pasteboard: NSPasteboard) -> Signal<NSAttributedString, NoError>? {
+        let formats: [(NSPasteboard.PasteboardType, DocumentTextFormat)] = [(.rtfd, .rtfd), (.rtf, .rtf), (.html, .html)]
+        var selected: (Data, DocumentTextFormat)?
+        for (type, format) in formats {
+            if let data = pasteboard.data(forType: type) {
+                selected = (data, format)
+                break
+            }
+        }
+        guard let input = selected else { return nil }
+        let fallback = pasteboard.string(forType: .string).map { String(decoding: $0.utf16.prefix(400_000), as: UTF16.self) }
+        return Signal { subscriber in
+            let request = DocumentClient.fast.importSanitizedText(data: input.0, format: input.1) { value in
+                if let attributed = value?.makeAttributedString(), attributed.length > 0 {
+                    subscriber.putNext(attributed)
+                } else if let fallback, !fallback.isEmpty {
+                    subscriber.putNext(NSAttributedString(string: fallback))
+                }
+                subscriber.putCompletion()
+            }
+            return ActionDisposable { request.cancel() }
+        }
+    }
+
+
 
     
     public class func getPasteboardUrls(_ pasteboard: NSPasteboard, context: any AccountContextProtocol) -> Signal<[URL], NoError> {
@@ -54,13 +74,7 @@ public class InputPasteboardParser: NSObject {
                 }
             }
             
-            var image:NSImage? = nil
-            
-            if files.isEmpty {
-                if let images = pasteboard.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage], !images.isEmpty {
-                    image = images[0]
-                }
-            }
+            let imageContent = files.isEmpty ? isolatedImagePasteboardData(pasteboard) : nil
             
             
             files = files.filter { path -> Bool in
@@ -74,8 +88,14 @@ public class InputPasteboardParser: NSObject {
             
             if !files.isEmpty {
                 return .single(files)
-            } else if let image = image {
-                return putToTemp(image: image, compress: false) |> map { [URL(fileURLWithPath: regramPastedPhotoPath($0))] } |> deliverOnMainQueue
+            } else if let imageContent = imageContent {
+                return importImage(imageData: imageContent.data, compress: false, typeIdentifier: imageContent.type == .pdf ? nil : imageContent.type.rawValue) |> map { path in
+                    guard let path else {
+                        alert(for: bestWindow(context, nil), info: L.unscoped.unknownError)
+                        return []
+                    }
+                    return [URL(fileURLWithPath: regramPastedPhotoPath(path))]
+                }
             }
             
         }
@@ -97,13 +117,7 @@ public class InputPasteboardParser: NSObject {
                 
             }
             
-            var image:NSImage? = nil
-            
-            if files.isEmpty {
-                if let images = pasteboard.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage], !images.isEmpty {
-                    image = images[0]
-                }
-            }
+            let hasImage = files.isEmpty && isolatedImagePasteboardHasImage(pasteboard)
             
             
             if let _ = items[0].types.firstIndex(of: NSPasteboard.PasteboardType(rawValue: "com.apple.traditional-mac-plain-text")) {
@@ -129,7 +143,7 @@ public class InputPasteboardParser: NSObject {
             if !files.isEmpty {
                 
                 return false
-            } else if let _ = image {
+            } else if hasImage {
                 return false
             }
             
@@ -148,7 +162,7 @@ public class InputPasteboardParser: NSObject {
             guard !valid.isEmpty else { showFileLimit(context: chatInteraction.interactionContext, fileSize: nil); return false }
             if let peer = chatInteraction.presentation.peer, let text = permissionText(from: peer, for: .banSendMedia) { alert(for: window, info: text); return false }
             let snapshot = valid.count == original.urls.count ? original : RegramClipboardImages.snapshot(urls: valid)
-            guard let photos = try? RegramClipboardImages.preparingPhotos(snapshot, originalQuality: originalImages) else { alert(for: window, info: strings().unknownError); return false }
+            guard let photos = try? RegramClipboardImages.preparingPhotos(snapshot, originalQuality: originalImages) else { alert(for: window, info: L.unscoped.unknownError); return false }
             if valid.count == 1, chatInteraction.presentation.interfaceState.editState?.canEditMedia == true {
                 let replacement = chatInteraction.beginMediaReplacement(entry: .clipboard, mode: .media, context: analyticsContext)
                 _ = (Sender.generateMedia(for: MediaSenderContainer(path: photos.urls[0].path, isFile: false), account: chatInteraction.interactionContext.account, isSecretRelated: chatInteraction.peerId.namespace == Namespaces.Peer.SecretChat) |> deliverOnMainQueue).start(next: { [weak chatInteraction] media, _ in
@@ -170,22 +184,16 @@ public class InputPasteboardParser: NSObject {
                 }
             }
             
-            var image:NSImage? = nil
-            
-            if files.isEmpty {
-                                                
-                if let images = pasteboard.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage], !images.isEmpty {
-                    
-                    if let representation = images[0].representations.first as? NSPDFImageRep {
-                        let url = URL(fileURLWithPath: NSTemporaryDirectory() + "ios_scan_\(arc4random()).pdf")
-                        
-                        try? representation.pdfRepresentation.write(to: url)
-                        
-                        files.append(url)
-                        image = nil
-                    } else {
-                        image = images[0]
-                    }
+            var imageData: Data?
+            var imageType: String?
+            if files.isEmpty, let content = isolatedImagePasteboardData(pasteboard) {
+                if content.type == .pdf {
+                    let url = URL(fileURLWithPath: NSTemporaryDirectory() + "ios_scan_\(arc4random()).pdf")
+                    try? content.data.write(to: url)
+                    files.append(url)
+                } else {
+                    imageData = content.data
+                    imageType = content.type.rawValue
                 }
             }
             
@@ -196,8 +204,8 @@ public class InputPasteboardParser: NSObject {
             let previous = files.count
             var exceedSize: Int64?
             var rejectedForSize = false
-            let isMediaReplacement = chatInteraction.presentation.interfaceState.editState?.canEditMedia == true && (files.count == 1 || image != nil)
-            let journey = previous > 0 || image != nil ? chatInteraction.makeMediaAnalyticsJourney(context: analyticsContext, entry: .clipboard, mode: .media) : nil
+            let isMediaReplacement = chatInteraction.presentation.interfaceState.editState?.canEditMedia == true && (files.count == 1 || imageData != nil)
+            let journey = previous > 0 || imageData != nil ? chatInteraction.makeMediaAnalyticsJourney(context: analyticsContext, entry: .clipboard, mode: .media) : nil
 
             
             
@@ -227,7 +235,7 @@ public class InputPasteboardParser: NSObject {
                 journey?.blocked(rejectedForSize ? .sizeLimit : .fileUnavailable)
             }
             if let peer = chatInteraction.presentation.peer, let permissionText = permissionText(from: peer, for: .banSendMedia) {
-                if !files.isEmpty || image != nil {
+                if !files.isEmpty || imageData != nil {
                     if isMediaReplacement {
                         chatInteraction.rejectMediaReplacement(entry: .clipboard, mode: .media, context: analyticsContext, reason: .permission)
                     }
@@ -243,9 +251,16 @@ public class InputPasteboardParser: NSObject {
                     chatInteraction?.applyMediaReplacement(media, request: replacement)
                 })
                 return false
-            } else if let image = image, let editState = chatInteraction.presentation.interfaceState.editState, editState.canEditMedia {
+            } else if let imageData = imageData, let editState = chatInteraction.presentation.interfaceState.editState, editState.canEditMedia {
                 let replacement = chatInteraction.beginMediaReplacement(entry: .clipboard, mode: .media, context: analyticsContext)
-                _ = analyticsContext.preservingPresentation(putToTemp(image: image, compress: false) |> mapToSignal {Sender.generateMedia(for: MediaSenderContainer(path: regramPastedPhotoPath($0), isFile: false), account: chatInteraction.interactionContext.account, isSecretRelated: chatInteraction.peerId.namespace == Namespaces.Peer.SecretChat) } |> deliverOnMainQueue).start(next: { [weak chatInteraction] media, _ in
+                _ = analyticsContext.preservingPresentation(importImage(imageData: imageData, typeIdentifier: imageType) |> mapToSignal { path -> Signal<(Media, String), NoError> in
+                    guard let path else {
+                        chatInteraction.failMediaReplacement(replacement, reason: .preparation)
+                        alert(for: window, info: L.unscoped.unknownError)
+                        return .complete()
+                    }
+                    return Sender.generateMedia(for: MediaSenderContainer(path: regramPastedPhotoPath(path), isFile: false), account: chatInteraction.interactionContext.account, isSecretRelated: chatInteraction.peerId.namespace == Namespaces.Peer.SecretChat)
+                } |> deliverOnMainQueue).start(next: { [weak chatInteraction] media, _ in
                     chatInteraction?.applyMediaReplacement(media, request: replacement)
                 })
                 return false
@@ -254,9 +269,14 @@ public class InputPasteboardParser: NSObject {
             if !files.isEmpty {
                 chatInteraction.showPreviewSender(files, true, nil, analyticsContext: analyticsContext, journey: journey)
                 return false
-            } else if let image = image {
+            } else if let imageData = imageData {
                 journey?.preparing()
-                _ = (putToTemp(image: image, compress: false) |> deliverOnMainQueue).start(next: { [weak chatInteraction] (path) in
+                _ = importImage(imageData: imageData, compress: false, typeIdentifier: imageType).start(next: { [weak chatInteraction] path in
+                    guard let path else {
+                        journey?.fail(.preparation)
+                        alert(for: window, info: L.unscoped.unknownError)
+                        return
+                    }
                     chatInteraction?.showPreviewSender([URL(fileURLWithPath: regramPastedPhotoPath(path))], true, nil, analyticsContext: analyticsContext, journey: journey)
                 })
                 return false
@@ -268,5 +288,26 @@ public class InputPasteboardParser: NSObject {
         return true
     }
     
+    private class func importImage(imageData: Data, compress: Bool = true, typeIdentifier: String? = nil) -> Signal<String?, NoError> {
+        if typeIdentifier == "public.svg-image" {
+            let rendered: Signal<NSImage?, NoError> = Signal { subscriber in
+                let request = DocumentClient.fast.renderPDFNatural(data: imageData, includeText: false) { page in
+                    subscriber.putNext(page.map { NSImage(cgImage: $0.image, size: $0.imageSize) })
+                    subscriber.putCompletion()
+                }
+                return ActionDisposable { request.cancel() }
+            }
+            return rendered |> mapToSignal { image -> Signal<String?, NoError> in
+                guard let image else { return .single(nil) }
+                return putToTemp(image: image, compress: compress) |> map { Optional($0) } |> then(.single(nil)) |> take(1)
+            } |> deliverOnMainQueue
+        }
+        return putToTemp(imageData: imageData, compress: compress, typeIdentifier: typeIdentifier)
+        |> map { Optional($0) }
+        |> then(.single(nil))
+        |> take(1)
+        |> deliverOnMainQueue
+    }
+
 }
 

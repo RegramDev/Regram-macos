@@ -27,6 +27,7 @@ public final class RGAdSemanticCache {
     private let now: () -> Double
     private var values = RGAdBoundedCache<String, Entry>(countLimit: 1024, costLimit: 512 * 1024)
     private var dirty = false
+    private var evictedFromMemory = false
     private static let lifetime: Double = 7 * 24 * 3600
     public var count: Int { values.count }
     public var estimatedMemoryCost: Int { values.totalCost }
@@ -58,7 +59,7 @@ public final class RGAdSemanticCache {
             let vocabulary = json["vocabularySHA256"] as? String, vocabulary.count == 64
         else { return nil }
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "development"
-        return digest(Data("semantic-2:\(build):\(ProcessInfo.processInfo.operatingSystemVersionString):".utf8) + data)
+        return digest(Data("semantic-3:\(build):\(ProcessInfo.processInfo.operatingSystemVersionString):".utf8) + data)
     }
 
     public func key(for input: RGAdInput) -> String? {
@@ -87,9 +88,17 @@ public final class RGAdSemanticCache {
         return result.predictions.allSatisfy { rgAdValid($0.range, boundaries: boundaries) }
             && result.promotionalQuotes.allSatisfy { rgAdValid($0, boundaries: boundaries) }
     }
-    public func result(for key: String?, input: RGAdInput) -> RGAdSemanticResult? {
+    public func inMemoryResult(for key: String?, input: RGAdInput) -> RGAdSemanticResult? {
         guard let key, let entry = values[key], current(entry), valid(entry.result, for: input) else { return nil }
         return entry.result
+    }
+    public func result(for key: String?, input: RGAdInput) -> RGAdSemanticResult? {
+        if let cached = inMemoryResult(for: key, input: input) { return cached }
+        if evictedFromMemory {
+            load()
+            return inMemoryResult(for: key, input: input)
+        }
+        return nil
     }
     public func insert(_ result: RGAdSemanticResult, for key: String?, input: RGAdInput) {
         guard let key, key.count == 64, valid(result, for: input) else { return }
@@ -100,6 +109,7 @@ public final class RGAdSemanticCache {
     }
 
     public func load() {
+        evictedFromMemory = false
         guard let namespace else { return }
         do {
             guard (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max) <= 786_432 else { return }
@@ -112,7 +122,7 @@ public final class RGAdSemanticCache {
                 Set(snapshot.entries.map(\.key)).count == snapshot.entries.count
             else { return }
             for entry in snapshot.entries
-            where entry.key.count == 64 && entry.key.allSatisfy(\.isHexDigit) && entry.result.completed && current(entry) {
+            where entry.key.count == 64 && entry.key.allSatisfy(\.isHexDigit) && entry.result.completed && current(entry) && values[entry.key] == nil {
                 values.insert(entry, for: entry.key, cost: entry.cost)
             }
         } catch {
@@ -121,6 +131,7 @@ public final class RGAdSemanticCache {
 
     public func takeWriter() -> (() -> Void)? {
         guard dirty, let namespace else { return nil }
+        if evictedFromMemory { load() }
         dirty = false
         let snapshot = Snapshot(namespace: namespace, entries: values.orderedEntries.map { $0.1 }.filter(current))
         let file = self.file
@@ -153,5 +164,6 @@ public final class RGAdSemanticCache {
     public func removeAllFromMemory() {
         values.removeAll()
         dirty = false
+        evictedFromMemory = true
     }
 }

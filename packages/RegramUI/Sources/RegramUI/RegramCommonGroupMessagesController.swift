@@ -354,7 +354,7 @@ private func commonGroupMessagesEntries(_ state: CommonGroupMessagesState, conte
 
 public func RegramCommonGroupMessagesController(context: any AccountContextProtocol, authorPeerId: PeerId) -> InputDataController {
     let search = CommonGroupMessagesSearch(context: context, authorPeerId: authorPeerId)
-    let signal = combineLatest(search.state.get(), appearanceSignal) |> deliverOnPrepareQueue |> map { state, _ in
+    let signal = combineLatest(search.state.get(), appearanceSignal) |> deliverOnMainQueue |> map { state, _ in
         InputDataSignalValue(entries: commonGroupMessagesEntries(state, context: context, authorPeerId: authorPeerId, search: search))
     }
     let controller = RegramFormController(dataSignal: signal, title: regramString("CommonGroups.PageTitle"), removeAfterDisappear: false, hasDone: false, identifier: "regram.commonGroupMessages")

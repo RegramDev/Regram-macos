@@ -1,5 +1,4 @@
 import Cocoa
-import TGUIKit
 import TelegramTheme
 import AppAnalytics
 
@@ -8,22 +7,22 @@ public let photoExts:[String] = ["png","jpg","jpeg","tiff", "heic"]
 public let videoExts:[String] = ["mp4","mov","avi", "m4v"]
 public let audioExts:[String] = ["mp3","wav", "m4a", "ogg"]
 
-public func filePanel(with exts:[String]? = nil, allowMultiple:Bool = true, canChooseDirectories: Bool = false, for window:Window, appearance: NSAppearance? = theme.appearance, completion:@escaping ([String]?)->Void) {
+public func filePanel(with exts:[String]? = nil, allowMultiple:Bool = true, canChooseDirectories: Bool = false, for window:NSWindow, appearance: NSAppearance? = theme.appearance, completion:@escaping ([String]?)->Void) {
     filePanel(with: exts, allowMultiple: allowMultiple, canChooseDirectories: canChooseDirectories, for: window, appearance: appearance, analyticsContext: nil, completion: completion)
 }
 
-public func filePanel(with exts:[String]? = nil, allowMultiple:Bool = true, canChooseDirectories: Bool = false, for window:Window, appearance: NSAppearance? = theme.appearance, analyticsContext: AnalyticsContext?, completion:@escaping ([String]?)->Void) {
+public func filePanel(with exts:[String]? = nil, allowMultiple:Bool = true, canChooseDirectories: Bool = false, for window:NSWindow, appearance: NSAppearance? = theme.appearance, analyticsContext: AnalyticsContext?, completion:@escaping ([String]?)->Void) {
     presentFilePanel(with: exts, allowMultiple: allowMultiple, canChooseDirectories: canChooseDirectories, for: window, appearance: appearance, analyticsContext: analyticsContext, cancelled: nil, completion: completion)
 }
 
-public func filePanel(with exts:[String]? = nil, allowMultiple:Bool = true, canChooseDirectories: Bool = false, for window:Window, appearance: NSAppearance? = theme.appearance, analyticsContext: AnalyticsContext?, cancelled: @escaping () -> Void, completion:@escaping ([String]?)->Void) {
+public func filePanel(with exts:[String]? = nil, allowMultiple:Bool = true, canChooseDirectories: Bool = false, for window:NSWindow, appearance: NSAppearance? = theme.appearance, analyticsContext: AnalyticsContext?, cancelled: @escaping () -> Void, completion:@escaping ([String]?)->Void) {
     presentFilePanel(with: exts, allowMultiple: allowMultiple, canChooseDirectories: canChooseDirectories, for: window, appearance: appearance, analyticsContext: analyticsContext, cancelled: cancelled, completion: completion)
 }
 
-private func presentFilePanel(with exts: [String]?, allowMultiple: Bool, canChooseDirectories: Bool, for window: Window, appearance: NSAppearance?, analyticsContext: AnalyticsContext?, cancelled: (() -> Void)?, completion: @escaping ([String]?) -> Void) {
+private func presentFilePanel(with exts: [String]?, allowMultiple: Bool, canChooseDirectories: Bool, for window: NSWindow, appearance: NSAppearance?, analyticsContext: AnalyticsContext?, cancelled: (() -> Void)?, completion: @escaping ([String]?) -> Void) {
     let analyticsContext = analyticsContext ?? Analytics.shared.unresolvedContext()
     let analyticsPresentation = analyticsContext.beginPresentation()
-    delay(0.01, closure: {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: {
         var result:[String] = []
         let panel:NSOpenPanel = NSOpenPanel()
         panel.canChooseFiles = true
@@ -40,8 +39,12 @@ private func presentFilePanel(with exts: [String]?, allowMultiple: Bool, canChoo
                 for url in panel.urls {
                     let path:String = url.path
                     if let exts = exts {
-                        let ext:String = path.nsstring.pathExtension.lowercased()
-                        if exts.contains(ext) || (canChooseDirectories && path.isDirectory) {
+                        let ext = (path as NSString).pathExtension.lowercased()
+                        var isDirectory: ObjCBool = false
+                        if !exts.contains(ext), canChooseDirectories {
+                            _ = FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+                        }
+                        if exts.contains(ext) || isDirectory.boolValue {
                             result.append(path)
                         }
                     } else {
@@ -57,14 +60,14 @@ private func presentFilePanel(with exts: [String]?, allowMultiple: Bool, canChoo
     })
 }
 
-public func selectFolder(for window:Window, completion:@escaping (String)->Void) {
+public func selectFolder(for window:NSWindow, completion:@escaping (String)->Void) {
     selectFolder(for: window, analyticsContext: nil, completion: completion)
 }
 
-public func selectFolder(for window:Window, analyticsContext: AnalyticsContext?, completion:@escaping (String)->Void) {
+public func selectFolder(for window:NSWindow, analyticsContext: AnalyticsContext?, completion:@escaping (String)->Void) {
     let analyticsContext = analyticsContext ?? Analytics.shared.unresolvedContext()
     let analyticsPresentation = analyticsContext.beginPresentation()
-    delay(0.01, closure: {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: {
         var result:[String] = []
         let panel:NSOpenPanel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -102,7 +105,7 @@ private func atomicCopyFileForSavePanel(sourcePath: String, destinationURL: URL,
                 try? manager.removeItem(at: replacementDir)
             }
             let temporary = replacementDir.appendingPathComponent(destinationURL.lastPathComponent)
-            try manager.copyItem(at: sourceURL, to: temporary)
+            try FilePanelsHooks.copyItem(atPath: sourcePath, toPath: temporary.path)
             if (try? manager.attributesOfItem(atPath: destinationURL.path)) != nil {
                 _ = try manager.replaceItemAt(destinationURL, withItemAt: temporary)
             } else {
@@ -119,21 +122,21 @@ private func atomicCopyFileForSavePanel(sourcePath: String, destinationURL: URL,
     }
 }
 
-public func savePanel(file:String, ext:String, for window:Window, defaultName: String? = nil, completion:((String?)->Void)? = nil) {
+public func savePanel(file:String, ext:String, for window:NSWindow, defaultName: String? = nil, completion:((String?)->Void)? = nil) {
     savePanel(file: file, ext: ext, for: window, defaultName: defaultName, analyticsContext: nil, completion: completion)
 }
 
-public func savePanel(file:String, ext:String, for window:Window, defaultName: String? = nil, analyticsContext: AnalyticsContext?, completion:((String?)->Void)? = nil) {
+public func savePanel(file:String, ext:String, for window:NSWindow, defaultName: String? = nil, analyticsContext: AnalyticsContext?, completion:((String?)->Void)? = nil) {
     
     let analyticsContext = analyticsContext ?? Analytics.shared.unresolvedContext()
     let analyticsPresentation = analyticsContext.beginPresentation()
-    delay(0.01, closure: {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: {
         let savePanel:NSSavePanel = NSSavePanel()
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
         let trimmedDefault = defaultName?.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         if let name = trimmedDefault, !name.isEmpty {
-            if name.nsstring.pathExtension.isEmpty && !ext.isEmpty {
+            if (name as NSString).pathExtension.isEmpty && !ext.isEmpty {
                 savePanel.nameFieldStringValue = "\(name).\(ext)"
             } else {
                 savePanel.nameFieldStringValue = name
@@ -155,7 +158,7 @@ public func savePanel(file:String, ext:String, for window:Window, defaultName: S
                     switch copyResult {
                     case .success:
                         completion?(saveUrl.path)
-                        delay(0.3, closure: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: {
                             FilePanelsHooks.shared?.showSavedPathSuccess(saveUrl.path)
                         })
                     case let .failure(error):
@@ -171,15 +174,15 @@ public func savePanel(file:String, ext:String, for window:Window, defaultName: S
     })
 }
 
-public func savePanel(file:String, named:String, for window:Window, completion:((String)->Void)? = nil) {
+public func savePanel(file:String, named:String, for window:NSWindow, completion:((String)->Void)? = nil) {
     savePanel(file: file, named: named, for: window, analyticsContext: nil, completion: completion)
 }
 
-public func savePanel(file:String, named:String, for window:Window, analyticsContext: AnalyticsContext?, completion:((String)->Void)? = nil) {
+public func savePanel(file:String, named:String, for window:NSWindow, analyticsContext: AnalyticsContext?, completion:((String)->Void)? = nil) {
     
     let analyticsContext = analyticsContext ?? Analytics.shared.unresolvedContext()
     let analyticsPresentation = analyticsContext.beginPresentation()
-    delay(0.01, closure: {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: {
         let savePanel:NSSavePanel = NSSavePanel()
         let sanitized = named.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         savePanel.nameFieldStringValue = sanitized.isEmpty ? "file" : sanitized

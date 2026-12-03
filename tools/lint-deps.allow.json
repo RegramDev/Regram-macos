@@ -1,0 +1,17 @@
+{
+  "ChatHistoryModel -> RegramServices": "Reza translation, transcription, and ad-filtering services in chat history",
+  "ChatUI -> RegramUI": "Reza bookmark, media details, and outgoing translation form sheets",
+  "EntertainmentUI -> Reactions": "Direct dependency after removing Reactions from TelegramContext",
+  "GalleryUI -> FetchManager": "Reza media metadata and gallery prefetch coordination",
+  "InputTextView -> TGModernGrowingTextView": "Hosts LoomInputControl moved out of InputDataUI hub",
+  "RegramSignals -> SwiftSignalKit": "Reza Core member bridges preference notifications to SwiftSignalKit inside SharedCore",
+  "RegramUI -> AlertsUI": "Reza Pro settings confirmation dialogs and alerts",
+  "RegramUI -> AvatarUI": "Reza Pro peer rows render chat avatars natively",
+  "RegramUI -> ChatHistoryModel": "Reza Pro showroom, bookmarks, and retained history screens",
+  "RegramUI -> PhoneNumberUtils": "Reza Pro phone number formatting utilities",
+  "SceneEffects -> Reactions": "Direct dependency after removing Reactions from TelegramContext",
+  "SharedCore -> RegramSignals": "Single dynamic SharedCore umbrella hosts RegramCore and RegramSignals singletons for TelegramCore and UI",
+  "StarsUI -> ChatHistoryModel": "Reza local gifts state integration in Stars and Gifts screens",
+  "WalletUI -> ChatHistoryModel": "Reza local gifts state integration in Wallet balance screens",
+  "WidgetUI -> RegramServices": "Reza services integration for app widgets"
+}

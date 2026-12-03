@@ -292,6 +292,28 @@ func regramCommitMessageTranslation(transaction: Transaction, original: Message,
     return true
 }
 
+public func regramProtectedTranslationEntityIds(in text: String, entities: [MessageTextEntity]) -> Set<Int> {
+    let nsText = text as NSString
+    return Set(entities.enumerated().compactMap { index, entity -> Int? in
+        switch entity.type {
+        case .Url, .Email, .Code, .Pre, .Mention, .TextMention, .Hashtag, .BotCommand, .CustomEmoji, .PhoneNumber, .BankCard, .TonAddress, .FormattedDate:
+            return index
+        case .TextUrl:
+            let lower = entity.range.lowerBound
+            let count = entity.range.count
+            if lower >= 0, count > 0, lower + count <= nsText.length {
+                let anchor = nsText.substring(with: NSRange(location: lower, length: count)).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if anchor.hasPrefix("http://") || anchor.hasPrefix("https://") || anchor.hasPrefix("t.me/") || anchor.hasPrefix("tg://") {
+                    return index
+                }
+            }
+            return nil
+        default:
+            return nil
+        }
+    })
+}
+
 func regramTranslateMessages(account: Account, messageIds: [MessageId], to: String, settings: RegramAccountSettings, configurationIdentity: String? = nil, isCurrent: @escaping () -> Bool, tone: TranslationTone = .neutral) -> Signal<Void, TranslateFetchError> {
     let identity = configurationIdentity ?? settings.translationIdentity
     let current: () -> Bool = {
@@ -337,12 +359,7 @@ func regramTranslateMessages(account: Account, messageIds: [MessageId], to: Stri
                 }
                 let entities = part.entities
                 let ranges = entities.enumerated().map { RGTranslationLinkPlan.ProtectedRange(range: NSRange(location: $0.element.range.lowerBound, length: $0.element.range.count), id: $0.offset) }
-                let protected = Set(entities.enumerated().compactMap { index, entity -> Int? in
-                    switch entity.type {
-                    case .Url, .TextUrl, .Email, .Code, .Pre, .Mention, .TextMention, .Hashtag, .BotCommand, .CustomEmoji, .PhoneNumber, .BankCard, .TonAddress, .FormattedDate: return index
-                    default: return nil
-                    }
-                })
+                let protected = regramProtectedTranslationEntityIds(in: part.text, entities: entities)
                 return regramProtectedTranslation(text: part.text, to: to, accountId: account.peerId.toInt64(), settings: backendSettings, ranges: ranges, protectedIds: protected, context: context, permitsNetworkFallback: permission, telegramTranslate: telegramTranslate)
                 |> map { result in
                     let converted = result.ranges.compactMap { range -> MessageTextEntity? in
@@ -373,7 +390,7 @@ func regramTranslateMessages(account: Account, messageIds: [MessageId], to: Stri
             deferred { () -> Signal<Void, TranslateFetchError> in
                 guard current() else { return .fail(.outdated) }
                 guard let originalPage = regramRichTranslationPage(message) else { return .single(()) }
-                return TelegramEngine(account: account).messages.translateRichMessage(messageId: message.id, toLang: target, tone: tone, persist: false)
+                return TelegramEngine(account: account).messages.translateRichMessage(messageId: message.id, toLang: target, tone: tone, storeTranslation: false)
                 |> mapError { _ in TranslateFetchError.network }
                 |> `catch` { _ -> Signal<InstantPage?, TranslateFetchError> in .single(nil) }
                 |> mapToSignal { page -> Signal<Void, TranslateFetchError> in

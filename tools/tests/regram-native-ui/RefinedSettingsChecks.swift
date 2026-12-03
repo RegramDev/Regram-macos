@@ -1,7 +1,6 @@
 import Cocoa
 import TGUIKit
 import InputDataUI
-import GeneralRows
 import TelegramTheme
 import SwiftSignalKit
 

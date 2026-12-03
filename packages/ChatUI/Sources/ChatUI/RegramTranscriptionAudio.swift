@@ -51,15 +51,23 @@ func rgPrepareTranscriptionAudio(path: String) -> Signal<RGTranscriptionAudio, R
                     while input.isReadyForMoreMediaData {
                         if cancelled.with({ $0 }) {
                             didFinish = true
-                            input.markAsFinished()
-                            assetWriter.cancelWriting()
+                            if assetWriter.status == .writing {
+                                assetWriter.cancelWriting()
+                            }
                             return
                         }
                         guard let sample = source.readSampleBuffer(drainRemainingFrames: true) else {
                             didFinish = true
-                            input.markAsFinished()
                             guard sampleCount > 0 else {
-                                assetWriter.cancelWriting()
+                                if assetWriter.status == .writing {
+                                    assetWriter.cancelWriting()
+                                }
+                                subscriber.putError(.invalidAudio)
+                                return
+                            }
+                            if assetWriter.status == .writing {
+                                input.markAsFinished()
+                            } else {
                                 subscriber.putError(.invalidAudio)
                                 return
                             }
@@ -82,8 +90,9 @@ func rgPrepareTranscriptionAudio(path: String) -> Signal<RGTranscriptionAudio, R
                         }
                         guard input.append(sample) else {
                             didFinish = true
-                            input.markAsFinished()
-                            assetWriter.cancelWriting()
+                            if assetWriter.status == .writing {
+                                assetWriter.cancelWriting()
+                            }
                             subscriber.putError(.invalidAudio)
                             return
                         }
@@ -98,11 +107,12 @@ func rgPrepareTranscriptionAudio(path: String) -> Signal<RGTranscriptionAudio, R
         return ActionDisposable {
             _ = cancelled.swap(true)
             queue.async {
-                if !didFinish, writer?.status == .writing {
+                if !didFinish {
                     didFinish = true
-                    writerInput?.markAsFinished()
+                    if writer?.status == .writing { writer?.cancelWriting() }
+                } else if writer?.status == .writing {
+                    writer?.cancelWriting()
                 }
-                if writer?.status == .writing { writer?.cancelWriting() }
                 writerInput = nil
                 writer = nil
             }

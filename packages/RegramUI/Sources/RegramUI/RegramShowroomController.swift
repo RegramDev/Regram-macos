@@ -1,6 +1,7 @@
 import Cocoa
 import TGUIKit
 import SwiftSignalKit
+import TelegramCore
 import TelegramContext
 import TelegramTheme
 import InputDataUI
@@ -23,7 +24,8 @@ public func RegramShowroomController(context: any AccountContextProtocol, focusS
     let account = regramLocalGiftsAccount(context: context)
     let initial = RGLocalGiftsStore.shared.state(account: account)
     func phoneParts(_ number: String) -> (String, String) {
-        let code = number.hasPrefix("888") ? "888" : (lookupCountryIdByNumber(number, configuration: PhoneNumberUtilsHooks.shared.currentCountriesConfiguration(context).with { $0 })?.1.code ?? "")
+        let configuration = (AppActions.perform(.phoneNumberCurrentCountriesConfiguration, context) ?? Atomic(value: CountriesConfiguration(countries: []))).with { $0 }
+        let code = number.hasPrefix("888") ? "888" : (lookupCountryIdByNumber(number, configuration: configuration)?.1.code ?? "")
         return (code, String(number.dropFirst(code.count)))
     }
     let parts = phoneParts(initial.phoneNumber)
@@ -75,7 +77,7 @@ public func RegramShowroomController(context: any AccountContextProtocol, focusS
         page.row("savePhone", title: regramString("LocalPhone.Save"), action: { savePhone(true) })
         page.text(regramString("LocalPhone.Hint"))
         page.section("LocalRating.Title")
-        page.input("rating", value: state.rating, title: "", placeholder: regramString("LocalRating.Level"), limit: 6)
+        page.input("rating", value: state.rating, title: regramString("LocalRating.Level"), placeholder: "0", limit: 6)
         page.row("ratingEnabled", title: regramString("LocalRating.Enabled"), type: .switchable(state.local.ratingEnabled), action: { saveRating(!RGLocalGiftsStore.shared.state(account: account).ratingEnabled) })
         page.row("saveRating", title: regramString("LocalRating.Save"), action: { saveRating(true) })
         page.text(regramString("LocalRating.Level") + "\n" + regramString("LocalRating.Hint"))
@@ -84,12 +86,12 @@ public func RegramShowroomController(context: any AccountContextProtocol, focusS
         page.text(regramString("LocalGifts.Notice"))
         if state.local.enabled {
             page.section("LocalGifts.Balance")
-            page.input("balance", value: state.stars, title: "", placeholder: regramString("LocalGifts.Balance"), limit: 16)
+            page.input("balance", value: state.stars, title: regramString("LocalGifts.Balance"), placeholder: "0", limit: 16)
             page.row("saveBalance", title: regramString("LocalGifts.SaveBalance"), action: { saveBalance(.stars) })
             page.row("currentBalance", title: regramString("LocalGifts.CurrentBalance"), type: .context(String(state.local.balance)))
             page.text(regramString("LocalGifts.BalanceHint") + "\n" + regramString("LocalGifts.NativeHint"))
             page.section("LocalGifts.TonBalance")
-            page.input("tonBalance", value: state.ton, title: "", placeholder: regramString("LocalGifts.TonBalance"), limit: 26)
+            page.input("tonBalance", value: state.ton, title: regramString("LocalGifts.TonBalance"), placeholder: "0", limit: 26)
             page.row("saveTonBalance", title: regramString("LocalGifts.SaveTonBalance"), action: { saveBalance(.ton) })
             page.row("walletCard", title: regramString("LocalWallet.Enabled"), type: .switchable(state.local.walletCardEnabled), action: { result(RGLocalGiftsStore.shared.setWalletCardEnabled(account: account, enabled: !RGLocalGiftsStore.shared.state(account: account).walletCardEnabled)) })
             page.text(regramString("LocalGifts.TonHint") + "\n" + regramString("LocalWallet.Hint"))

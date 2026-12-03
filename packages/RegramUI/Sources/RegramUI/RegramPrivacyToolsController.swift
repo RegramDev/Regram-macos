@@ -44,7 +44,8 @@ private func regramPrivacyToolsController(context: any AccountContextProtocol, g
             }
             if showsMarker {
                 let enabled = antiRevokeActive
-                rows.append(.general(sectionId: sectionId, index: Int32(keys.count), value: .none, error: nil, identifier: InputDataIdentifier("antiFeatures.revokedMarker"), data: .init(name: regramString("RevokedMarker.Title"), color: enabled ? theme.colors.text : theme.colors.grayText, type: .next, viewType: .lastItem, enabled: enabled, action: {
+                let markerStyle = RegramRevokedMarker(settings: settings).style
+                rows.append(.general(sectionId: sectionId, index: Int32(keys.count), value: .none, error: nil, identifier: InputDataIdentifier("antiFeatures.revokedMarker"), data: .init(name: regramString("RevokedMarker.Title"), color: enabled ? theme.colors.text : theme.colors.grayText, type: .nextContext(regramString("RevokedMarker.Style." + markerStyle.rawValue)), viewType: .lastItem, enabled: enabled, action: {
                     let current = RegramPreferences.shared.settings(accountId: accountId)
                     guard current["antiRevoke"].bool || !current["antiRevokePeerIds"].strings.isEmpty else { return }
                     context.bindings.rootNavigation().push(RegramRevokedMarkerController(context: context))
@@ -57,7 +58,7 @@ private func regramPrivacyToolsController(context: any AccountContextProtocol, g
         rows.append(.desc(sectionId: Int32(groups.count), index: Int32((groups.last?.count ?? 0) + 1), text: .plain(regramString(ghostMode ? "Ghost.Notice" : "AntiFeatures.Notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
         return InputDataSignalValue(entries: rows)
     }
-    let controller = RegramFormController(dataSignal: signal, title: regramString(ghostMode ? "Ghost.Header" : "AntiFeatures.Header"), removeAfterDisappear: false, hasDone: false, identifier: "regram.privacyTools")
+    let controller = RegramFormController(dataSignal: signal, title: regramString(ghostMode ? "Ghost.Header" : "AntiFeatures.Header"), removeAfterDisappear: false, hasDone: false, identifier: ghostMode ? "regram.ghostMode" : "regram.antiFeatures")
     regramFocusSettings(controller, page: page, item: focusSetting)
     return controller
 }
@@ -87,11 +88,10 @@ public func RegramRevokedMarkerController(context: any AccountContextProtocol, f
         let choices = RegramRevokedMarker.Style.allCases.map { style in ContextMenuItem(regramString("RevokedMarker.Style." + style.rawValue), handler: { update { $0.style = style } }, state: marker.style == style ? .on : .off) }
         rows.append(.general(sectionId: 1, index: 0, value: .none, error: nil, identifier: InputDataIdentifier("revokedMarker.style"), data: .init(name: regramString("RevokedMarker.Style"), color: theme.colors.text, type: .contextSelector(regramString("RevokedMarker.Style." + marker.style.rawValue), choices), viewType: marker.style == .none ? .singleItem : .firstItem)))
         if marker.style == .text {
-            rows.append(.input(sectionId: 1, index: 1, value: .string(marker.text), error: nil, identifier: InputDataIdentifier("revokedMarker.text"), mode: .plain, data: .init(viewType: .innerItem), placeholder: .init(regramString("RevokedMarker.Text")), inputPlaceholder: regramString("RevokedMarker.DefaultText"), filter: RegramRevokedMarker.normalizedText, limit: 384))
+            rows.append(.input(sectionId: 1, index: 1, value: .string(marker.text), error: nil, identifier: InputDataIdentifier("revokedMarker.text"), mode: .plain, data: .init(viewType: .innerItem), placeholder: .init(regramString("RevokedMarker.Text")), inputPlaceholder: regramString("RevokedMarker.DefaultText"), filter: { $0.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "") }, limit: 384))
         }
         if marker.style != .none {
-            rows.append(.input(sectionId: 1, index: 2, value: .string(marker.color), error: nil, identifier: InputDataIdentifier("revokedMarker.color"), mode: .plain, data: .init(viewType: .lastItem), placeholder: .init(regramString("RevokedMarker.Color")), inputPlaceholder: "#RRGGBB", filter: { $0.uppercased() }, limit: 32))
-            if invalidColor { rows.append(.desc(sectionId: 1, index: 3, text: .plain(regramString("RevokedMarker.InvalidColor")), data: .init(color: theme.colors.redUI, viewType: .textBottomItem))) }
+            rows.append(.input(sectionId: 1, index: 2, value: .string(marker.color), error: invalidColor ? .init(description: regramString("RevokedMarker.InvalidColor"), target: .data) : nil, identifier: InputDataIdentifier("revokedMarker.color"), mode: .plain, data: .init(viewType: .lastItem), placeholder: .init(regramString("RevokedMarker.Color")), inputPlaceholder: "#RRGGBB", filter: { $0.uppercased() }, limit: 32))
         }
         rows.append(.desc(sectionId: 1, index: 4, text: .plain(regramString("RevokedMarker.Notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
         rows.append(.sectionId(1, type: .normal))
@@ -113,6 +113,7 @@ public func RegramRevokedMarkerController(context: any AccountContextProtocol, f
         rows.append(.sectionId(3, type: .normal))
         rows.append(.general(sectionId: 4, index: 7, value: .none, error: nil, identifier: InputDataIdentifier("revokedMarker.apply"), data: .init(name: regramString("Common.Save"), color: theme.colors.accent, type: .none, viewType: .singleItem, enabled: !invalidColor, action: {
             var marker = state.with { $0 }
+            marker.text = RegramRevokedMarker.normalizedText(marker.text)
             let current = RegramPreferences.shared.settings(accountId: accountId)
             marker.dimMessages = current["revokedMarkerDimMessages"].bool
             guard !context.isFrozen, current["antiRevoke"].bool || !current["antiRevokePeerIds"].strings.isEmpty, marker.style == .none || marker.color.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || RegramRevokedMarker.rgb(marker.color) != nil else { return }
@@ -123,11 +124,11 @@ public func RegramRevokedMarkerController(context: any AccountContextProtocol, f
     }
     let controller = RegramFormController(dataSignal: signal, title: regramString("RevokedMarker.Title"), updateDatas: { data in
         update { marker in
-            if let text = data[InputDataIdentifier("revokedMarker.text")]?.stringValue { marker.text = RegramRevokedMarker.normalizedText(text) }
+            if let text = data[InputDataIdentifier("revokedMarker.text")]?.stringValue { marker.text = text }
             if let color = data[InputDataIdentifier("revokedMarker.color")]?.stringValue { marker.color = color }
         }
         return .fail(.none)
-    }, removeAfterDisappear: false, hasDone: false, identifier: "regram.privacyTools")
+    }, removeAfterDisappear: false, hasDone: false, identifier: "regram.revokedMarker")
     regramFocusSettings(controller, page: "revokedMarker", item: focusSetting)
     return controller
 }

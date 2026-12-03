@@ -35,7 +35,7 @@ final class CanvasMediaBlockTests: AppKitTestCase {
         XCTAssertEqual(RichTextEditorUI.MediaKind(rawValue: "video"), RichTextEditorUI.MediaKind.video, "the host inserts video via the \"video\" kind string")
         let v = DocumentCanvasView()
         v.setModelBlocks([
-            .media(MediaBlock(id: BlockID("v"), kind: .video, mediaID: "vid")),       // hosted chat node
+            .media(MediaBlock(id: BlockID("v"), kind: .video, mediaID: "vid")),
             .media(MediaBlock(id: BlockID("i"), kind: .image, mediaID: "img", naturalSize: Size2D(width: 10, height: 10))),
         ], width: 400)
         XCTAssertTrue(v.boxes[0] is MediaBlockBox, "video renders as a hosted media view, like file/audio/map")
@@ -53,6 +53,7 @@ final class CanvasMediaBlockTests: AppKitTestCase {
                           mapper: AttributedStringMapper(), width: 300)
         }
         XCTAssertTrue(box(.video).mediaBleeds, "video fills the full bled width, like a photo")
+        XCTAssertTrue(box(.image).mediaBleeds)
         XCTAssertFalse(box(.file).mediaBleeds)
         XCTAssertFalse(box(.audio).mediaBleeds)
         XCTAssertFalse(box(.map).mediaBleeds)

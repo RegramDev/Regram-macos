@@ -18,8 +18,6 @@ public enum RegramSettingsArtwork {
             return generateImage(CGSize(width: 24, height: 24), contextGenerator: { size, context in
                 let bounds = CGRect(origin: .zero, size: size)
                 context.clear(bounds)
-                context.translateBy(x: 0, y: size.height)
-                context.scaleBy(x: 1, y: -1)
                 context.addPath(CGPath(roundedRect: bounds, cornerWidth: 5, cornerHeight: 5, transform: nil))
                 context.clip()
                 context.interpolationQuality = .high
@@ -30,33 +28,85 @@ public enum RegramSettingsArtwork {
 
     static func category(_ category: RegramCategory) -> CGImage? {
         let symbol: String
+        let top: UInt32
+        let bottom: UInt32
         switch category {
-        case .messages: symbol = "bubble.left.and.bubble.right"
-        case .input: symbol = "keyboard"
-        case .translation: symbol = "character.bubble"
-        case .privacy: symbol = "hand.raised"
-        case .media: symbol = "photo.on.rectangle"
-        case .appearance: symbol = "paintpalette"
-        case .network: symbol = "network"
-        case .tools: symbol = "slider.horizontal.3"
-        case .notifications: symbol = "bell"
+        case .messages:
+            symbol = "bubble.left.and.bubble.right.fill"
+            top = 0x2F9BFF
+            bottom = 0x007AFF
+        case .input:
+            symbol = "keyboard.fill"
+            top = 0x7A78F0
+            bottom = 0x5856D6
+        case .translation:
+            symbol = "character.bubble.fill"
+            top = 0xC66EF2
+            bottom = 0x9B3FD6
+        case .privacy:
+            symbol = "hand.raised.fill"
+            top = 0xFFAC33
+            bottom = 0xF57C00
+        case .media:
+            symbol = "photo.on.rectangle.angled"
+            top = 0xFF5C7A
+            bottom = 0xE62E5C
+        case .appearance:
+            symbol = "paintbrush.fill"
+            top = 0x45C7DC
+            bottom = 0x1E9BB8
+        case .network:
+            symbol = "network"
+            top = 0x4CD964
+            bottom = 0x28B44B
+        case .tools:
+            symbol = "wrench.and.screwdriver.fill"
+            top = 0x8E8E93
+            bottom = 0x636366
+        case .notifications:
+            symbol = "bell.badge.fill"
+            top = 0xFF5E57
+            bottom = 0xE0312B
         }
-        return symbolImage(symbol)
+        return badgeImage(symbol, top: top, bottom: bottom)
     }
 
     static func symbolImage(_ name: String) -> CGImage? {
-        cached("symbol-tile-\(name)-\(theme.colors.accent.hexString)") {
-            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 17, weight: .regular)) else { return nil }
+        if name == "sparkles" {
+            return badgeImage(name, top: 0xFFB833, bottom: 0xF08700)
+        }
+        return cached("symbol-tile-\(name)-\(theme.colors.accent.hexString)") {
+            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 15, weight: .medium)) else { return nil }
             let glyph = image.precomposed(theme.colors.accent)
-            let glyphSize = glyph.backingSize.aspectFitted(NSSize(width: 18, height: 18))
+            let glyphSize = glyph.backingSize.aspectFitted(NSSize(width: 16, height: 16))
             return generateImage(NSSize(width: 24, height: 24), contextGenerator: { size, context in
                 let bounds = CGRect(origin: .zero, size: size)
                 context.clear(bounds)
                 context.setFillColor(theme.colors.accent.withAlphaComponent(0.14).cgColor)
-                context.addPath(CGPath(roundedRect: bounds, cornerWidth: 7, cornerHeight: 7, transform: nil))
+                context.addPath(CGPath(roundedRect: bounds, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
                 context.fillPath()
-                context.translateBy(x: 0, y: size.height)
-                context.scaleBy(x: 1, y: -1)
+                context.draw(glyph, in: CGRect(x: (size.width - glyphSize.width) / 2, y: (size.height - glyphSize.height) / 2, width: glyphSize.width, height: glyphSize.height))
+            })
+        }
+    }
+
+    private static func badgeImage(_ name: String, top: UInt32, bottom: UInt32) -> CGImage? {
+        cached("badge-\(name)-\(top)-\(bottom)") {
+            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13.5, weight: .semibold)) else { return nil }
+            let glyph = image.precomposed(.white)
+            let glyphSize = glyph.backingSize.aspectFitted(NSSize(width: 15, height: 15))
+            let colors = [NSColor(rgb: top).cgColor, NSColor(rgb: bottom).cgColor] as CFArray
+            return generateImage(NSSize(width: 24, height: 24), contextGenerator: { size, context in
+                let bounds = CGRect(origin: .zero, size: size)
+                context.clear(bounds)
+                context.addPath(CGPath(roundedRect: bounds, cornerWidth: 6.5, cornerHeight: 6.5, transform: nil))
+                context.clip()
+                if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                    context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: size.height), end: CGPoint(x: 0, y: 0), options: [])
+                } else {
+                    context.setFillColor(NSColor(rgb: bottom).cgColor)
+                    context.fill(bounds)
+                }
                 context.draw(glyph, in: CGRect(x: (size.width - glyphSize.width) / 2, y: (size.height - glyphSize.height) / 2, width: glyphSize.width, height: glyphSize.height))
             })
         }

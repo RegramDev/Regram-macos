@@ -253,10 +253,6 @@ public final class DevicesContext : NSObject {
         _signal.set(devicesList(queue: devicesQueue) |> filter { !$0.loading })
     }
     
-    @objc private func handleOutputNotification(_ notification: Notification) {
-        self.update()
-    }
-    
     public static func resolveCaptureDeviceId(selectedId: String?, candidates: [CaptureDeviceCandidate], defaultId: String?) -> String? {
         return DeviceSelectionPolicy.capture(selectedId: selectedId, candidates: candidates, defaultId: defaultId)
     }

@@ -1,4 +1,5 @@
 import Foundation
+import FoundationUtils
 import TelegramCore
 import Postbox
 import TelegramContext

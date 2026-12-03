@@ -31,7 +31,7 @@ public func RegramChatPreferencesController(context: any AccountContextProtocol,
     }
 
     let signal = combineLatest(selected.get(), regramPreferenceChanges(accountId: accountId), appearanceSignal) |> mapToSignal { peerId, settings, _ in
-        context.account.postbox.transaction { transaction in (peerId, peerId.flatMap(transaction.getPeer), settings) }
+        context.account.postbox.transaction { transaction -> (PeerId?, Peer?, RegramAccountSettings) in (peerId, peerId.flatMap { transaction.getPeer($0) }, settings) }
     } |> deliverOnMainQueue |> map { peerId, peer, settings -> InputDataSignalValue in
         var rows: [InputDataEntry] = [.sectionId(0, type: .normal)]
         rows.append(.general(sectionId: 1, index: 0, value: .none, error: nil, identifier: InputDataIdentifier("chatPreferences.selectChat"), data: .init(name: peer?.displayTitle ?? regramString("ChatPreferences.SelectChat"), color: theme.colors.text, type: .next, viewType: .singleItem, action: {
@@ -56,7 +56,7 @@ public func RegramChatPreferencesController(context: any AccountContextProtocol,
                 ContextMenuItem(regramString(choice.map { $0 ? "ChatPreferences.On" : "ChatPreferences.Off" } ?? "ChatPreferences.Inherit"), handler: { saveCurrent { $0.panguSpacing = choice } }, state: preferences.panguSpacing == choice ? .on : .off)
             }
             rows.append(.general(sectionId: 2, index: 3, value: .none, error: nil, identifier: InputDataIdentifier("chatPreferences.panguSpacing"), data: .init(name: regramString("Pangu.Title"), color: theme.colors.text, type: .contextSelector(regramString(preferences.panguSpacing.map { $0 ? "ChatPreferences.On" : "ChatPreferences.Off" } ?? "ChatPreferences.Inherit"), panguItems), viewType: .innerItem)))
-            rows.append(.general(sectionId: 2, index: 4, value: .none, error: nil, identifier: InputDataIdentifier("chatPreferences.reset"), data: .init(name: regramString("ChatPreferences.Reset"), color: theme.colors.accent, type: .none, viewType: .lastItem, action: { saveCurrent { $0 = RGChatPreferences() } })))
+            rows.append(.general(sectionId: 2, index: 4, value: .none, error: nil, identifier: InputDataIdentifier("chatPreferences.reset"), data: .init(name: regramString("ChatPreferences.Reset"), color: theme.colors.accent, type: .none, viewType: .lastItem, enabled: !preferences.isEmpty, action: { saveCurrent { $0 = RGChatPreferences() } })))
             rows.append(.sectionId(2, type: .normal))
             let revealed = RegramTemporaryReveal.shared.isRevealed(accountId: accountId, peerId: peerId.toInt64())
             rows.append(.general(sectionId: 3, index: 5, value: .none, error: nil, identifier: InputDataIdentifier("chatPreferences.reveal"), data: .init(name: regramString(revealed ? "ChatPreferences.Reveal.End" : "ChatPreferences.Reveal"), color: theme.colors.accent, type: .none, viewType: .singleItem, action: {

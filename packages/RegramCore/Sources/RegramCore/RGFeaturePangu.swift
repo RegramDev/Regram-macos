@@ -68,18 +68,24 @@ public enum RGFeaturePangu {
         result.reserveCapacity(text.count)
 
         var insertedUtf16Offsets: [Int] = []
+        var utf16Offset = 0
+        var rangeCursor = 0
         var index = text.startIndex
         while index < text.endIndex {
             let current = text[index]
             result.append(current)
+            utf16Offset += current.utf16.count
 
             let nextIndex = text.index(after: index)
             if nextIndex < text.endIndex {
                 let next = text[nextIndex]
-                let nextUtf16Offset = nextIndex.utf16Offset(in: text)
-                if shouldInsertSpace(between: current, and: next) && !isProtectedInsertionOffset(nextUtf16Offset, ranges: protectedUtf16Ranges) {
+                while rangeCursor < protectedUtf16Ranges.count && protectedUtf16Ranges[rangeCursor].upperBound <= utf16Offset {
+                    rangeCursor += 1
+                }
+                let protected = rangeCursor < protectedUtf16Ranges.count && protectedUtf16Ranges[rangeCursor].lowerBound < utf16Offset
+                if shouldInsertSpace(between: current, and: next) && !protected {
                     result.append(" ")
-                    insertedUtf16Offsets.append(nextUtf16Offset)
+                    insertedUtf16Offsets.append(utf16Offset)
                 }
             }
 
@@ -169,16 +175,20 @@ public enum RGFeaturePangu {
     }
 
     private static func insertedSpaceAttributes(in attributedText: NSAttributedString, at index: Int) -> [NSAttributedString.Key: Any] {
-        var attributes: [NSAttributedString.Key: Any]
-        if index > 0 {
-            attributes = attributedText.attributes(at: index - 1, effectiveRange: nil)
-        } else if index < attributedText.length {
-            attributes = attributedText.attributes(at: index, effectiveRange: nil)
-        } else {
-            attributes = [:]
+        let left = index > 0 ? attributedText.attributes(at: index - 1, effectiveRange: nil).filter { !self.isProtectedAttribute(key: $0.key, value: $0.value) } : [:]
+        let right = index < attributedText.length ? attributedText.attributes(at: index, effectiveRange: nil).filter { !self.isProtectedAttribute(key: $0.key, value: $0.value) } : [:]
+        if left.isEmpty { return right }
+        if right.isEmpty { return left }
+        var shared: [NSAttributedString.Key: Any] = [:]
+        for (key, lhs) in left {
+            guard let rhs = right[key] else { continue }
+            if let l = lhs as? NSObject, let r = rhs as? NSObject {
+                if l.isEqual(r) { shared[key] = lhs }
+            } else if String(describing: lhs) == String(describing: rhs) {
+                shared[key] = lhs
+            }
         }
-        attributes = attributes.filter { !self.isProtectedAttribute(key: $0.key, value: $0.value) }
-        return attributes
+        return shared
     }
 
     private static func isProtectedAttribute(key: NSAttributedString.Key, value: Any) -> Bool {
@@ -267,11 +277,15 @@ public enum RGFeaturePangu {
             return false
         }
         switch scalar.value {
-        case 0x3040 ... 0x30FF,
+        case 0x2E80 ... 0x2FDF,
+             0x3040 ... 0x30FF,
+             0x3100 ... 0x312F,
+             0x31A0 ... 0x31BF,
+             0x31F0 ... 0x31FF,
              0x3400 ... 0x4DBF,
              0x4E00 ... 0x9FFF,
-             0xAC00 ... 0xD7AF,
-             0xF900 ... 0xFAFF:
+             0xF900 ... 0xFAFF,
+             0x20000 ... 0x2FA1F:
             return true
         default:
             return false

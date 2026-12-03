@@ -2,7 +2,6 @@ import Cocoa
 import TGUIKit
 import SwiftSignalKit
 import InputDataUI
-import GeneralRows
 import TelegramTheme
 import Localization
 
@@ -44,13 +43,15 @@ func regramNativeEntries(_ entries: [InputDataEntry], updated: @escaping () -> V
             return .custom(sectionId: section, index: index, value: value, identifier: identifier, equatable: InputDataEquatable(entry), comparable: nil, item: { size, stableId in
                 RegramNativeInputItem(size, stableId: stableId, text: value.stringValue ?? "", mode: mode, data: data, label: placeholder?.placeholder ?? "", placeholder: inputPlaceholder, error: error, limit: limit, filter: filter, updated: updated)
             })
-        case let .desc(section, index, text, data) where data.viewType == .textTopItem && data.rightItem.text == nil:
+        case let .desc(section, index, text, data) where data.viewType == .textTopItem:
             let title: String
             switch text {
             case let .plain(value): title = value
             default: return entry
             }
             return .desc(sectionId: section, index: index, text: .attributed(NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: theme.colors.grayText])), data: data)
+        case let .sectionId(section, type) where type == .normal:
+            return .sectionId(section, type: .customModern(16))
         default:
             return entry
         }
@@ -77,13 +78,13 @@ func RegramFormController(
     tabKeyInvocation: @escaping (InputDataIdentifier?) -> InputDataDeleteResult = { _ in .default },
     searchKeyInvocation: @escaping () -> InputDataDeleteResult = { .default },
     getBackgroundColor: @escaping () -> NSColor = { theme.colors.listBackground },
-    doneString: @escaping () -> String = { strings().navigationDone },
+    doneString: @escaping () -> String = { L.navigation.done },
     isFlipped: Bool = true,
     selectionStyle: RegramSelectionStyle = .multiple
 ) -> InputDataController {
     let binding = RegramFormBinding()
     let signal = dataSignal |> map { value in
-        InputDataSignalValue(entries: regramNativeEntries(value.entries, updated: binding.update, selected: binding.select, selectionStyle: selectionStyle), animated: value.animated, searchState: value.searchState, grouping: value.grouping, animateEverything: value.animateEverything)
+        InputDataSignalValue(entries: regramNativeEntries(value.entries, updated: binding.update, selected: binding.select, selectionStyle: selectionStyle), animated: value.animated, grouping: value.grouping, animateEverything: value.animateEverything)
     }
     let controller = InputDataController(dataSignal: signal, title: title, validateData: validateData, updateDatas: updateDatas, afterDisappear: afterDisappear, didLoad: didLoad, updateDoneValue: updateDoneValue, removeAfterDisappear: removeAfterDisappear, hasDone: hasDone, identifier: identifier, customRightButton: customRightButton, beforeTransaction: beforeTransaction, afterTransaction: afterTransaction, backInvocation: backInvocation, returnKeyInvocation: returnKeyInvocation, deleteKeyInvocation: deleteKeyInvocation, tabKeyInvocation: tabKeyInvocation, searchKeyInvocation: searchKeyInvocation, getBackgroundColor: getBackgroundColor, doneString: doneString, isFlipped: isFlipped)
     controller.preparationQueue = Queue.mainQueue()

@@ -17,23 +17,24 @@ public class WPMediaLayout: WPLayout {
     public var mediaSize:NSSize = NSZeroSize
     public private(set) var media: Media
     public let parameters:ChatMediaLayoutParameters?
-    public init(with content: TelegramMediaWebpageLoadedContent, context: any AccountContextProtocol, chatInteraction:ChatInteraction, parent:Message, fontSize: CGFloat, presentation: WPLayoutPresentation, approximateSynchronousValue: Bool, downloadSettings: AutomaticMediaDownloadSettings, autoplayMedia: AutoplayMediaPreferences, theme: TelegramPresentationTheme, mayCopyText: Bool, entities: [MessageTextEntity]? = nil, adAttribute: AdMessageAttribute? = nil, uniqueGift: StarGift.UniqueGift? = nil) {
+    public init(with content: TelegramMediaWebpageLoadedContent, context: any AccountContextProtocol, chatInteraction:ChatInteraction, parent:Message, fontSize: CGFloat, presentation: WPLayoutPresentation, approximateSynchronousValue: Bool, downloadSettings: AutomaticMediaDownloadSettings, autoplayMedia: AutoplayMediaPreferences, theme: TelegramPresentationTheme, mayCopyText: Bool, entities: [MessageTextEntity]? = nil, adAttribute: AdMessageAttribute? = nil, uniqueGift: StarGift.UniqueGift? = nil, isRevealed: Bool? = nil) {
         self.media = uniqueGift?.file ?? (content.file ?? content.image)!
         if let representations = content.image?.representations, let file = self.media as? TelegramMediaFile {
             self.media = file.withUpdatedPreviewRepresentations(representations)
         }
         let isCopyProtected = !regramCanSaveMessage(parent, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
         if let media = media as? TelegramMediaFile {
-            self.parameters = ChatMediaGalleryParameters.layout(for: media, isWebpage: true, chatInteraction: chatInteraction, presentation: .make(theme: theme), automaticDownload: downloadSettings.isDownloable(parent), isIncoming: parent.isIncoming(context.account, presentation.renderType == .bubble), autoplayMedia: autoplayMedia, isChatRelated: true, isCopyProtected: isCopyProtected, isRevealed: false)
+            self.parameters = ChatMediaGalleryParameters.layout(for: media, isWebpage: true, chatInteraction: chatInteraction, presentation: .make(theme: theme), automaticDownload: downloadSettings.isDownloable(parent), isIncoming: parent.isIncoming(context.account, presentation.renderType == .bubble), autoplayMedia: autoplayMedia, isChatRelated: true, isCopyProtected: isCopyProtected, isRevealed: isRevealed)
 
         } else {
-            self.parameters = ChatMediaGalleryParameters(isWebpage: true, media: self.media, automaticDownload: downloadSettings.isDownloable(parent))
+            self.parameters = ChatMediaGalleryParameters(isWebpage: true, media: self.media, automaticDownload: downloadSettings.isDownloable(parent), isRevealed: isRevealed)
         }
         self.parameters?.isProtected = isCopyProtected
         
                 
         
                                                   
+        if adAttribute == nil { self.parameters?.feedInteraction = chatInteraction }
         self.parameters?.cancelOperation = { [unowned context] message, media in
             if let media = media as? TelegramMediaFile {
                 messageMediaFileCancelInteractiveFetch(context: context, messageId: message.id, file: media)
@@ -115,14 +116,13 @@ public class WPMediaLayout: WPLayout {
         
     }
     
+    static func giftBackgroundFrame(contentRect: NSRect, textFrame: NSRect) -> NSRect {
+        let frame = contentRect.insetBy(dx: 0, dy: 35).offsetBy(dx: -8, dy: -2)
+        let minY = max(frame.minY, textFrame.maxY + 6)
+        return NSMakeRect(frame.minX, minY, frame.width, max(0, frame.maxY - minY))
+    }
+
     public func contentNode() -> ChatMediaContentView.Type {
         return ChatLayoutUtils.contentNode(for: media)
     }
-    
-    public override func viewClass() -> AnyClass {
-        return WPMediaContentView.self
-    }
-    
-    
-    
 }

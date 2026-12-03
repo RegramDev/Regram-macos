@@ -56,6 +56,8 @@ public struct RGAdSample: Codable, Equatable {
                 changed = true
             }
         }
+        let aligned = source.rangeOfComposedCharacterSequences(for: selected.nsRange)
+        selected = RGAdRange(aligned.location, NSMaxRange(aligned))
         var result: [RGAdSpan] = []
         for span in spans {
             if !span.range.intersects(selected) {

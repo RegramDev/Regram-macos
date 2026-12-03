@@ -15,8 +15,18 @@ import RegramServices
 #if SHARE
 import TelegramContextShare
 #else
+import LocalAgent
+import OnDeviceSpeech
+import ChatListUI
 import PrivateCallScreen
 import TelegramContext
+import AudioPlayerCore
+import AudioPlayerUI
+import TelegramCallsCore
+import GroupCallScreenUI
+import TelegramMediaUtils
+import TelegramUtils
+import WebAppUI
 #endif
 
 
@@ -125,15 +135,42 @@ class SharedAccountContext {
         return appEncryption.with { $0 }
     }
     
-    func updateAppEncryption(_ f: (AppEncryptionParameters)->AppEncryptionParameters) {
-        _ = self.appEncryption.modify(f)
-    }
-    
-    
     private var activeAccountsValue: (primary: Account?, accounts: [(AccountRecordId, Account, Int32)], currentAuth: UnauthorizedAccount?)?
     private let activeAccountsPromise = Promise<(primary: Account?, accounts: [(AccountRecordId, Account, Int32)], currentAuth: UnauthorizedAccount?)>()
     var activeAccounts: Signal<(primary: Account?, accounts: [(AccountRecordId, Account, Int32)], currentAuth: UnauthorizedAccount?), NoError> {
         return self.activeAccountsPromise.get()
+    }
+
+    func clearDatabaseMemoryCaches() {
+        assertOnMainThread()
+        for (_, account, _) in self.activeAccountsValue?.accounts ?? [] {
+            account.postbox.clearCaches()
+        }
+        self.releaseDatabaseMemory()
+    }
+
+    func releaseDatabaseMemory() {
+        assertOnMainThread()
+        for (_, account, _) in self.activeAccountsValue?.accounts ?? [] {
+            account.postbox.releaseMemory()
+        }
+        self.accountManager.releaseMemory()
+    }
+
+    func releaseSecondaryDatabaseMemory() {
+        assertOnMainThread()
+        guard let value = self.activeAccountsValue else {
+            return
+        }
+        for (_, account, _) in value.accounts {
+            if account === value.primary {
+                account.postbox.mediaBox.storageBox.releaseMemory()
+                account.postbox.mediaBox.cacheStorageBox.releaseMemory()
+            } else {
+                account.postbox.releaseMemory()
+            }
+        }
+        self.accountManager.releaseMemory()
     }
     private var activeAccountsInfoValue:(primary: AccountRecordId?, accounts: [AccountWithInfo])?
     private let activeAccountsWithInfoPromise = Promise<(primary: AccountRecordId?, accounts: [AccountWithInfo])>()
@@ -216,7 +253,7 @@ class SharedAccountContext {
                 menu.addItem(ContextSeparatorItem())
             }
             
-            menu.addItem(ContextMenuItem(strings().statusBarActivate, handler: {
+            menu.addItem(ContextMenuItem(L.statusBar.activate, handler: {
                 if !mainWindow.isKeyWindow  {
                     NSApp.activate(ignoringOtherApps: true)
                     mainWindow.deminiaturize(nil)
@@ -225,10 +262,10 @@ class SharedAccountContext {
                 }
                 
             }, dynamicTitle: {
-                return !mainWindow.isKeyWindow ? strings().statusBarActivate : strings().statusBarHide
+                return !mainWindow.isKeyWindow ? L.statusBar.activate : L.statusBar.hide
             }))
                     
-            menu.addItem(ContextMenuItem(strings().statusBarQuit, handler: {
+            menu.addItem(ContextMenuItem(L.statusBar.quit, handler: {
                 NSApp.terminate(nil)
             }))
         }
@@ -550,7 +587,7 @@ class SharedAccountContext {
                     }
                     
                     if self.activeAccountsValue!.primary == nil && self.activeAccountsValue!.currentAuth == nil {
-                        self.beginNewAuth(testingEnvironment: false)
+                        self.beginNewAuth(testingEnvironment: ApiEnvironment.isolatedTestProfile != nil)
                     }
                     
                     if (authAccount != nil || self.activeAccountsValue!.primary != nil) && !self.cleaningUpAccounts {
@@ -563,6 +600,15 @@ class SharedAccountContext {
 
         
         
+        #if !SHARE
+        SpeechModels.shared.bind(accounts: self.activeAccounts |> map { primary, accounts, _ in
+            if let primary, !primary.testingEnvironment {
+                return primary
+            }
+            return accounts.lazy.map { $0.1 }.first { !$0.testingEnvironment }
+        }, keyboardLanguages: LocalAgentLanguages.keyboardLanguages)
+        #endif
+
         self.activeAccountsWithInfoPromise.set(self.activeAccounts
             |> mapToSignal { primary, accounts, _ -> Signal<(primary: AccountRecordId?, accounts: [AccountWithInfo]), NoError> in
                 return combineLatest(accounts.map { _, account, _ -> Signal<AccountWithInfo?, NoError> in
@@ -661,6 +707,15 @@ class SharedAccountContext {
     
     func getCrossAccountGroupCall() -> GroupCallContext? {
         return crossGroupCall.with { $0 }
+    }
+
+    func closeCallWindowModals() {
+        if let window = peerCall?.window {
+            closeAllModals(window: window)
+        }
+        if let window = getCrossAccountGroupCall()?.window.window {
+            closeAllModals(window: window)
+        }
     }
    
     #endif
@@ -770,6 +825,10 @@ class SharedAccountContext {
         _ = crossGroupCall.swap(nil)
         _ = crossCallSession.swap(nil)
     }
+
+    func removeCall(_ session: PCallSession) {
+        _ = crossCallSession.modify { callSlot($0, removing: session) }
+    }
     
     func endCurrentCall() -> Signal<Bool, NoError> {
         if let groupCall = crossGroupCall.with({ $0 }) {
@@ -815,6 +874,11 @@ class SharedAccountContext {
     
     
     #if !SHARE
+    private let inlineAudioControllerValue = ValuePromise<APController?>(nil)
+    var inlineAudioController: Signal<APController?, NoError> {
+        inlineAudioControllerValue.get()
+    }
+
     private let crossInlinePlayer: Atomic<InlineAudioPlayerView.ContextObject?> = Atomic<InlineAudioPlayerView.ContextObject?>(value: nil)
 
     func getCrossInlinePlayer() -> InlineAudioPlayerView.ContextObject? {
@@ -822,6 +886,7 @@ class SharedAccountContext {
     }
     func endInlinePlayer(animated: Bool) -> Void {
         let value = crossInlinePlayer.swap(nil)
+        inlineAudioControllerValue.set(nil)
         value?.controller.stop()
         appDelegate?.enumerateAccountContexts { accountContext in
             let header = accountContext.bindings.rootNavigation().header
@@ -835,6 +900,7 @@ class SharedAccountContext {
             header?.show(true, contextObject: object)
         }
         let previous = crossInlinePlayer.swap(object)
+        inlineAudioControllerValue.set(object.controller)
         previous?.controller.stop()
     }
     

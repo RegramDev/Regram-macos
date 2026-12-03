@@ -155,7 +155,7 @@ final class CanvasTableNavTests: XCTestCase {
         ], width: 340)
         v.frame = CGRect(x: 0, y: 0, width: 340, height: 500); v.layoutSubtreeIfNeeded()
         let imageBox = try XCTUnwrap(v.boxes.first { $0.id == BlockID("img") } as? MediaBlockBox)
-        let ap = v.allLeafRegions().first { $0.ref == .paragraph(BlockID("ap")) }!
+        let ap = try XCTUnwrap(v.allLeafRegions().first { $0.ref == .paragraph(BlockID("ap")) })
         let sizeBefore = v.documentSizeValue
         v.selectedGlobalRange = (ap.globalStart, ap.globalStart)
         v.performDeleteBackward()

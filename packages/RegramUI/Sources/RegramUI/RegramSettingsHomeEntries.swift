@@ -4,6 +4,22 @@ import InputDataUI
 import RegramCore
 import TelegramTheme
 
+private func regramHighlightedSearchTitle(_ title: String, query: String, language: String) -> NSAttributedString {
+    let attributed = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .regular), .foregroundColor: theme.colors.text])
+    let locale = Locale(identifier: language)
+    let tokens = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    for token in tokens where !token.isEmpty {
+        var searchRange = title.startIndex..<title.endIndex
+        while let found = title.range(of: token, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], range: searchRange, locale: locale) {
+            let nsRange = NSRange(found, in: title)
+            attributed.addAttributes([.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: theme.colors.accent], range: nsRange)
+            if found.upperBound >= title.endIndex { break }
+            searchRange = found.upperBound..<title.endIndex
+        }
+    }
+    return attributed
+}
+
 func regramSettingsHomeEntries(query: String, language: String, update: @escaping (String) -> Void, open: @escaping (String) -> Void) -> [InputDataEntry] {
     var builder = RegramPageBuilder(page: "pro.home")
     builder.section()
@@ -28,7 +44,10 @@ func regramSettingsHomeEntries(query: String, language: String, update: @escapin
             guard seen.insert(group).inserted else { continue }
             builder.section(group)
             for result in grouped[group] ?? [] {
-                builder.row("result." + result.sourceIdentifier, title: regramString(result.titleKey), type: .next, action: {
+                let title = regramString(result.titleKey)
+                let icon = result.page == "localGifts" || result.key == "localGifts" ? RegramSettingsArtwork.symbolImage("sparkles") : RegramSettingsArtwork.category(result.category)
+                let description = result.page == "pro.home" && result.key == "localGifts" ? regramString("Showroom.Description") : nil
+                builder.row("result." + result.sourceIdentifier, title: title, type: .next, attributed: regramHighlightedSearchTitle(title, query: trimmedQuery, language: language), icon: icon, description: description, action: {
                     open(result.destination)
                 })
             }

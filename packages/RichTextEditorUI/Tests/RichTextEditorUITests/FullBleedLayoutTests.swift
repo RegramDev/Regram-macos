@@ -17,10 +17,10 @@ final class FullBleedLayoutTests: XCTestCase {
         return v
     }
 
-    func test_paragraphText_insetByPageMargin() {
+    func test_paragraphText_insetByPageMargin() throws {
         let v = canvas([.core(.paragraph(ParagraphBlock(id: BlockID("a"), runs: [TextRun(text: "Hi")])))], width: 390)
-        let box = v.boxes[0] as! BlockBox
-        XCTAssertEqual(box.textOrigin.x, CanvasMetrics.pageMargin, accuracy: 0.5)   // 16pt, not 8
+        let box = try XCTUnwrap(v.boxes[0] as? BlockBox)
+        XCTAssertEqual(box.textOrigin.x, CanvasMetrics.pageMargin, accuracy: 0.5)
     }
 
     func test_hostedImage_fullBleedToCanvasEdges() throws {
@@ -30,9 +30,13 @@ final class FullBleedLayoutTests: XCTestCase {
         ], width: 390)
         let img = try XCTUnwrap(v.boxes[0] as? MediaBlockBox)
         XCTAssertEqual(img.kind, .image)
-        let rect = try XCTUnwrap(v.mediaBlockViews[img.id.rawValue]).view.frame
-        XCTAssertEqual(rect.minX, 0, accuracy: 0.5)          // bleeds to the left edge
-        XCTAssertEqual(rect.width, 390, accuracy: 0.5)        // full canvas width
+        XCTAssertTrue(img.mediaBleeds)
+        let areaRect = img.mediaAreaFrame
+        XCTAssertEqual(areaRect.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(areaRect.width, 390, accuracy: 0.5)
+        let hostedRect = try XCTUnwrap(v.mediaBlockViews[img.id.rawValue]).view.frame
+        XCTAssertEqual(hostedRect.minX, 0, accuracy: 0.5)
+        XCTAssertEqual(hostedRect.width, 390, accuracy: 0.5)
     }
 
     func test_caption_insetByPageMargin() throws {
@@ -41,7 +45,7 @@ final class FullBleedLayoutTests: XCTestCase {
                               caption: [TextRun(text: "Cap")]))
         ], width: 390)
         let img = try XCTUnwrap(v.boxes[0] as? MediaBlockBox)
-        XCTAssertEqual(img.textOrigin.x, CanvasMetrics.pageMargin, accuracy: 0.5)   // caption at 16
+        XCTAssertEqual(img.textOrigin.x, CanvasMetrics.pageMargin, accuracy: 0.5)
     }
 
     private func cell(_ id: String, _ t: String) -> Cell {

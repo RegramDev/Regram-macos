@@ -45,7 +45,8 @@ func regramProfilesSettingsEntries(context: any AccountContextProtocol, settings
         for (key, title, notice) in values {
             page.row(key, title: regramString(title), type: .switchable(settings[key].bool), description: notice.map(regramString), action: { RegramPreferences.shared.update(accountId: accountId) { $0[key] = .bool(!$0[key].bool) } })
         }
-        page.row("groupProfileSettings", title: regramString("features.GroupProfileSettings"), type: .next, action: { context.bindings.rootNavigation().push(RegramGroupProfileSettingsController(context: context)) })
+        let visibleGroupItems = RegramGroupProfileSettingItem.allCases.filter { $0.isVisible(settings: settings) }.count
+        page.row("groupProfileSettings", title: regramString("features.GroupProfileSettings"), type: .nextContext("\(visibleGroupItems)/\(RegramGroupProfileSettingItem.allCases.count)"), action: { context.bindings.rootNavigation().push(RegramGroupProfileSettingsController(context: context)) })
     sectionId = page.nextSectionId
     index = page.nextIndex
     return page.entries

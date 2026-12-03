@@ -1,6 +1,5 @@
 import Cocoa
 import TGUIKit
-import GeneralRows
 import InputDataUI
 import TelegramCore
 import Postbox

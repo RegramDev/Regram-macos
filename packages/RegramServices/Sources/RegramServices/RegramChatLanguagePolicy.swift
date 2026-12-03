@@ -84,10 +84,22 @@ public enum RegramChatLanguagePolicy {
     }
 
     public static func recognitionText(_ sample: Sample) -> String {
-        let text = NSMutableString(string: String(sample.text.prefix(256)))
+        let source = sample.text as NSString
+        guard source.length > 0 else { return "" }
+        let limit = min(source.length, 4096)
+        let boundedLength: Int
+        if limit < source.length {
+            let composed = source.rangeOfComposedCharacterSequence(at: limit)
+            boundedLength = composed.location < limit ? composed.location : limit
+        } else {
+            boundedLength = source.length
+        }
+        let text = NSMutableString(string: source.substring(to: boundedLength))
         let ranges = sample.excludedRanges.compactMap { range -> NSRange? in
             guard range.location >= 0, range.location < text.length, range.length > 0 else { return nil }
-            return NSRange(location: range.location, length: min(range.length, text.length - range.location))
+            let clamped = NSRange(location: range.location, length: min(range.length, text.length - range.location))
+            let aligned = text.rangeOfComposedCharacterSequences(for: clamped)
+            return aligned.length > 0 ? aligned : nil
         }.sorted { $0.location < $1.location }
         var merged: [NSRange] = []
         for range in ranges {
@@ -96,7 +108,7 @@ public enum RegramChatLanguagePolicy {
             } else { merged.append(range) }
         }
         for range in merged.reversed() { text.deleteCharacters(in: range) }
-        return text as String
+        return String((text as String).prefix(256))
     }
 
     public static func dominantLanguage(samples: [Sample], supported: Set<String>, detect: (String) -> String?) -> String? {

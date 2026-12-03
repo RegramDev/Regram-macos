@@ -12,6 +12,7 @@ import AlertsUI
 import LocalAnimations
 import RegramCore
 import RegramServices
+import RegramUI
 import ChatHistoryModel
 import MessageUtils
 
@@ -142,8 +143,8 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
         if let makeModal = ChatUIHooks.shared.makeForwardMessagesWithoutQuoteShareModal {
             let action = interaction.captureDeferredSendAction()
             result.append(ContextMenuItem(menuTitle("menu.forwardNoQuote"), handler: {
-                guard action.takeIfCurrent() else { return }
-                showModal(with: makeModal(context, messages, interaction.getMessages), for: context.window)
+                guard action.takeIfCurrent(), let modal = makeModal(context, messages, interaction.getMessages) else { return }
+                showModal(with: modal, for: context.window)
             }, itemImage: MenuAnimation.menu_forward.value).regramAction(.forwardNoQuote))
         }
         if message.id.peerId != context.peerId {

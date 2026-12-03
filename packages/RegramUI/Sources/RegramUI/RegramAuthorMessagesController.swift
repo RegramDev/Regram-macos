@@ -8,11 +8,9 @@ import TelegramContext
 import TelegramTheme
 import TelegramUtils
 import InputDataUI
-import GeneralRows
 import RegramCore
 import RegramSignals
 import ChatHistoryModel
-import ShortPeerRow
 
 private let authorMessagesSearchId = InputDataIdentifier("authorMessages.search")
 
@@ -227,7 +225,7 @@ private func authorMessagesEntries(_ state: AuthorMessagesState, context: any Ac
     var index: Int32 = 0
     if let author = state.author?.peer {
         entries.append(.custom(sectionId: 1, index: index, value: .none, identifier: InputDataIdentifier("authorMessages.author"), equatable: InputDataEquatable(AuthorMessagesIdentity(author: state.author, groupTitle: state.groupTitle)), comparable: nil, item: { size, stableId in
-            ShortPeerRowItem(size, peer: author, account: context.account, context: context, stableId: stableId, height: 64, photoSize: NSSize(width: 40, height: 40), status: state.groupTitle, viewType: .firstItem, action: { RegramUIHooks.shared.openPeerInfo(context, authorPeerId) })
+            RegramPeerRowItem(size, peer: author, account: context.account, stableId: stableId, height: 64, photoSize: NSSize(width: 40, height: 40), status: state.groupTitle, viewType: .firstItem, action: { RegramUIHooks.shared.openPeerInfo(context, authorPeerId) })
         }))
         index += 1
     }
@@ -271,7 +269,7 @@ private func authorMessagesEntries(_ state: AuthorMessagesState, context: any Ac
 
 public func RegramAuthorMessagesController(context: any AccountContextProtocol, chatPeerId: PeerId, authorPeerId: PeerId, threadId: Int64? = nil, focusSetting: String? = nil) -> InputDataController {
     let search = AuthorMessagesSearch(context: context, chatPeerId: chatPeerId, authorPeerId: authorPeerId, threadId: threadId)
-    let signal = combineLatest(search.state.get(), appearanceSignal) |> deliverOnPrepareQueue |> map { state, _ in
+    let signal = combineLatest(search.state.get(), appearanceSignal) |> deliverOnMainQueue |> map { state, _ in
         InputDataSignalValue(entries: authorMessagesEntries(state, context: context, authorPeerId: authorPeerId, search: search))
     }
     let controller = RegramFormController(dataSignal: signal, title: regramString("AuthorMessages.PageTitle"), updateDatas: { data in

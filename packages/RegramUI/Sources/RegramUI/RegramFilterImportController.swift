@@ -4,7 +4,6 @@ import SwiftSignalKit
 import TelegramContext
 import TelegramTheme
 import InputDataUI
-import GeneralRows
 import RegramCore
 import RegramSignals
 
@@ -79,7 +78,7 @@ public func RegramFilterImportController(context: any AccountContextProtocol, da
         let text = addedCount == 0 ? regramString("MessageFilter.AlreadyExists") : regramString("MessageFilter.Imported").replacingOccurrences(of: "%@", with: String(addedCount))
         showModalText(for: context.window, text: text)
     })
-    let signal = combineLatest(regramPreferenceChanges(accountId: accountId), appearanceSignal) |> deliverOnPrepareQueue |> map { settings, _ in
+    let signal = combineLatest(regramPreferenceChanges(accountId: accountId), appearanceSignal) |> deliverOnMainQueue |> map { settings, _ in
         InputDataSignalValue(entries: filterImportEntries(FilterImportState(plan: imported.plan(existing: settings.filterRules)), arguments: arguments))
     }
     let controller = RegramFormController(dataSignal: signal, title: regramString("MessageFilter.ImportPreview.Title"), removeAfterDisappear: false, hasDone: false, identifier: "regram.messageFilter.import")

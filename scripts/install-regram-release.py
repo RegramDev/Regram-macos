@@ -31,12 +31,22 @@ def validate_release_bundle(app):
         raise ValueError(f"Expected a Regram STABLE application: {app}")
     if info.get("CFBundleExecutable") != "Regram" or not (app / "Contents/MacOS/Regram").is_file():
         raise ValueError(f"Missing Regram executable: {app}")
+    if not (app / "Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle").is_file():
+        raise ValueError(f"Missing Sparkle.framework in Release application: {app}")
+    for xpc in list((app / "Contents/XPCServices").glob("*.xpc")) + [
+        service for appex in (app / "Contents/PlugIns").glob("*.appex")
+        for service in (appex / "Contents/XPCServices").glob("*.xpc")
+    ]:
+        xpc_id = bundle_info(xpc).get("CFBundleIdentifier", "")
+        if not xpc_id.startswith(BUNDLE_ID + "."):
+            raise ValueError(f"XPC service {xpc.name} must use a {BUNDLE_ID}.* bundle identifier, got {xpc_id!r}")
     if list(app.rglob("*.debug.dylib")):
         raise ValueError(f"Debug library found in Release application: {app}")
 
 
 def verify_signed_bundle(app):
     validate_release_bundle(app)
+    subprocess.run(["python3", str(ROOT / "buildbox/xpc-services.py"), "verify", str(app), str(ROOT)], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
 
 
@@ -103,13 +113,26 @@ def signing_targets(app):
     return sorted(nested, key=lambda path: (-len(path.parts), str(path))) + [app]
 
 
+def xpc_entitlements(target):
+    entitlements = ROOT / "Telegram-Mac" / target.stem / f"{target.stem}.entitlements"
+    if not entitlements.is_file():
+        raise ValueError(f"Missing XPC entitlements file for {target.name}: {entitlements}")
+    return entitlements
+
+
 def sign_application(app, identity):
     targets = signing_targets(app)
     for target in targets:
-        subprocess.run([
-            "codesign", "--force", "--sign", identity, "--timestamp=none",
-            "--preserve-metadata=entitlements,flags,runtime", str(target)
-        ], check=True)
+        if target.suffix == ".xpc":
+            subprocess.run([
+                "codesign", "--force", "--options", "runtime", "--sign", identity, "--timestamp=none",
+                "--entitlements", str(xpc_entitlements(target)), str(target)
+            ], check=True)
+        else:
+            subprocess.run([
+                "codesign", "--force", "--sign", identity, "--timestamp=none",
+                "--preserve-metadata=entitlements,flags,runtime", str(target)
+            ], check=True)
 
 
 def stop_running_regram():
@@ -191,13 +214,18 @@ def remove_build_bundles(apps):
 def build_release(derived, architecture, jobs=4):
     if architecture not in {"arm64", "x86_64"}:
         raise ValueError(f"Unsupported architecture: {architecture}")
+    app = derived / "Build/Products/Release/Regram.app"
+    if not (app / "Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle").is_file():
+        stamp = derived / "Build/Intermediates.noindex/Telegram.build/Release/Telegram.build/DerivedSources/embed-sparkle2.stamp"
+        stamp.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="regram-release-build-") as directory:
         configuration = Path(directory) / "Release.xcconfig"
         configuration.write_text("MACOSX_DEPLOYMENT_TARGET = 12.0\nCODE_SIGNING_ALLOWED = NO\n")
         subprocess.run([
             "xcodebuild", "build", "-workspace", str(ROOT / "Telegram-Mac.xcworkspace"),
             "-scheme", "Release", "-configuration", "Release", "-destination", f"platform=macOS,arch={architecture}",
-            "-derivedDataPath", str(derived), "-xcconfig", str(configuration), "CODE_SIGNING_ALLOWED=NO",
+            "-derivedDataPath", str(derived), "-xcconfig", str(configuration), "-skipPackagePluginValidation",
+            "CODE_SIGNING_ALLOWED=NO",
             "ENABLE_DEBUG_DYLIB=NO", f"ARCHS={architecture}", "ONLY_ACTIVE_ARCH=YES",
             "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STABLE", "-jobs", str(jobs)
         ], cwd=ROOT, check=True)

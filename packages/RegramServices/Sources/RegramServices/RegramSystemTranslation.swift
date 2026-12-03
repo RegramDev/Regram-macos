@@ -58,7 +58,7 @@ public func regramSystemTranslate(text: String, to: String) -> Signal<String, Tr
         let cancelled = Atomic(value: false)
         DispatchQueue.main.async {
             guard !cancelled.with({ $0 }) else { return }
-            guard #available(macOS 15.0, *), let window = NSApp.keyWindow ?? NSApp.mainWindow, let content = window.contentView else { subscriber.putError(.network); return }
+            guard #available(macOS 15.0, *), let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }), let content = window.contentView else { subscriber.putError(.network); return }
             let host = NSHostingView(rootView: RegramSystemTranslationTaskView(text: text, target: to, completion: { result in
                 guard !cancelled.with({ $0 }) else { regramRemoveSystemTranslation(id); return }
                 if let result { subscriber.putNext(result); subscriber.putCompletion() }

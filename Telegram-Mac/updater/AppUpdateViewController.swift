@@ -1,59 +1,1247 @@
 #if !APP_STORE
 
 import Cocoa
+import FoundationUtils
 import TGUIKit
 import SwiftSignalKit
 import Sparkle
 import CrashRecoveryUI
 import RegramCore
+import RegramUI
+import Localization
 import CryptoKit
 import AppAnalytics
+import CommonCrypto
+import InputDataUI
+import TelegramTheme
+import TelegramUtils
 
 
 
-final class RegramUpdater : NSObject, SUUpdaterPrivate {
-    var delegate: SUUpdaterDelegate!
-    
-    var userAgentString: String!
-    
-    var httpHeaders: [AnyHashable : Any]!
-    
-    var decryptionPassword: String!
-    
-    var sparkleBundle: Bundle!
-    
-    override init() {
-        self.sparkleBundle = Bundle(for: SUUpdateDriver.self)
-        self.userAgentString = "Regram-macOS"
-        super.init()
-    }
+final class TelegramUpdater {
+    var domain: String?
+    var host: String?
 }
 
-private var updateTextKey: UInt8 = 0
+final class UpdateHost {
+    let bundle: Bundle
+    var bundlePath: String? { bundle.bundlePath }
+    var version: String? { bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String }
+    var isRunningOnReadOnlyVolume: Bool {
+        var info = statfs()
+        guard statfs(bundle.bundlePath, &info) == 0 else { return false }
+        return (info.f_flags & UInt32(MNT_RDONLY)) != 0
+    }
+    init(bundle: Bundle) { self.bundle = bundle }
+}
+
+@objc private protocol UpdateAppcastFactory {
+    static func configureUpdater(_ updater: SPUUpdater, identifier: String)
+    static func setRelaunch(_ relaunch: Bool, forUpdater updater: SPUUpdater)
+    static func appcast(withData data: Data, hostVersion: String) -> SUAppcast?
+    static func item(withProperties properties: NSDictionary, hostVersion: String) -> SUAppcastItem?
+}
+
+enum UpdateAppcast {
+    fileprivate static var factory: UpdateAppcastFactory.Type? {
+        guard let type = NSClassFromString("TelegramAppcastFactory") else { return nil }
+        return unsafeBitCast(type, to: UpdateAppcastFactory.Type.self)
+    }
+
+    static func parse(_ verifiedData: Data, hostVersion: String) -> SUAppcast? {
+        return factory?.appcast(withData: verifiedData, hostVersion: hostVersion)
+    }
+
+    static func item(_ properties: [AnyHashable: Any], hostVersion: String = "0") -> SUAppcastItem? {
+        return factory?.item(withProperties: properties as NSDictionary, hostVersion: hostVersion)
+    }
+
+    static func eligible(_ item: SUAppcastItem) -> Bool {
+        return !item.isForbidden && !item.isDeltaUpdate && !item.isInformationOnlyUpdate && item.isMacOsUpdate && item.minimumOperatingSystemVersionIsOK && item.maximumOperatingSystemVersionIsOK && item.minimumUpdateVersionIsOK && item.arm64HardwareRequirementIsOK
+    }
+
+    static func hasNewerUpdate(in appcast: SUAppcast, than version: String) -> Bool {
+        return appcast.items.contains { eligible($0) && SUStandardVersionComparator().compareVersion(version, toVersion: $0.versionString) == .orderedAscending }
+    }
+}
 
 extension SUAppcastItem {
-    var updateText: String {
-        if let cached = objc_getAssociatedObject(self, &updateTextKey) as? String {
-            return cached
-        }
-        var updateText = (itemDescription.html2Attributed?.string ?? itemDescription).replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression, range: nil)
-        while let range = updateText.range(of: "   ") {
-            updateText = updateText.replacingOccurrences(of: "   ", with: "  ", options: [], range: range)
-        }
-        updateText = updateText.replacingOccurrences(of: "•", with: "\n•", options: [], range: nil)
-        
-        if updateText.first == "\n" {
-            updateText.removeFirst()
-        }
-        updateText = updateText.replacingOccurrences(of: "\t", with: "  ", options: [], range: nil)
-        objc_setAssociatedObject(self, &updateTextKey, updateText, .OBJC_ASSOCIATION_COPY_NONATOMIC)
-        return updateText
+    private var enclosureAttributes: [String: Any] {
+        return (propertiesDictionary["enclosure"] as? [String: Any]) ?? [:]
     }
-    
+
+    var isCritical: Bool {
+        return (enclosureAttributes["critical"] as? String) == "true"
+    }
+
+    var isForbidden: Bool {
+        return (enclosureAttributes["forbidden"] as? String) == "true"
+    }
+
+    fileprivate var internalUrl: String? {
+        return enclosureAttributes["internalUrl"] as? String
+    }
+
+    fileprivate var environment: String? {
+        return enclosureAttributes["environment"] as? String
+    }
+
+    fileprivate var fileName: String? {
+        return enclosureAttributes["fileName"] as? String
+    }
+
+    func withoutNativeDeltas() -> SUAppcastItem {
+        var properties = propertiesDictionary
+        properties.removeValue(forKey: "sparkle:deltas")
+        return UpdateAppcast.item(properties) ?? SUAppcastItem.empty()
+    }
+
+    var updateText: String {
+        return plainUpdateText(itemDescription ?? "")
+    }
+
     var versionTitle: String {
-        return "\(self.displayVersionString ?? "") (\(self.versionString ?? ""))"
+        return "\(self.displayVersionString) (\(self.versionString))"
     }
 }
+
+func plainUpdateText(_ description: String) -> String {
+    var text = description.replacingOccurrences(of: "<br\\s*/?>|</p>|</li>|</div>", with: "\n", options: [.regularExpression, .caseInsensitive])
+    text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+    let entities: [(String, String)] = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&nbsp;", " "), ("&amp;", "&")]
+    for (entity, value) in entities {
+        text = text.replacingOccurrences(of: entity, with: value)
+    }
+    while let range = text.range(of: "   ") {
+        text = text.replacingOccurrences(of: "   ", with: "  ", options: [], range: range)
+    }
+    text = text.replacingOccurrences(of: "•", with: "\n•")
+    while text.first == "\n" {
+        text.removeFirst()
+    }
+    text = text.replacingOccurrences(of: "\t", with: "  ")
+    return text
+}
+
+private final class UpdateFeedDownload: NSObject, URLSessionDataDelegate {
+    static let maximumSize = 8 << 20
+    #if DEBUG
+    static var labProtocols: [AnyClass]?
+    #endif
+    private let lock = NSLock()
+    private var data = Data()
+    private var session: URLSession?
+    private var completion: ((Result<Data, Error>) -> Void)?
+
+    static var sizeError: NSError {
+        return UpdateArchive.failure(.downloadError, "The update feed exceeds the 8 MiB size limit")
+    }
+
+    static func read(_ url: URL) throws -> Data {
+        let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw UpdateArchive.failure(.downloadError, "The update feed is not a regular file")
+        }
+        guard info.st_size <= maximumSize else {
+            throw sizeError
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 64 << 10)
+        while true {
+            let count = Darwin.read(descriptor, &buffer, min(buffer.count, maximumSize - data.count + 1))
+            if count == 0 {
+                return data
+            }
+            if count < 0 && errno == EINTR {
+                continue
+            }
+            guard count >= 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            guard count <= maximumSize - data.count else {
+                throw sizeError
+            }
+            data.append(contentsOf: buffer.prefix(count))
+        }
+    }
+
+    init(request: URLRequest, completion: @escaping (Result<Data, Error>) -> Void) {
+        self.completion = completion
+        super.init()
+        let configuration = URLSessionConfiguration.ephemeral
+        #if DEBUG
+        if let labProtocols = Self.labProtocols {
+            configuration.protocolClasses = labProtocols
+        }
+        #endif
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
+        self.session = session
+        session.dataTask(with: request).resume()
+    }
+
+    func cancel() {
+        lock.lock()
+        completion = nil
+        data = Data()
+        let session = self.session
+        self.session = nil
+        lock.unlock()
+        session?.invalidateAndCancel()
+    }
+
+    private func finish(_ error: Error?) {
+        lock.lock()
+        let completion = self.completion
+        self.completion = nil
+        let result: Result<Data, Error> = error.map { .failure($0) } ?? .success(data)
+        data = Data()
+        let session = self.session
+        self.session = nil
+        lock.unlock()
+        session?.invalidateAndCancel()
+        if let completion = completion {
+            DispatchQueue.main.async {
+                completion(result)
+            }
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            completionHandler(.cancel)
+            finish(UpdateArchive.failure(.downloadError, "Downloading the update feed failed"))
+            return
+        }
+        guard response.expectedContentLength <= Self.maximumSize else {
+            completionHandler(.cancel)
+            finish(Self.sizeError)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        guard completion != nil else {
+            lock.unlock()
+            return
+        }
+        guard data.count <= Self.maximumSize - self.data.count else {
+            lock.unlock()
+            finish(Self.sizeError)
+            return
+        }
+        self.data.append(data)
+        lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        finish(error)
+    }
+}
+
+enum SignedUpdateFeed {
+    private static let prefix = Data("<!-- sparkle-signatures:\n".utf8)
+    static let productionPublicKey = "1kFPVqhl5OcffO9FgaRP375S+5Lqr6T0mIcXla57QGA="
+    #if DEBUG
+    static var labPublicKey: String?
+    #endif
+
+    static var publicKey: String {
+        #if DEBUG
+        if let labPublicKey = labPublicKey {
+            return labPublicKey
+        }
+        #endif
+        return Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? productionPublicKey
+    }
+
+    static func content(_ data: Data, publicKey: String, useLegacyVerifier: Bool = false) -> Data? {
+        guard data.count <= 8 << 20, let key = Data(base64Encoded: publicKey), key.count == 32,
+              let marker = data.range(of: prefix, options: .backwards),
+              let trailer = String(data: data[marker.upperBound...], encoding: .utf8) else {
+            return nil
+        }
+        let lines = trailer.components(separatedBy: "\n")
+        guard lines.count == 4, lines[0].hasPrefix("edSignature: "), lines[1].hasPrefix("length: "), lines[2] == "-->", lines[3].isEmpty,
+              let signature = Data(base64Encoded: String(lines[0].dropFirst("edSignature: ".count))), signature.count == 64,
+              let length = Int(lines[1].dropFirst("length: ".count)), length == marker.lowerBound else {
+            return nil
+        }
+        let content = data.subdata(in: 0 ..< length)
+        return verify(content, signature: signature.base64EncodedString(), publicKey: publicKey, useLegacyVerifier: useLegacyVerifier) ? content : nil
+    }
+
+    static func verify(_ content: Data, signature: String, publicKey: String, useLegacyVerifier: Bool = false) -> Bool {
+        guard let key = Data(base64Encoded: publicKey), key.count == 32,
+              let signature = Data(base64Encoded: signature), signature.count == 64 else {
+            return false
+        }
+        if #available(macOS 10.15, *), !useLegacyVerifier {
+            return (try? Curve25519.Signing.PublicKey(rawRepresentation: key))?.isValidSignature(signature, for: content) == true
+        }
+        return verifyLegacy(content, signature: signature.base64EncodedString(), publicKey: publicKey)
+    }
+
+    private static func verifyLegacy(_ content: Data, signature: String, publicKey: String) -> Bool {
+        guard let signature = Data(base64Encoded: signature), signature.count == 64,
+              let key = Data(base64Encoded: publicKey), key.count == 32,
+              let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "TGVerifyEd25519") else { return false }
+        typealias Verify = @convention(c) (UnsafePointer<UInt8>, UnsafePointer<UInt8>, Int, UnsafePointer<UInt8>) -> Int32
+        let verify = unsafeBitCast(symbol, to: Verify.self)
+        return signature.withUnsafeBytes { signature in
+            key.withUnsafeBytes { key in
+                content.withUnsafeBytes { bytes in
+                    var empty: UInt8 = 0
+                    return withUnsafePointer(to: &empty) { fallback in
+                        verify(signature.baseAddress!.assumingMemoryBound(to: UInt8.self), bytes.baseAddress?.assumingMemoryBound(to: UInt8.self) ?? fallback, bytes.count, key.baseAddress!.assumingMemoryBound(to: UInt8.self)) == 1
+                    }
+                }
+            }
+        }
+    }
+
+}
+
+enum UpdateArchitecture {
+    #if DEBUG
+    static var labOverride: String?
+    static var labKeepsUniversal = false
+    static var labTranslated: Bool?
+    static var labSystemVersion: OperatingSystemVersion?
+    static var labArm64Xz: Bool?
+    static var labProbeTool: String?
+    #endif
+
+    struct HostFacts {
+        let extractsArm64Xz: Bool
+        let codeDirectoryHash: String?
+
+        static let unknown = HostFacts(extractsArm64Xz: false, codeDirectoryHash: nil)
+    }
+
+    static let arm64XzVariant = "arm64Bcj"
+    private static let maximumDeltas = 8
+    private static let arm64XzProbe = Data(base64Encoded: "/Td6WFoAAATm1rRGAgEKACEBAACqUqc54Cf/AH1uADgcieYjQUOwkQvlY8OGgFuZx5Qcj02EngOJPNaI3ZTJGLxuRLeYNDmBbIWozyZrPZ2uPyiZ03s7LmMYCj4+z/8GrUy+p3iXoDhor44jTfESaw6K1Fc215ceoJjvAC8mxxE2NzRBs+XTZf6BQp4dQuCJGQDTcQ36QGjJM6wAAAAAAI2NrQi/moq1AAGZAYBQAABtIrlFscRn+wIAAAAABFla") ?? Data()
+    private static let arm64XzProbeContents = Data("telegram arm64 xz probe\n".utf8)
+    private static let arm64XzSupport = Atomic<Bool?>(value: nil)
+
+    enum Fallback: CaseIterable {
+        case fullArchive
+        case plainArchive
+        case universal
+    }
+
+    private static let universalOnlyKey = "telegram.updater.universalOnlyVersions"
+    private static let plainArchiveKey = "telegram.updater.plainArm64Versions"
+    private static let fullArchiveKey = "telegram.updater.noDeltaVersions"
+
+    static let universalFallbackVersions = Atomic<Set<String>>(value: Set(UserDefaults.standard.stringArray(forKey: universalOnlyKey) ?? []))
+    static let plainArchiveVersions = Atomic<Set<String>>(value: Set(UserDefaults.standard.stringArray(forKey: plainArchiveKey) ?? []))
+    static let fullArchiveVersions = Atomic<Set<String>>(value: Set(UserDefaults.standard.stringArray(forKey: fullArchiveKey) ?? []))
+
+    private static func marks(_ fallback: Fallback) -> (versions: Atomic<Set<String>>, key: String) {
+        switch fallback {
+        case .fullArchive:
+            return (fullArchiveVersions, fullArchiveKey)
+        case .plainArchive:
+            return (plainArchiveVersions, plainArchiveKey)
+        case .universal:
+            return (universalFallbackVersions, universalOnlyKey)
+        }
+    }
+
+    private static func store(_ versions: Set<String>, key: String) {
+        if versions.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else {
+            UserDefaults.standard.set(versions.sorted(), forKey: key)
+        }
+    }
+
+    private static let xzArchiveName = "Telegram.app.tar.xz"
+    static let deltaArchiveName = "Telegram.app.delta"
+
+    static func archiveName(_ item: SUAppcastItem?) -> String? {
+        guard let item = item else {
+            return nil
+        }
+        if item.isDeltaUpdate || item.fileURL?.path.hasSuffix(".delta") == true {
+            return deltaArchiveName
+        }
+        guard let path = item.fileURL?.path, path.hasSuffix(".tar.xz") else {
+            return nil
+        }
+        return xzArchiveName
+    }
+
+    static func extractsArm64XzArchives() -> Bool {
+        #if DEBUG
+        if let labArm64Xz = labArm64Xz {
+            return labArm64Xz
+        }
+        #endif
+        if let known = arm64XzSupport.with({ $0 }) {
+            return known
+        }
+        let supported = probeArm64Xz()
+        _ = arm64XzSupport.swap(supported)
+        return supported
+    }
+
+    private static func probeArm64Xz() -> Bool {
+        var tool = "/usr/bin/tar"
+        #if DEBUG
+        if let labProbeTool = labProbeTool {
+            tool = labProbeTool
+        }
+        #endif
+        let process = Process()
+        let exited = DispatchSemaphore(value: 0)
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = ["-x", "-O", "-f", "-"]
+        process.terminationHandler = { _ in
+            exited.signal()
+        }
+        process.environment = [:]
+        let input = Pipe()
+        let output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return false
+        }
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        input.fileHandleForWriting.write(arm64XzProbe)
+        input.fileHandleForWriting.closeFile()
+        guard exited.wait(timeout: .now() + 2.0) == .success else {
+            process.terminate()
+            return false
+        }
+        let extracted = output.fileHandleForReading.readDataToEndOfFile()
+        return process.terminationReason == .exit && process.terminationStatus == 0 && extracted == arm64XzProbeContents
+    }
+
+    static func needsHostFacts(_ appcast: SUAppcast) -> Bool {
+        #if DEBUG
+        if labKeepsUniversal {
+            return false
+        }
+        #endif
+        guard current == "arm64", !isTranslated else {
+            return false
+        }
+        return appcast.items.contains { item in
+            guard let enclosure = item.propertiesDictionary["enclosure"] as? [String: String] else {
+                return false
+            }
+            return enclosure[arm64XzVariant + "Url"] != nil || enclosure["arm64Delta0From"] != nil
+        }
+    }
+
+    static func hostFacts(bundleURL: URL?) -> HostFacts {
+        return HostFacts(extractsArm64Xz: extractsArm64XzArchives(), codeDirectoryHash: bundleURL.flatMap(codeDirectoryHash))
+    }
+
+    static func codeDirectoryHash(_ url: URL) -> String? {
+        var code: SecStaticCode?
+        var information: CFDictionary?
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let staticCode = code, SecCodeCopySigningInformation(staticCode, [], &information) == errSecSuccess, let unique = (information as NSDictionary?)?[kSecCodeInfoUnique as String] as? Data, !unique.isEmpty else {
+            return nil
+        }
+        return unique.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static var extractsXzArchives: Bool {
+        let minimum = OperatingSystemVersion(majorVersion: 10, minorVersion: 15, patchVersion: 0)
+        #if DEBUG
+        if let labSystemVersion = labSystemVersion {
+            return (labSystemVersion.majorVersion, labSystemVersion.minorVersion) >= (minimum.majorVersion, minimum.minorVersion)
+        }
+        #endif
+        return ProcessInfo.processInfo.isOperatingSystemAtLeast(minimum)
+    }
+
+    static func retriesWithUniversal(_ error: Error?) -> Bool {
+        var current = error as NSError?
+        let codes: [SUError] = [.downloadError, .unarchivingError, .signatureError, .validationError]
+        for _ in 0 ..< 8 {
+            guard let error = current else { return false }
+            if error.domain == SUSparkleErrorDomain && codes.contains(where: { Int($0.rawValue) == error.code }) { return true }
+            current = error.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
+    static var isTranslated: Bool {
+        #if DEBUG
+        if let labTranslated = labTranslated {
+            return labTranslated
+        }
+        #endif
+        var value: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("sysctl.proc_translated", &value, &size, nil, 0) == 0 && value == 1
+    }
+
+    static var current: String {
+        #if DEBUG
+        if let labOverride = labOverride {
+            return labOverride
+        }
+        #endif
+        #if arch(arm64)
+        return "arm64"
+        #else
+        return "x86_64"
+        #endif
+    }
+
+    private static let enclosureKeys: [(key: String, suffix: String)] = [
+        ("url", "Url"),
+        ("length", "Length"),
+        ("sparkle:dsaSignature", "DsaSignature"),
+        ("sparkle:edSignature", "EdSignature"),
+        ("fileName", "FileName"),
+        ("internalUrl", "InternalUrl")
+    ]
+
+    private static func swapped(_ enclosure: [String: String], variant: String) -> [String: String]? {
+        var archEnclosure = enclosure
+        for (key, suffix) in enclosureKeys where enclosure[key] != nil {
+            guard let value = enclosure[variant + suffix], !value.isEmpty else {
+                return nil
+            }
+            archEnclosure[key] = value
+        }
+        return archEnclosure
+    }
+
+    static let baseCodeDirectoryHashKey = "telegramBaseCDHash"
+
+    private static func delta(_ enclosure: [String: String], version: String, installedVersion: String?, codeDirectoryHash: String?) -> [String: String]? {
+        guard let installedVersion = installedVersion, let codeDirectoryHash = codeDirectoryHash else {
+            return nil
+        }
+        for index in 0 ..< maximumDeltas {
+            let prefix = "arm64Delta\(index)"
+            guard let from = enclosure[prefix + "From"] else {
+                break
+            }
+            guard from == installedVersion, enclosure[prefix + "CDHash"]?.lowercased() == codeDirectoryHash else {
+                continue
+            }
+            var delta = ["sparkle:deltaFrom": from, "sparkle:version": version, baseCodeDirectoryHashKey: codeDirectoryHash]
+            for (key, suffix) in enclosureKeys where enclosure[key] != nil {
+                guard let value = enclosure[prefix + suffix], !value.isEmpty else {
+                    return nil
+                }
+                delta[key] = value
+            }
+            if let shortVersion = enclosure["sparkle:shortVersionString"] {
+                delta["sparkle:shortVersionString"] = shortVersion
+            }
+            return delta
+        }
+        return nil
+    }
+
+    static func item(_ item: SUAppcastItem, architecture: String, domain: String?, facts: HostFacts, installedVersion: String?, allowsArm64Xz: Bool, allowsDelta: Bool) -> (item: SUAppcastItem, variant: String)? {
+        let version = item.versionString
+        let properties = item.propertiesDictionary
+        guard let enclosure = properties["enclosure"] as? [String: String] else {
+            return nil
+        }
+        let variants = architecture == "arm64" && facts.extractsArm64Xz && allowsArm64Xz ? [arm64XzVariant, architecture] : [architecture]
+        for variant in variants {
+            guard let archEnclosure = swapped(enclosure, variant: variant) else {
+                continue
+            }
+            var archProperties = properties
+            archProperties["enclosure"] = archEnclosure
+            archProperties.removeValue(forKey: "sparkle:deltas")
+            if architecture == "arm64", allowsDelta, let delta = delta(enclosure, version: version, installedVersion: installedVersion, codeDirectoryHash: facts.codeDirectoryHash) {
+                archProperties["sparkle:deltas"] = [delta]
+            }
+            guard let archItem = UpdateAppcast.item(archProperties, hostVersion: installedVersion ?? "0") else {
+                continue
+            }
+            if archiveName(archItem) != nil && !extractsXzArchives {
+                return nil
+            }
+            return (archItem, variant)
+        }
+        return nil
+    }
+
+    private static func strippingNativeDeltas(_ item: SUAppcastItem, domain: String?) -> SUAppcastItem? {
+        let properties = item.propertiesDictionary
+        guard properties["sparkle:deltas"] != nil || !(item.deltaUpdates?.isEmpty ?? true) else {
+            return item
+        }
+        var stripped = properties
+        stripped.removeValue(forKey: "sparkle:deltas")
+        return UpdateAppcast.item(stripped)
+    }
+
+    static func items(_ input: [SUAppcastItem], domain: String?, installedVersion: String?, facts: HostFacts) -> (items: [SUAppcastItem], archVariants: [String: String]) {
+        if let installedVersion = installedVersion {
+            forgetFallbacks(notNewerThan: installedVersion)
+        }
+        var keepsUniversal = isTranslated
+        #if DEBUG
+        if labKeepsUniversal {
+            keepsUniversal = true
+        }
+        #endif
+        let architecture = self.current
+        let universalVersions = universalFallbackVersions.with { $0 }
+        let plainVersions = plainArchiveVersions.with { $0 }
+        let fullVersions = fullArchiveVersions.with { $0 }
+        var archVariants: [String: String] = [:]
+        let items = input.compactMap { item -> SUAppcastItem? in
+            let version = item.versionString
+            if !keepsUniversal, !universalVersions.contains(version), let chosen = self.item(item, architecture: architecture, domain: domain, facts: facts, installedVersion: installedVersion, allowsArm64Xz: !plainVersions.contains(version), allowsDelta: !fullVersions.contains(version)) {
+                archVariants[version] = chosen.variant
+                return chosen.item
+            }
+            return strippingNativeDeltas(item, domain: domain)
+        }
+        return (items, archVariants)
+    }
+
+    static func fallBack(version: String, to fallback: Fallback) -> Bool {
+        let (marks, key) = self.marks(fallback)
+        var inserted = false
+        let versions = marks.modify { versions in
+            var versions = versions
+            inserted = versions.insert(version).inserted
+            return versions
+        }
+        if inserted {
+            store(versions, key: key)
+        }
+        return inserted
+    }
+
+    static func forgetFallbacks(olderThan selected: String) {
+        forgetFallbacks { SUStandardVersionComparator().compareVersion($0, toVersion: selected) == .orderedAscending }
+    }
+
+    private static func forgetFallbacks(notNewerThan installed: String) {
+        forgetFallbacks { SUStandardVersionComparator().compareVersion($0, toVersion: installed) != .orderedDescending }
+    }
+
+    private static func forgetFallbacks(where obsolete: @escaping (String) -> Bool) {
+        for fallback in Fallback.allCases {
+            let (marks, key) = self.marks(fallback)
+            var changed = false
+            let versions = marks.modify { versions in
+                let kept = versions.filter { !obsolete($0) }
+                changed = kept.count != versions.count
+                return kept
+            }
+            if changed {
+                store(versions, key: key)
+            }
+        }
+    }
+
+    #if DEBUG
+    static func labResetUniversalOnly() {
+        for fallback in Fallback.allCases {
+            let (marks, key) = self.marks(fallback)
+            _ = marks.swap(Set())
+            store(Set(), key: key)
+        }
+    }
+    #endif
+}
+
+
+
+enum UpdateArchive {
+    #if DEBUG
+    static var labRequirement: String?
+    static var labReport: ((String) -> Void)?
+    static var labDeltaHelper: String?
+    static var labHelperTimeout: TimeInterval?
+    static var labReplaceDownloadedDelta: String?
+    static var labTamperClone = false
+    #endif
+
+    private static let deltaSizeLimit: off_t = 256 << 20
+    private static let helperTimeout: TimeInterval = 600
+    private static let helperTerminationGrace: TimeInterval = 2
+    private static let helperOutputLimit = 64 << 10
+    private static let helperRelativePath = "Contents/Helpers/TelegramUpdateDelta"
+
+    private enum SigningPolicy {
+        case requirement(SecRequirement)
+        case validIfSigned
+        case unavailable(String)
+    }
+
+    static func failure(_ code: SUError, _ reason: String) -> NSError {
+        return NSError(domain: SUSparkleErrorDomain, code: Int(code.rawValue), userInfo: [NSLocalizedDescriptionKey: reason])
+    }
+
+    static func extract(archivePath: String, updateDirectory: String, item: SUAppcastItem, host: UpdateHost) -> Result<NSObject, NSError> {
+        let fileManager = FileManager.default
+        let tool: String
+        let arguments: [String]
+        let suffix: String
+        if item.isDeltaUpdate {
+            (tool, arguments, suffix) = ("", [], ".delta")
+        } else if archivePath.hasSuffix(".tar.xz") {
+            (tool, arguments, suffix) = ("/usr/bin/tar", ["-x", "-f", "-", "-C", updateDirectory], ".tar.xz")
+        } else if archivePath.hasSuffix(".zip") {
+            (tool, arguments, suffix) = ("/usr/bin/ditto", ["-x", "-k", "-", updateDirectory], ".zip")
+        } else {
+            return .failure(failure(.unarchivingError, "Unsupported update archive \((archivePath as NSString).lastPathComponent)"))
+        }
+        let privateDirectory = ((updateDirectory as NSString).deletingLastPathComponent as NSString).appendingPathComponent("archive-" + UUID().uuidString)
+        do {
+            try fileManager.createDirectory(atPath: privateDirectory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        } catch {
+            return .failure(failure(.unarchivingError, "Can't create a private folder for the update archive: \(error.localizedDescription)"))
+        }
+        defer {
+            try? fileManager.removeItem(atPath: privateDirectory)
+        }
+        let privateArchive = (privateDirectory as NSString).appendingPathComponent("update" + suffix)
+        var downloaded = stat()
+        guard lstat(archivePath, &downloaded) == 0, downloaded.st_mode & S_IFMT == S_IFREG, rename(archivePath, privateArchive) == 0 else {
+            return .failure(failure(.unarchivingError, "The downloaded update is not a regular file"))
+        }
+        let descriptor = open(privateArchive, O_RDONLY | O_NOFOLLOW)
+        guard descriptor >= 0 else {
+            return .failure(failure(.unarchivingError, "Can't open the downloaded update"))
+        }
+        defer {
+            close(descriptor)
+        }
+        var opened = stat()
+        guard fstat(descriptor, &opened) == 0, opened.st_mode & S_IFMT == S_IFREG else {
+            return .failure(failure(.unarchivingError, "The downloaded update is not a regular file"))
+        }
+        if item.isDeltaUpdate {
+            return extractDelta(descriptor: descriptor, downloaded: privateArchive, privateDirectory: privateDirectory, updateDirectory: updateDirectory, item: item, host: host)
+        }
+        guard let validator = validatedValidator(descriptor: descriptor, item: item, host: host) else {
+            return .failure(failure(.signatureError, "The update archive's signature is not valid"))
+        }
+        var verified = stat()
+        guard lstat(privateArchive, &verified) == 0, verified.st_dev == opened.st_dev, verified.st_ino == opened.st_ino, lseek(descriptor, 0, SEEK_SET) == 0 else {
+            return .failure(failure(.signatureError, "The update archive changed while its signature was checked"))
+        }
+        guard let leftovers = try? fileManager.contentsOfDirectory(atPath: updateDirectory), leftovers.isEmpty, chmod(updateDirectory, 0o700) == 0 else {
+            return .failure(failure(.unarchivingError, "The update folder is not empty or can't be made private"))
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.environment = [:]
+        process.standardInput = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        do {
+            try process.run()
+        } catch {
+            return .failure(failure(.unarchivingError, "Can't run \(tool): \(error.localizedDescription)"))
+        }
+        process.waitUntilExit()
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+            return .failure(failure(.unarchivingError, "Extracting the update failed with status \(process.terminationStatus)"))
+        }
+        if let problem = verifyExtracted(updateDirectory: updateDirectory, host: host) {
+            return .failure(failure(.signatureError, problem))
+        }
+        return .success(validator)
+    }
+
+    private static func readAll(_ descriptor: Int32) -> Data? {
+        guard lseek(descriptor, 0, SEEK_SET) == 0 else {
+            return nil
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1 << 20)
+        while true {
+            let count = read(descriptor, &buffer, buffer.count)
+            if count == 0 {
+                return data
+            }
+            if count < 0 {
+                if errno == EINTR {
+                    continue
+                }
+                return nil
+            }
+            guard off_t(data.count + count) <= deltaSizeLimit else {
+                return nil
+            }
+            data.append(contentsOf: buffer[0 ..< count])
+        }
+    }
+
+    private static func sha256(_ data: Data) -> String {
+        var digest = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
+        data.withUnsafeBytes { bytes in
+            _ = CC_SHA256(bytes.baseAddress, CC_LONG(bytes.count), &digest)
+        }
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func privatePipe() -> (read: Int32, write: Int32)? {
+        var ends: [Int32] = [-1, -1]
+        guard pipe(&ends) == 0 else {
+            return nil
+        }
+        let reading = fcntl(ends[0], F_DUPFD_CLOEXEC, 10)
+        let writing = fcntl(ends[1], F_DUPFD_CLOEXEC, 10)
+        close(ends[0])
+        close(ends[1])
+        guard reading >= 0, writing >= 0 else {
+            if reading >= 0 {
+                close(reading)
+            }
+            if writing >= 0 {
+                close(writing)
+            }
+            return nil
+        }
+        _ = fcntl(writing, F_SETNOSIGPIPE, 1)
+        return (reading, writing)
+    }
+
+    private static func feed(_ data: Data, to descriptor: Int32) -> DispatchSemaphore {
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async {
+            data.withUnsafeBytes { bytes in
+                guard let base = bytes.baseAddress else {
+                    return
+                }
+                var offset = 0
+                while offset < bytes.count {
+                    let written = write(descriptor, base + offset, bytes.count - offset)
+                    if written < 0 && errno == EINTR {
+                        continue
+                    }
+                    if written <= 0 {
+                        break
+                    }
+                    offset += written
+                }
+            }
+            close(descriptor)
+            finished.signal()
+        }
+        return finished
+    }
+
+    private static func validatedValidator(descriptor: Int32, item: SUAppcastItem, host: UpdateHost) -> NSObject? {
+        guard let bytes = try? Data(contentsOf: URL(fileURLWithPath: "/dev/fd/\(descriptor)"), options: .alwaysMapped) else { return nil }
+        return validatedValidator(for: bytes, item: item, host: host)
+    }
+
+    private static func validatedValidator(for bytes: Data, item: SUAppcastItem, host: UpdateHost) -> NSObject? {
+        guard let key = host.bundle.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
+              let signature = (item.propertiesDictionary["enclosure"] as? [String: String])?["sparkle:edSignature"],
+              SignedUpdateFeed.verify(bytes, signature: signature, publicKey: key) else { return nil }
+        return NSObject()
+    }
+
+    private static func cloneBundle(_ source: String, to destination: String) -> Bool {
+        if clonefile(source, destination, UInt32(CLONE_NOFOLLOW)) == 0 {
+            return true
+        }
+        try? FileManager.default.removeItem(atPath: destination)
+        return copyfile(source, destination, nil, copyfile_flags_t(COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW)) == 0
+    }
+
+    private static func extractDelta(descriptor: Int32, downloaded: String, privateDirectory: String, updateDirectory: String, item: SUAppcastItem, host: UpdateHost) -> Result<NSObject, NSError> {
+        let fileManager = FileManager.default
+        guard let delta = readAll(descriptor) else {
+            return .failure(failure(.unarchivingError, "Can't read the downloaded delta"))
+        }
+        guard let validator = validatedValidator(for: delta, item: item, host: host) else {
+            return .failure(failure(.signatureError, "The update archive's signature is not valid"))
+        }
+        let digest = sha256(delta)
+        #if DEBUG
+        if let replacement = labReplaceDownloadedDelta {
+            _ = try? fileManager.removeItem(atPath: downloaded)
+            _ = try? fileManager.copyItem(atPath: replacement, toPath: downloaded)
+            labReport?("replaced the downloaded delta after its check")
+        }
+        #endif
+        guard let hostPath = host.bundlePath, let expectedHash = (item.propertiesDictionary["enclosure"] as? [String: String])?[UpdateArchitecture.baseCodeDirectoryHashKey] else {
+            return .failure(failure(.unarchivingError, "The delta has no base to apply to"))
+        }
+        let name = (hostPath as NSString).lastPathComponent
+        let sourceDirectory = (privateDirectory as NSString).appendingPathComponent("source")
+        let outputDirectory = (privateDirectory as NSString).appendingPathComponent("output")
+        for directory in [sourceDirectory, outputDirectory] {
+            guard (try? fileManager.createDirectory(atPath: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])) != nil else {
+                return .failure(failure(.unarchivingError, "Can't create a private folder for the delta"))
+            }
+        }
+        let clone = (sourceDirectory as NSString).appendingPathComponent(name)
+        guard cloneBundle(hostPath, to: clone) else {
+            return .failure(failure(.unarchivingError, "Can't copy the installed app"))
+        }
+        #if DEBUG
+        if labTamperClone {
+            let resources = (clone as NSString).appendingPathComponent("Contents/Resources/notes.txt")
+            _ = try? fileManager.removeItem(atPath: resources)
+            _ = symlink("/etc/hosts", resources)
+            labReport?("tampered the copy of the installed app")
+        }
+        #endif
+        guard UpdateArchitecture.codeDirectoryHash(URL(fileURLWithPath: clone)) == expectedHash else {
+            return .failure(failure(.signatureError, "The installed app doesn't match the delta's base"))
+        }
+        if let problem = bundleProblem(app: clone, host: host) {
+            return .failure(failure(.signatureError, "The copy of the installed app: \(problem)"))
+        }
+        guard let leftovers = try? fileManager.contentsOfDirectory(atPath: updateDirectory), leftovers.isEmpty, chmod(updateDirectory, 0o700) == 0 else {
+            return .failure(failure(.unarchivingError, "The update folder is not empty or can't be made private"))
+        }
+        if let problem = runDeltaHelper(delta: delta, digest: digest, name: name, sourceDirectory: sourceDirectory, outputDirectory: outputDirectory) {
+            return .failure(failure(.unarchivingError, "Applying the delta failed: \(problem)"))
+        }
+        guard (try? fileManager.contentsOfDirectory(atPath: outputDirectory)) == [name] else {
+            return .failure(failure(.unarchivingError, "The delta helper left something other than the patched app"))
+        }
+        guard rename((outputDirectory as NSString).appendingPathComponent(name), (updateDirectory as NSString).appendingPathComponent(name)) == 0 else {
+            return .failure(failure(.unarchivingError, "Can't move the patched app into the update folder"))
+        }
+        if let problem = verifyExtracted(updateDirectory: updateDirectory, host: host) {
+            return .failure(failure(.signatureError, problem))
+        }
+        return .success(validator)
+    }
+
+    private static func deltaHelperPath() -> String? {
+        #if DEBUG
+        if let labDeltaHelper = labDeltaHelper {
+            return labDeltaHelper
+        }
+        #endif
+        return Bundle.main.bundleURL.appendingPathComponent(helperRelativePath).path
+    }
+
+    private static func withCStrings<Result>(_ strings: [String], _ body: (UnsafePointer<UnsafeMutablePointer<CChar>?>) -> Result) -> Result {
+        var pointers: [UnsafeMutablePointer<CChar>?] = strings.map { strdup($0) }
+        pointers.append(nil)
+        defer {
+            for pointer in pointers {
+                free(pointer)
+            }
+        }
+        return pointers.withUnsafeBufferPointer { body($0.baseAddress!) }
+    }
+
+    private static func runDeltaHelper(delta: Data, digest: String, name: String, sourceDirectory: String, outputDirectory: String) -> String? {
+        guard let executable = deltaHelperPath(), access(executable, X_OK) == 0 else {
+            return "The delta helper is missing"
+        }
+        let source = open(sourceDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let output = open(outputDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        defer {
+            if source >= 0 {
+                close(source)
+            }
+            if output >= 0 {
+                close(output)
+            }
+        }
+        guard source >= 0, output >= 0 else {
+            return "Can't open the delta folders"
+        }
+        guard let channel = privatePipe() else {
+            return "Can't pass the delta to its helper"
+        }
+        var channelWrite: Int32? = channel.write
+        defer {
+            if let channelWrite = channelWrite {
+                close(channelWrite)
+            }
+        }
+        var inputs = [channel.read, fcntl(source, F_DUPFD_CLOEXEC, 10), fcntl(output, F_DUPFD_CLOEXEC, 10)]
+        defer {
+            for input in inputs where input >= 0 {
+                close(input)
+            }
+        }
+        guard !inputs.contains(where: { $0 < 0 }) else {
+            return "Can't pass the delta to its helper"
+        }
+        var pipeEnds: [Int32] = [-1, -1]
+        guard pipe(&pipeEnds) == 0 else {
+            return "Can't capture the delta helper's output"
+        }
+        let pipeRead = pipeEnds[0]
+        let pipeWrite = fcntl(pipeEnds[1], F_DUPFD_CLOEXEC, 10)
+        close(pipeEnds[1])
+        _ = fcntl(pipeRead, F_SETFD, FD_CLOEXEC)
+        guard pipeWrite >= 0 else {
+            close(pipeRead)
+            return "Can't capture the delta helper's output"
+        }
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer {
+            posix_spawn_file_actions_destroy(&actions)
+        }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, pipeWrite, 1)
+        posix_spawn_file_actions_adddup2(&actions, pipeWrite, 2)
+        for (index, input) in inputs.enumerated() {
+            posix_spawn_file_actions_adddup2(&actions, input, Int32(3 + index))
+        }
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer {
+            posix_spawnattr_destroy(&attributes)
+        }
+        var defaults = sigset_t()
+        sigfillset(&defaults)
+        var mask = sigset_t()
+        sigemptyset(&mask)
+        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        posix_spawnattr_setsigmask(&attributes, &mask)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        var environment: [String] = []
+        var timeout = helperTimeout
+        #if DEBUG
+        environment = ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("TG_DELTA_LAB_") }.map { "\($0.key)=\($0.value)" }
+        if let labHelperTimeout = labHelperTimeout {
+            timeout = labHelperTimeout
+        }
+        #endif
+        var pid: pid_t = 0
+        let spawned = withCStrings([executable, "--apply", digest, name]) { arguments in
+            withCStrings(environment) { environment in
+                posix_spawn(&pid, executable, &actions, &attributes, arguments, environment)
+            }
+        }
+        close(pipeWrite)
+        guard spawned == 0 else {
+            close(pipeRead)
+            return "Can't start the delta helper: \(String(cString: strerror(spawned)))"
+        }
+        for input in inputs where input >= 0 {
+            close(input)
+        }
+        inputs = []
+        let fed = feed(delta, to: channel.write)
+        channelWrite = nil
+        let collected = Atomic<Data>(value: Data())
+        let drained = DispatchSemaphore(value: 0)
+        let limit = helperOutputLimit
+        DispatchQueue.global(qos: .utility).async {
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while true {
+                let count = read(pipeRead, &buffer, buffer.count)
+                if count == 0 || (count < 0 && errno != EINTR) {
+                    break
+                }
+                if count > 0 {
+                    _ = collected.modify { data in
+                        guard data.count < limit else {
+                            return data
+                        }
+                        var data = data
+                        data.append(contentsOf: buffer[0 ..< min(count, limit - data.count)])
+                        return data
+                    }
+                }
+            }
+            close(pipeRead)
+            drained.signal()
+        }
+        let exited = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async {
+            var information = siginfo_t()
+            while waitid(P_PID, id_t(pid), &information, WEXITED | WNOWAIT) < 0 && errno == EINTR {
+            }
+            exited.signal()
+        }
+        var killed: String?
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
+            kill(pid, SIGTERM)
+            if exited.wait(timeout: .now() + helperTerminationGrace) == .timedOut {
+                kill(pid, SIGKILL)
+                exited.wait()
+                killed = "The delta helper didn't stop and was killed"
+            } else {
+                killed = "The delta helper timed out"
+            }
+        }
+        var status: Int32 = 0
+        var waited: pid_t = -1
+        repeat {
+            waited = waitpid(pid, &status, 0)
+        } while waited < 0 && errno == EINTR
+        _ = drained.wait(timeout: .now() + helperTerminationGrace)
+        _ = fed.wait(timeout: .now() + helperTerminationGrace)
+        let text = String(decoding: collected.with { $0 }, as: UTF8.self)
+        let lines = text.split(separator: "\n").map(String.init)
+        #if DEBUG
+        for line in lines where line.hasPrefix("lab ") {
+            labReport?(line)
+        }
+        #endif
+        if let killed = killed {
+            return killed
+        }
+        guard waited == pid else {
+            return "Can't wait for the delta helper"
+        }
+        let exitedNormally = status & 0x7f == 0
+        guard exitedNormally, (status >> 8) & 0xff == 0 else {
+            let reason = exitedNormally ? "status \((status >> 8) & 0xff)" : "signal \(status & 0x7f)"
+            return lines.last(where: { !$0.hasPrefix("lab ") }) ?? reason
+        }
+        return nil
+    }
+
+    static func verifyExtracted(updateDirectory: String, host: UpdateHost) -> String? {
+        guard let app = singleApp(in: updateDirectory, host: host) else {
+            return "The update must contain exactly one app with this app's bundle identifier"
+        }
+        guard let version = Bundle(path: app)?.object(forInfoDictionaryKey: "CFBundleVersion") as? String, !version.isEmpty,
+              let installedVersion = host.version, !installedVersion.isEmpty,
+              SUStandardVersionComparator().compareVersion(installedVersion, toVersion: version) == .orderedAscending else {
+            return "The update bundle must be newer than the installed app"
+        }
+        return bundleProblem(app: app, host: host)
+    }
+
+    private static func bundleProblem(app: String, host: UpdateHost) -> String? {
+        if let problem = structureProblem(app: app) {
+            return problem
+        }
+        return signingProblem(app: URL(fileURLWithPath: app), host: host)
+    }
+
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else {
+            return nil
+        }
+        defer {
+            free(resolved)
+        }
+        return String(cString: resolved)
+    }
+
+    private static func structureProblem(app: String) -> String? {
+        var status = stat()
+        let contents = (app as NSString).appendingPathComponent("Contents")
+        guard lstat(contents, &status) == 0, status.st_mode & S_IFMT == S_IFDIR else {
+            return "The update's Contents is not a folder"
+        }
+        guard let root = realPath(app), let enumerator = FileManager.default.enumerator(atPath: app) else {
+            return "Can't read the update"
+        }
+        for case let relative as String in enumerator {
+            let path = (app as NSString).appendingPathComponent(relative)
+            guard lstat(path, &status) == 0 else {
+                return "Can't read \(relative) in the update"
+            }
+            switch status.st_mode & S_IFMT {
+            case S_IFDIR, S_IFREG:
+                continue
+            case S_IFLNK:
+                guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path), !target.hasPrefix("/") else {
+                    return "\(relative) in the update is an absolute symbolic link"
+                }
+                guard let resolved = realPath(path), resolved.hasPrefix(root + "/") else {
+                    return "\(relative) in the update points outside it"
+                }
+            default:
+                return "\(relative) in the update is not a file, folder or symbolic link"
+            }
+        }
+        return nil
+    }
+
+    private static func singleApp(in directory: String, host: UpdateHost) -> String? {
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: directory), entries.count == 1, let name = entries.first, (name as NSString).pathExtension == "app" else {
+            return nil
+        }
+        let path = (directory as NSString).appendingPathComponent(name)
+        var status = stat()
+        guard lstat(path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR, let identifier = host.bundle.bundleIdentifier, Bundle(path: path)?.bundleIdentifier == identifier else {
+            return nil
+        }
+        return path
+    }
+
+    private static func signingPolicy(host: UpdateHost) -> SigningPolicy {
+        #if DEBUG
+        if let labRequirement = labRequirement {
+            var requirement: SecRequirement?
+            guard SecRequirementCreateWithString(labRequirement as CFString, [], &requirement) == errSecSuccess, let requirement = requirement else {
+                return .unavailable("The lab code signing requirement is invalid")
+            }
+            return .requirement(requirement)
+        }
+        #endif
+        var hostCode: SecStaticCode?
+        var information: CFDictionary?
+        guard SecStaticCodeCreateWithPath(host.bundle.bundleURL as CFURL, [], &hostCode) == errSecSuccess, let code = hostCode, SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess, let signing = information as NSDictionary? else {
+            return .unavailable("Can't read the installed app's code signature")
+        }
+        if let certificates = signing[kSecCodeInfoCertificates as String] as? [Any], !certificates.isEmpty {
+            var requirement: SecRequirement?
+            guard SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess, let designated = requirement else {
+                return .unavailable("Can't read the installed app's code signing requirement")
+            }
+            return .requirement(designated)
+        }
+        let identifier = signing[kSecCodeInfoIdentifier as String]
+        let flags = (signing[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value ?? 0
+        if identifier != nil, flags & SecCodeSignatureFlags.adhoc.rawValue != 0 {
+            return .validIfSigned
+        }
+        if identifier == nil, SecStaticCodeCheckValidityWithErrors(code, [], nil, nil) == errSecCSUnsigned {
+            return .validIfSigned
+        }
+        return .unavailable("The installed app's code signature can't be checked")
+    }
+
+    private static func signingProblem(app: URL, host: UpdateHost) -> String? {
+        var appCode: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &appCode) == errSecSuccess, let code = appCode else {
+            return "Can't read the update's code signature"
+        }
+        let flags = SecCSFlags(rawValue: SecCSFlags.RawValue(kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate))
+        switch signingPolicy(host: host) {
+        case let .requirement(requirement):
+            let status = SecStaticCodeCheckValidityWithErrors(code, flags, requirement, nil)
+            return status == errSecSuccess ? nil : "The update is not signed like the installed app (\(status))"
+        case .validIfSigned:
+            let status = SecStaticCodeCheckValidityWithErrors(code, flags, nil, nil)
+            return status == errSecSuccess || status == errSecCSUnsigned ? nil : "The update's code signature is not valid (\(status))"
+        case let .unavailable(reason):
+            return reason
+        }
+    }
+}
+
+
 
 
 
@@ -81,7 +1269,7 @@ private let updateState:((AppUpdateState)->AppUpdateState) -> Void = { f in
     statePromise.set(stateValue.modify(f))
 }
 private let updaterSettings = ValuePromise(RegramUpdateSettings(), ignoreRepeated: true)
-private let updater = RegramUpdater()
+private let updater = TelegramUpdater()
 
 private func updateString(_ key: String) -> String {
     regramLocalizedString(key, languageCode: appCurrentLanguage.primaryLanguage.languageCode)
@@ -111,7 +1299,7 @@ private var driver: ExternalUpdateDriver? {
         }
     }
 }
-private let host = SUHost(bundle: Bundle.main)
+private let host = UpdateHost(bundle: Bundle.main)
 
 func updateApplication(sharedContext _: SharedAccountContext) {
     switch stateValue.with({ $0.loadingState }) {
@@ -144,21 +1332,16 @@ struct AppUpdateState : Equatable {
     }
 }
 
-extension String{
-    var html2Attributed: NSAttributedString? {
-        do {
-            guard let data = data(using: String.Encoding.utf8) else {
-                return nil
-            }
-            return try NSAttributedString(data: data,
-                                          options: [.documentType: NSAttributedString.DocumentType.html,
-                                                    .characterEncoding: String.Encoding.utf8.rawValue],
-                                          documentAttributes: nil)
-        } catch {
-            print("error: ", error)
-            return nil
-        }
-    }
+func appUpdateCheck() {
+    regramCheckForUpdates()
+}
+
+func appUpdateDownload() {
+    driver?.downloadUpdate()
+}
+
+func appUpdateInstall() {
+    driver?.install(withToolAndRelaunch: true)
 }
 
 private let _id_initializing: InputDataIdentifier = InputDataIdentifier("_id_initializing")
@@ -188,8 +1371,7 @@ private func appUpdateEntries(state: AppUpdateState, settings: RegramUpdateSetti
         index += 1
         
     case let .hasUpdate(item):
-        
-        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_download_update, data: InputDataGeneralData(name: strings().appUpdateDownloadUpdate, color: theme.colors.accent, icon: nil, type: .none, viewType: .singleItem, action: nil)))
+        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_download_update, data: InputDataGeneralData(name: L.appUpdate.downloadUpdate, color: theme.colors.accent, icon: nil, type: .none, viewType: .singleItem, action: nil)))
         index += 1
         
         currentItem = item
@@ -200,7 +1382,6 @@ private func appUpdateEntries(state: AppUpdateState, settings: RegramUpdateSetti
         entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_initializing, data: InputDataGeneralData(name: updateString("AppUpdate.Checking"), color: theme.colors.grayText, icon: nil, type: .none, viewType: .singleItem, action: nil)))
         index += 1
     case let .loading(item, current, total):
-        
         entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_downloading, data: InputDataGeneralData(name: "\(updateString("AppUpdate.Downloading"))  \(String.prettySized(with: current, forceDecimal: true) + " / " + String.prettySized(with: total))", color: theme.colors.grayText, icon: nil, type: .none, viewType: .singleItem, action: nil)))
         index += 1
         
@@ -227,7 +1408,6 @@ private func appUpdateEntries(state: AppUpdateState, settings: RegramUpdateSetti
     
     
     if let item = currentItem {
-        
         entries.append(.desc(sectionId: sectionId, index: index, text: .plain(updateString("AppUpdate.Available")), data: InputDataGeneralTextData(detectBold: false, viewType: .textTopItem)))
         index += 1
         
@@ -235,8 +1415,8 @@ private func appUpdateEntries(state: AppUpdateState, settings: RegramUpdateSetti
         sectionId += 1
     
         let text = "**" + item.versionTitle + "**" + "\n" + item.updateText
-        entries.append(InputDataEntry.custom(sectionId: sectionId, index: index, value: .none, identifier: InputDataIdentifier(item.fileURL.path), equatable: nil, comparable: nil, item: { initialSize, stableId in
-            return GeneralTextRowItem(initialSize, stableId: stableId, text: text, textColor: theme.colors.listGrayText, fontSize: 13, isTextSelectable: true, viewType: .textTopItem)
+        entries.append(InputDataEntry.custom(sectionId: sectionId, index: index, value: .none, identifier: InputDataIdentifier(item.fileURL?.path ?? item.versionString), equatable: nil, comparable: nil, item: { initialSize, stableId in
+            return GeneralTextRowItem(initialSize, stableId: stableId, text: .plain(text), textColor: theme.colors.listGrayText, isTextSelectable: true, viewType: .textTopItem, fontSize: 13)
         }))
         index += 1
     }
@@ -264,17 +1444,12 @@ private func appUpdateEntries(state: AppUpdateState, settings: RegramUpdateSetti
     return entries
 }
 
-
-
-func AppUpdateViewController() -> InputDataController {
-    
+func RegramAppUpdateViewController() -> InputDataController {
     let signal: Signal<InputDataSignalValue, NoError> = combineLatest(statePromise.get(), updaterSettings.get(), appearanceSignal) |> deliverOnMainQueue |> map { value, settings, _ in
         return appUpdateEntries(state: value, settings: settings)
     } |> map { InputDataSignalValue(entries: $0) }
-    
 
     return InputDataController(dataSignal: signal, title: updateString("AppUpdate.Title"), validateData: { data in
-        
         if let _ = data[_id_download_update] {
             driver?.downloadUpdate()
         }
@@ -284,13 +1459,10 @@ func AppUpdateViewController() -> InputDataController {
         if let _ = data[_id_install_update] {
             driver?.install(withToolAndRelaunch: true)
         }
-        
         return .none
     }, afterDisappear: {
 
     }, hasDone: false, identifier: "app_update").analytics(.settingsAppUpdate)
-    
-    
 }
 
 private func updateArchiveMatchesSHA256(at path: String, expectedSHA256: String, expectedSize: UInt64) -> Bool {
@@ -311,137 +1483,263 @@ private func updateArchiveMatchesSHA256(at path: String, expectedSHA256: String,
     return size == expectedSize && hasher.finalize().map { String(format: "%02x", $0) }.joined() == expectedSHA256
 }
 
-private class ExternalUpdateDriver: SUBasicUpdateDriver {
-    private var releaseTask: URLSessionDataTask?
-    private var expectedSHA256: String?
-    private var downloadStarted = false
-    private var verificationStarted = false
-    private var archiveVerified = false
-    private var archivePrepared = false
-    private var installationStarted = false
-    private var checkInProgress = false
+private final class RegramArchiveDownload: NSObject, URLSessionDownloadDelegate {
+    private let destination: URL
+    private let progress: (Int64, Int64) -> Void
+    private var completion: ((Result<URL, Error>) -> Void)?
+    private var session: URLSession?
+    private var lastEmit: CFAbsoluteTime = 0
+    private var lastBytes: Int64 = 0
+    private var savedURL: URL?
+    private var saveError: Error?
+
+    init(request: URLRequest, destination: URL, progress: @escaping (Int64, Int64) -> Void, completion: @escaping (Result<URL, Error>) -> Void) {
+        self.destination = destination
+        self.progress = progress
+        self.completion = completion
+        super.init()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
+        self.session = session
+        session.downloadTask(with: request).resume()
+    }
+
+    func cancel() {
+        completion = nil
+        let session = self.session
+        self.session = nil
+        session?.invalidateAndCancel()
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastEmit >= 0.15 || totalBytesWritten - lastBytes >= 262_144 else { return }
+        lastEmit = now
+        lastBytes = totalBytesWritten
+        DispatchQueue.main.async {
+            self.progress(totalBytesWritten, totalBytesExpectedToWrite)
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        do {
+            if let status = (downloadTask.response as? HTTPURLResponse)?.statusCode, status != 200 {
+                saveError = updateError(code: status, key: "AppUpdate.NetworkError")
+                return
+            }
+            try? FileManager.default.removeItem(at: destination)
+            try FileManager.default.moveItem(at: location, to: destination)
+            savedURL = destination
+        } catch {
+            saveError = error
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let result: Result<URL, Error>
+        if let error = error ?? saveError {
+            result = .failure(error)
+        } else if let savedURL {
+            result = .success(savedURL)
+        } else {
+            result = .failure(updateError(code: 5, key: "AppUpdate.NetworkError"))
+        }
+        let completion = self.completion
+        self.completion = nil
+        let currentSession = self.session
+        self.session = nil
+        currentSession?.invalidateAndCancel()
+        if let completion {
+            DispatchQueue.main.async {
+                completion(result)
+            }
+        }
+    }
+}
+
+private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver {
+    fileprivate var stagedOver: SUAppcastItem?
+    fileprivate var feedDomain: String?
+    fileprivate var feedURL: URL?
+    fileprivate var feedHost: UpdateHost?
+    fileprivate var archVariants: [String: String] = [:]
+    fileprivate var updateItem: SUAppcastItem!
+    fileprivate var downloadPath: String?
     fileprivate var checkWasManual = false
     fileprivate var requestedDownload = false
-    fileprivate var stagedOver: SUAppcastItem?
+    private var modernUpdater: SPUUpdater?
+    private let settings: TelegramUpdater
+    private var feedTask: UpdateFeedDownload?
+    private var releaseTask: URLSessionDataTask?
+    private var archiveDownload: RegramArchiveDownload?
+    private var expectedSHA256: String?
+    private var checkInProgress = false
+    private var pendingDownloadReply: ((SPUUserUpdateChoice) -> Void)?
+    private var feedGeneration = UUID()
+    private var workDirectory: URL?
+    private var localFeed: URL?
+    private var localArchive: URL?
+    private var hostFacts = UpdateArchitecture.HostFacts.unknown
+    private var cancelDownload: (() -> Void)?
+    private var installReply: ((SPUUserUpdateChoice) -> Void)?
+    private var retryTermination: (() -> Void)?
+    private var received: UInt64 = 0
+    private var expected: UInt64 = 0
+    private var aborted = false
+    private var selectedDelta = false
+    private var installHandoffReceived = false
+    private var terminationCompletion: (() -> Void)?
+    private var terminationTimeout: DispatchWorkItem?
 
-    deinit { releaseTask?.cancel() }
-
-    fileprivate var isCheckingAutomatically: Bool {
-        return checkInProgress && !checkWasManual
+    init(updater: TelegramUpdater) {
+        settings = updater
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(removeWorkDirectory), name: NSApplication.willTerminateNotification, object: nil)
     }
 
-    fileprivate var isCurrentDriver: Bool {
-        return currentDriver.with { $0 } == ObjectIdentifier(self)
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        terminationTimeout?.cancel()
+        feedTask?.cancel()
+        releaseTask?.cancel()
+        archiveDownload?.cancel()
+        removeWorkDirectory()
     }
 
-    private var acceptsCallbacks: Bool {
-        return !finished && (isCurrentDriver || stagedDriver === self)
-    }
-
-    private var pendingReceivedBytes: Int = 0
-    private var lastProgressEmitTime: CFAbsoluteTime = 0
-
-    private func onMain(_ action: @escaping (ExternalUpdateDriver) -> Void) {
-        if Thread.isMainThread {
-            action(self)
-        } else {
-            DispatchQueue.main.async { action(self) }
+    @objc private func removeWorkDirectory() {
+        if let directory = workDirectory {
+            try? FileManager.default.removeItem(at: directory)
         }
+        workDirectory = nil
+        localArchive = nil
+        localFeed = nil
     }
 
-    override func isItemNewer(_ item: SUAppcastItem!) -> Bool {
-        guard acceptsCallbacks, super.isItemNewer(item) else { return false }
-        if let stagedOver {
-            return SUStandardVersionComparator().compareVersion(stagedOver.versionString, toVersion: item.versionString) == .orderedAscending
+    fileprivate var isCheckingAutomatically: Bool { checkInProgress && !checkWasManual }
+    fileprivate var isStaging: Bool { stagedOver != nil }
+    fileprivate var isCurrentDriver: Bool { currentDriver.with { $0 } == ObjectIdentifier(self) }
+    private var acceptsCallbacks: Bool { !aborted && (isCurrentDriver || stagedDriver === self) }
+
+    fileprivate func updateSharedState(_ f: (AppUpdateState) -> AppUpdateState) {
+        if isCurrentDriver && !aborted { updateState(f) }
+    }
+
+    fileprivate func prepareFeed(at url: URL, host: UpdateHost, domain: String?) -> UUID? {
+        guard modernUpdater?.sessionInProgress != true else { return nil }
+        feedTask?.cancel()
+        feedTask = nil
+        releaseTask?.cancel()
+        releaseTask = nil
+        archiveDownload?.cancel()
+        archiveDownload = nil
+        pendingDownloadReply = nil
+        expectedSHA256 = nil
+        feedGeneration = UUID()
+        aborted = false
+        checkInProgress = true
+        installHandoffReceived = false
+        retryTermination = nil
+        feedURL = url
+        feedHost = host
+        feedDomain = domain
+        updateSharedState { $0.withUpdatedLoadingState(.initializing) }
+        return feedGeneration
+    }
+
+    private func startSparkleSession(feedData: Data, host: UpdateHost) throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("tg-updater", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        if let previous = self.workDirectory { try? FileManager.default.removeItem(at: previous) }
+        self.localArchive = nil
+        self.workDirectory = directory
+        let feed = directory.appendingPathComponent("versions.xml")
+        try feedData.write(to: feed, options: .atomic)
+        self.localFeed = feed
+        let updater = SPUUpdater(hostBundle: host.bundle, applicationBundle: host.bundle, userDriver: self, delegate: self)
+        guard let factory = UpdateAppcast.factory, let identifier = host.bundle.bundleIdentifier else {
+            throw UpdateArchive.failure(.installationError, "The update installer adapter is unavailable")
         }
-        return true
+        factory.configureUpdater(updater, identifier: identifier)
+        self.modernUpdater = updater
+        try updater.start()
+        _ = updater.clearFeedURLFromUserDefaults()
+        updater.automaticallyChecksForUpdates = false
+        updater.automaticallyDownloadsUpdates = false
+        updater.checkForUpdates()
     }
 
-    override func didFindValidUpdate() {
-        guard acceptsCallbacks else { return }
-        checkInProgress = false
-        if requestedDownload || RegramUpdateSettings().automaticDownload {
-            super.didFindValidUpdate()
-        } else if stagedDriver === self {
-            promoteStagedUpdate(self, prepared: false)
-        } else {
-            updateSharedState { $0.withUpdatedLoadingState(.hasUpdate(self.updateItem)) }
-        }
-    }
-
-    fileprivate func updateSharedState(_ change: (AppUpdateState) -> AppUpdateState) {
-        if isCurrentDriver && !finished { updateState(change) }
-    }
-
-    override func extractUpdate() {
-        guard acceptsCallbacks, !verificationStarted else { return }
-        guard let expectedSHA256, let path = downloadPath, let item = updateItem else {
-            abortUpdateWithError(updateError(code: 2, key: "AppUpdate.InvalidRelease"))
-            return
-        }
-        verificationStarted = true
-        updateSharedState { $0.withUpdatedLoadingState(.unarchiving(item)) }
-        resourcesQueue.async { [weak self] in
-            let matches = updateArchiveMatchesSHA256(at: path, expectedSHA256: expectedSHA256, expectedSize: item.contentLength)
-            DispatchQueue.main.async {
-                guard let self, self.acceptsCallbacks else { return }
-                if matches {
-                    self.archiveVerified = true
-                    self.extractVerifiedUpdate()
-                } else {
-                    self.abortUpdateWithError(updateError(code: 3, key: "AppUpdate.HashMismatch"))
+    fileprivate func receiveFeed(_ data: Data, generation: UUID) {
+        guard generation == feedGeneration, let host = feedHost else { return }
+        let key = host.bundle.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? SignedUpdateFeed.publicKey
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let content = SignedUpdateFeed.content(data, publicKey: key)
+            let verified = content != nil
+            let parsed = content.flatMap { UpdateAppcast.parse($0, hostVersion: host.version ?? "0") }
+            let facts = parsed.map { UpdateArchitecture.needsHostFacts($0) ? UpdateArchitecture.hostFacts(bundleURL: host.bundle.bundleURL) : .unknown } ?? .unknown
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.feedGeneration == generation, !self.aborted else { return }
+                self.feedGeneration = UUID()
+                self.feedTask = nil
+                guard verified else {
+                    self.abortUpdateWithError(UpdateArchive.failure(.signatureError, "The update feed signature is not valid"))
+                    return
+                }
+                guard let parsed = parsed else {
+                    self.abortUpdateWithError(UpdateArchive.failure(.appcastParseError, "An error occurred while parsing the signed update feed"))
+                    return
+                }
+                if let ready = self.stagedOver {
+                    guard UpdateAppcast.hasNewerUpdate(in: parsed, than: ready.versionString) else {
+                        dropStagedUpdate(self)
+                        return
+                    }
+                }
+                self.hostFacts = facts
+                do {
+                    try self.startSparkleSession(feedData: data, host: host)
+                } catch {
+                    self.abortUpdateWithError(error)
                 }
             }
         }
     }
 
-    private func extractVerifiedUpdate() {
-        super.extractUpdate()
+    fileprivate func failFeed(_ error: Error, generation: UUID) {
+        if generation == feedGeneration { abortUpdateWithError(error) }
     }
 
-    override func install(withToolAndRelaunch relaunch: Bool, displayingUserInterface showUI: Bool) {
-        guard Thread.isMainThread, acceptsCallbacks, isCurrentDriver, archivePrepared, !installationStarted else { return }
-        installationStarted = true
-        cancelStagedUpdate()
-        updateSharedState { $0.withUpdatedLoadingState(.installing) }
-        super.install(withToolAndRelaunch: relaunch, displayingUserInterface: showUI)
-    }
-
-    fileprivate func installWhenQuitting() {
-        install(withToolAndRelaunch: false, displayingUserInterface: false)
-    }
-
-    override func appcastDidFinishLoading(_ appcast: SUAppcast!) {
-        guard acceptsCallbacks else { return }
-        updateSharedState { $0.withUpdatedItems(appcast.items?.compactMap { $0 as? SUAppcastItem } ?? []) }
-        super.appcastDidFinishLoading(appcast)
-    }
-
-    override func didNotFindUpdate() {
-        guard acceptsCallbacks else { return }
-        checkInProgress = false
-        let wasCurrent = isCurrentDriver
-        if stagedDriver === self { dropStagedUpdate(self) }
-        abortUpdate()
-        if wasCurrent { updateState { _ in AppUpdateState(items: [], loadingState: .uptodate) } }
-    }
-
-    override func checkForUpdates(at url: URL!, host updateHost: SUHost!, domain: String!) {
-        self.host = updateHost
-        guard acceptsCallbacks else { return }
-        guard !updateHost.isRunningOnReadOnlyVolume else {
-            abortUpdateWithError(updateError(code: 4, key: "AppUpdate.MacReadOnly"))
+    func checkForUpdates(at url: URL!, host: UpdateHost!, domain: String!) {
+        guard let url = url, let host = host, let generation = prepareFeed(at: url, host: host, domain: domain) else { return }
+        if url.isFileURL {
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let result = Result { try UpdateFeedDownload.read(url) }
+                DispatchQueue.main.async { [weak self] in
+                    switch result {
+                    case let .success(data): self?.receiveFeed(data, generation: generation)
+                    case let .failure(error): self?.failFeed(error, generation: generation)
+                    }
+                }
+            }
             return
         }
-        checkInProgress = true
-        updateSharedState { $0.withUpdatedLoadingState(.initializing) }
-        var request = URLRequest(url: updateFeedURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        guard !host.isRunningOnReadOnlyVolume else {
+            failFeed(updateError(code: 4, key: "AppUpdate.MacReadOnly"), generation: generation)
+            return
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
         request.setValue("Regram-macOS", forHTTPHeaderField: "User-Agent")
         releaseTask = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             DispatchQueue.main.async {
-                guard let self, self.acceptsCallbacks else { return }
+                guard let self, self.feedGeneration == generation, self.acceptsCallbacks else { return }
+                self.feedGeneration = UUID()
                 self.releaseTask = nil
                 let status = (response as? HTTPURLResponse)?.statusCode
                 guard error == nil, status == 200, let data else {
@@ -449,16 +1747,23 @@ private class ExternalUpdateDriver: SUBasicUpdateDriver {
                     return
                 }
                 do {
-                    let build = Int64(updateHost.bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0
+                    let build = Int64(host.version ?? "0") ?? 0
                     guard let release = try RegramUpdatePolicy.release(from: data, currentBuild: build, architecture: .current) else {
-                        self.didNotFindUpdate()
+                        self.checkInProgress = false
+                        let wasCurrent = self.isCurrentDriver
+                        if stagedDriver === self { dropStagedUpdate(self) }
+                        self.abortUpdate()
+                        if wasCurrent { updateState { _ in AppUpdateState(items: [], loadingState: .uptodate) } }
                         return
                     }
+                    if let ready = self.stagedOver {
+                        guard SUStandardVersionComparator().compareVersion(ready.versionString, toVersion: String(release.build)) == .orderedAscending else {
+                            dropStagedUpdate(self)
+                            return
+                        }
+                    }
                     self.expectedSHA256 = release.sha256
-                    let appcast = SUAppcast()
-                    appcast.parseAppcastItems(fromXMLData: release.appcastData, error: nil)
-                    guard (appcast.items as? [SUAppcastItem])?.count == 1 else { throw RegramUpdatePolicy.ValidationError.invalidRelease }
-                    self.appcastDidFinishLoading(appcast)
+                    try self.startSparkleSession(feedData: release.appcastData, host: host)
                 } catch {
                     self.abortUpdateWithError(updateError(code: 1, key: "AppUpdate.InvalidRelease"))
                 }
@@ -467,125 +1772,286 @@ private class ExternalUpdateDriver: SUBasicUpdateDriver {
         releaseTask?.resume()
     }
 
-    override func downloadUpdate() {
-        guard acceptsCallbacks, !downloadStarted, let item = updateItem else { return }
-        downloadStarted = true
-        updateSharedState { $0.withUpdatedLoadingState(.loading(item: item, current: 0, total: Int(item.contentLength))) }
-        if stagedDriver === self {
-            download = SPUDownloaderSession(delegate: self)
-            download?.startPersistentDownload(with: SPUURLRequest(request: URLRequest(url: item.fileURL)), bundleIdentifier: host.bundle.bundleIdentifier!, desiredFilename: "Regram \(item.versionString ?? "")")
-        } else {
-            super.downloadUpdate()
+    func bestValidUpdate(in appcast: SUAppcast, for updater: SPUUpdater) -> SUAppcastItem? {
+        let valid = appcast.items.filter(UpdateAppcast.eligible)
+        guard let best = valid.max(by: { SUStandardVersionComparator().compareVersion($0.versionString, toVersion: $1.versionString) == .orderedAscending }), isItemNewer(best) else {
+            return SUAppcastItem.empty()
+        }
+        if expectedSHA256 != nil {
+            selectedDelta = false
+            updateSharedState { $0.withUpdatedItems([best]) }
+            return best.withoutNativeDeltas()
+        }
+        let (items, variants) = UpdateArchitecture.items([best], domain: feedDomain, installedVersion: feedHost?.version, facts: hostFacts)
+        archVariants = variants
+        guard let full = items.first else { return SUAppcastItem.empty() }
+        UpdateArchitecture.forgetFallbacks(olderThan: full.versionString)
+        updateSharedState { $0.withUpdatedItems(items) }
+        if let delta = full.deltaUpdates?[feedHost?.version ?? ""] {
+            selectedDelta = true
+            var properties = full.propertiesDictionary
+            var enclosure = delta.propertiesDictionary["enclosure"] as? [String: String] ?? [:]
+            enclosure.removeValue(forKey: "sparkle:deltaFrom")
+            properties["enclosure"] = enclosure
+            properties.removeValue(forKey: "sparkle:deltas")
+            return UpdateAppcast.item(properties)
+        }
+        selectedDelta = false
+        return full.withoutNativeDeltas()
+    }
+
+    func isItemNewer(_ item: SUAppcastItem) -> Bool {
+        let current = stagedOver?.versionString ?? feedHost?.version ?? "0"
+        return SUStandardVersionComparator().compareVersion(current, toVersion: item.versionString) == .orderedAscending
+    }
+
+    func feedURLString(for updater: SPUUpdater) -> String? { localFeed?.absoluteString }
+    func updaterShouldPromptForPermissionToCheck(forUpdates updater: SPUUpdater) -> Bool { false }
+    func updater(_ updater: SPUUpdater, shouldDownloadReleaseNotesForUpdate item: SUAppcastItem) -> Bool { false }
+
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        if let localArchive = localArchive {
+            request.url = localArchive
+        } else if let domain = feedDomain, let environment = item.environment, let fileName = item.fileName {
+            request.url = URL(string: "https://\(domain)/\(environment)/\(fileName)")
         }
     }
 
-    override func downloaderDidSetDestinationName(_ destinationName: String!, temporaryDirectory: String!) {
-        onMain { current in
-            current.acceptDownloadDestination(destinationName, temporaryDirectory: temporaryDirectory)
-            if !current.acceptsCallbacks { current.cleanUpDownload() }
-        }
-    }
-
-    private func acceptDownloadDestination(_ destinationName: String!, temporaryDirectory: String!) {
-        super.downloaderDidSetDestinationName(destinationName, temporaryDirectory: temporaryDirectory)
-    }
-
-    override func downloaderDidFinish(withTemporaryDownloadData downloadData: SPUDownloadData!) {
-        onMain { current in
-            current.pendingReceivedBytes = 0
-            guard current.acceptsCallbacks else { return }
-            current.extractUpdate()
-            if current.isCurrentDriver {
-                removeUnusedUpdateDownloads(keeping: current)
-            }
-        }
-    }
-
-    override func unarchiverDidFinish(_ unarchiver: Any!) {
-        onMain { current in
-            guard current.acceptsCallbacks, current.archiveVerified, !current.archivePrepared, let item = current.updateItem else { return }
-            current.archivePrepared = true
-            if stagedDriver === current {
-                promoteStagedUpdate(current, prepared: true)
-            } else {
-                current.updateSharedState { $0.withUpdatedLoadingState(.readyToInstall(item)) }
-            }
-        }
-    }
-
-    override func unarchiver(_ unarchiver: Any!, extractedProgress progress: Double) {}
-
-    override func downloaderDidReceiveData(ofLength length: UInt64) {
-        onMain { current in
-            guard current.acceptsCallbacks else { return }
-            current.pendingReceivedBytes += Int(clamping: length)
-            let now = CFAbsoluteTimeGetCurrent()
-            guard now - current.lastProgressEmitTime >= 0.15 || current.pendingReceivedBytes >= 262_144 else { return }
-            let delta = current.pendingReceivedBytes
-            current.pendingReceivedBytes = 0
-            current.lastProgressEmitTime = now
-            current.updateSharedState { state in
-                if case let .loading(item, received, total) = state.loadingState {
-                    return state.withUpdatedLoadingState(.loading(item: item, current: received + delta, total: total))
-                }
-                return state
-            }
-        }
-    }
-
-    override func downloaderDidReceiveExpectedContentLength(_ expectedContentLength: Int64) {
-        onMain { current in
-            guard current.acceptsCallbacks, let item = current.updateItem else { return }
-            current.updateSharedState { state in
-                guard case .loading = state.loadingState else { return state }
-                return state.withUpdatedLoadingState(.loading(item: item, current: 0, total: expectedContentLength > 0 ? Int(expectedContentLength) : Int(item.contentLength)))
-            }
-        }
-    }
-
-    override func downloaderDidFailWithError(_ error: Error!) {
-        abortUpdateWithError(error ?? updateError(code: 5, key: "AppUpdate.NetworkError"))
-    }
-
-    override func abortUpdate() {
-        onMain { current in
-            guard !current.finished else { return }
-            let wasCurrent = current.isCurrentDriver
-            current.pendingReceivedBytes = 0
-            current.releaseTask?.cancel()
-            current.releaseTask = nil
-            current.checkInProgress = false
-            current.download?.cancel()
-            current.finishAbortingUpdate()
-            if wasCurrent {
-                updateState { state in
-                    if case .installing = state.loadingState {
-                        return state.withUpdatedLoadingState(current.updateItem.map { .readyToInstall($0) } ?? .nonInited)
+    func fetchArchive(_ item: SUAppcastItem, completion: @escaping (Result<URL, Error>) -> Void) {
+        if let expectedSHA256, let remoteURL = item.fileURL, let directory = workDirectory {
+            let fileName = remoteURL.lastPathComponent.isEmpty ? "Regram.dmg" : remoteURL.lastPathComponent
+            let target = directory.appendingPathComponent(fileName)
+            var request = URLRequest(url: remoteURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+            request.setValue("Regram-macOS", forHTTPHeaderField: "User-Agent")
+            updateSharedState { $0.withUpdatedLoadingState(.loading(item: item, current: 0, total: Int(item.contentLength))) }
+            archiveDownload = RegramArchiveDownload(request: request, destination: target, progress: { [weak self] written, expected in
+                guard let self, self.acceptsCallbacks else { return }
+                let total = expected > 0 ? Int(clamping: expected) : Int(item.contentLength)
+                self.updateSharedState { $0.withUpdatedLoadingState(.loading(item: item, current: Int(clamping: written), total: total)) }
+            }, completion: { [weak self] result in
+                guard let self else { return }
+                self.archiveDownload = nil
+                guard self.acceptsCallbacks else { return }
+                switch result {
+                case let .success(fileURL):
+                    self.updateSharedState { $0.withUpdatedLoadingState(.unarchiving(item)) }
+                    resourcesQueue.async { [weak self] in
+                        let matches = updateArchiveMatchesSHA256(at: fileURL.path, expectedSHA256: expectedSHA256, expectedSize: item.contentLength)
+                        DispatchQueue.main.async {
+                            guard let self, self.acceptsCallbacks else { return }
+                            if matches {
+                                completion(.success(fileURL))
+                            } else {
+                                completion(.failure(updateError(code: 3, key: "AppUpdate.HashMismatch")))
+                            }
+                        }
                     }
-                    return state
+                case let .failure(error):
+                    completion(.failure(error))
                 }
+            })
+            return
+        }
+        #if DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        if let path = environment["TG_UPDATE_ARCH_LAB_ARCHIVE"] ?? environment["TG_UPDATE_ARCH_LAB_ARCHIVE_ROOT"].map({ ($0 as NSString).appendingPathComponent(item.fileURL!.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) }) {
+            completion(Result { try storeArchive(URL(fileURLWithPath: path), item: item) })
+            return
+        }
+        #endif
+        completion(.success(item.fileURL!))
+    }
+
+    func storeArchive(_ source: URL, item: SUAppcastItem, move: Bool = false) throws -> URL {
+        guard let directory = workDirectory else { throw UpdateArchive.failure(.downloadError, "No update directory") }
+        let target = directory.appendingPathComponent(UpdateArchitecture.archiveName(item) ?? "Telegram.app.zip")
+        if move { try FileManager.default.moveItem(at: source, to: target) }
+        else { try FileManager.default.copyItem(at: source, to: target) }
+        return target
+    }
+
+    private func beginArchiveFetch(_ appcastItem: SUAppcastItem, reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        fetchArchive(appcastItem) { [weak self] result in
+            guard let self = self, !self.aborted else { reply(.dismiss); return }
+            switch result {
+            case let .success(url):
+                if url.isFileURL { self.localArchive = url }
+                reply(.install)
+            case let .failure(error):
+                reply(.dismiss)
+                self.abortUpdateWithError(error)
             }
         }
     }
 
-    private func finishAbortingUpdate() {
-        super.abortUpdate()
+    func show(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
+        reply(SUUpdatePermissionResponse(automaticUpdateChecks: false, sendSystemProfile: false))
     }
-
-    override func abortUpdateWithError(_ error: Error!) {
-        onMain { current in
-            guard current.acceptsCallbacks else { return }
-            let wasCurrent = current.isCurrentDriver
-            current.finishAbortingUpdate(with: error)
-            if stagedDriver === current { dropStagedUpdate(current) }
-            if wasCurrent {
-                updateState { $0.withUpdatedLoadingState(.failed(error as NSError? ?? updateError(code: 0, key: "AppUpdate.NetworkError"))) }
+    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) { cancelDownload = cancellation }
+    func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        updateItem = appcastItem
+        checkInProgress = false
+        if state.stage == .notDownloaded {
+            if expectedSHA256 != nil && !(requestedDownload || RegramUpdateSettings().automaticDownload) {
+                pendingDownloadReply = reply
+                if isStaging {
+                    promoteStagedUpdate(self, prepared: false)
+                } else {
+                    updateSharedState { $0.withUpdatedLoadingState(.hasUpdate(appcastItem)) }
+                }
+            } else {
+                beginArchiveFetch(appcastItem, reply: reply)
             }
+        } else if state.stage == .downloaded {
+            reply(.install)
+        } else {
+            showReady(toInstallAndRelaunch: reply)
         }
     }
-
-    private func finishAbortingUpdate(with error: Error!) {
-        super.abortUpdateWithError(error)
+    func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {}
+    func showUpdateReleaseNotesFailedToDownloadWithError(_ error: Error) {}
+    func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        checkInProgress = false
+        acknowledgement()
+        if isStaging { dropStagedUpdate(self) }
+        else { updateSharedState { $0.withUpdatedLoadingState(.uptodate) } }
+    }
+    func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) { acknowledgement() }
+    func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        cancelDownload = cancellation
+        received = 0
+        expected = updateItem.contentLength
+        publishProgress()
+    }
+    func showDownloadDidReceiveExpectedContentLength(_ length: UInt64) { expected = length; publishProgress() }
+    func showDownloadDidReceiveData(ofLength length: UInt64) { received += length; publishProgress() }
+    private func publishProgress() {
+        guard localArchive == nil, let item = updateItem else { return }
+        updateSharedState { $0.withUpdatedLoadingState(.loading(item: item, current: Int(received), total: Int(expected))) }
+    }
+    func showDownloadDidStartExtractingUpdate() {
+        removeWorkDirectory()
+        cancelDownload = nil
+        updateSharedState { $0.withUpdatedLoadingState(.unarchiving(self.updateItem)) }
+    }
+    func showExtractionReceivedProgress(_ progress: Double) {}
+    func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        #if DEBUG
+        if let output = ProcessInfo.processInfo.environment["TG_UPDATE_ARCH_LAB"], let report = try? String(contentsOfFile: output), let root = report.components(separatedBy: "\n").last(where: { $0.hasPrefix("extraction-root ") }) {
+            downloadPath = (String(root.dropFirst("extraction-root ".count)) as NSString).appendingPathComponent("archive.zip")
+        }
+        #endif
+        installReply = reply
+        if isStaging { promoteStagedUpdate(self, prepared: true) }
+        else { updateSharedState { $0.withUpdatedLoadingState(.readyToInstall(self.updateItem)) } }
+    }
+    func showInstallingUpdate(withApplicationTerminated terminated: Bool, retryTerminatingApplication: @escaping () -> Void) {
+        #if DEBUG
+        UpdateArchive.labReport?("installer-started")
+        #endif
+        installHandoffReceived = true
+        completeTermination()
+        retryTermination = terminated ? nil : retryTerminatingApplication
+        updateSharedState { $0.withUpdatedLoadingState(.installing) }
+    }
+    func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
+        acknowledgement()
+        #if DEBUG
+        UpdateArchive.labReport?("installation-finished")
+        #endif
+    }
+    func showUpdateInFocus() {}
+    func dismissUpdateInstallation() {}
+    func downloadUpdate() {
+        requestedDownload = true
+        if let reply = pendingDownloadReply, let item = updateItem {
+            pendingDownloadReply = nil
+            beginArchiveFetch(item, reply: reply)
+        } else {
+            modernUpdater?.checkForUpdates()
+        }
+    }
+    func install(withToolAndRelaunch relaunch: Bool, displayingUserInterface: Bool = true) {
+        if isCurrentDriver { cancelStagedUpdate() }
+        if let updater = modernUpdater { UpdateAppcast.factory?.setRelaunch(relaunch, forUpdater: updater) }
+        if let reply = installReply {
+            installReply = nil
+            installHandoffReceived = false
+            updateSharedState { $0.withUpdatedLoadingState(.installing) }
+            reply(.install)
+        } else { retryTermination?() }
+    }
+    func installAtTermination(completion: @escaping () -> Void) -> Bool {
+        guard !installHandoffReceived else { return false }
+        if terminationCompletion != nil { return true }
+        terminationCompletion = completion
+        let timeout = DispatchWorkItem { [weak self] in
+            self?.abortUpdateWithError(UpdateArchive.failure(.installationError, "The update installer did not acknowledge installation"))
+        }
+        terminationTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: timeout)
+        if installReply != nil { install(withToolAndRelaunch: false) }
+        return true
+    }
+    private func completeTermination() {
+        terminationTimeout?.cancel()
+        terminationTimeout = nil
+        let completion = terminationCompletion
+        terminationCompletion = nil
+        if let completion = completion { DispatchQueue.main.async(execute: completion) }
+    }
+    func cleanUpDownload() { abortUpdate() }
+    func abortUpdate() {
+        completeTermination()
+        aborted = true
+        checkInProgress = false
+        feedGeneration = UUID()
+        feedTask?.cancel()
+        feedTask = nil
+        releaseTask?.cancel()
+        releaseTask = nil
+        archiveDownload?.cancel()
+        archiveDownload = nil
+        let pending = pendingDownloadReply
+        pendingDownloadReply = nil
+        pending?(.dismiss)
+        let cancel = cancelDownload
+        cancelDownload = nil
+        cancel?()
+        let reply = installReply
+        installReply = nil
+        reply?(.skip)
+        modernUpdater = nil
+        removeWorkDirectory()
+    }
+    func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
+        guard updater === modernUpdater else { return }
+        if !aborted, (error as NSError).code != Int(SUError.noUpdateError.rawValue) { abortUpdateWithError(error) }
+    }
+    func abortUpdateWithError(_ error: Error) {
+        guard !aborted else { return }
+        installHandoffReceived = true
+        #if DEBUG
+        if updateItem != nil { UpdateArchive.labReport?("rejected \(selectedDelta ? "delta" : "archive"): \(error.localizedDescription)") }
+        #endif
+        let version = updateItem?.versionString
+        let wasCurrent = isCurrentDriver
+        abortUpdate()
+        if expectedSHA256 == nil, let version = version, UpdateArchitecture.retriesWithUniversal(error) {
+            let fallback: UpdateArchitecture.Fallback = selectedDelta ? .fullArchive : archVariants[version] == UpdateArchitecture.arm64XzVariant ? .plainArchive : .universal
+            if (selectedDelta || archVariants[version] != nil), UpdateArchitecture.fallBack(version: version, to: fallback), !isStaging, let url = feedURL, let host = feedHost {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self, self.isCurrentDriver else { return }
+                    self.modernUpdater = nil
+                    self.checkForUpdates(at: url, host: host, domain: self.feedDomain)
+                }
+                return
+            }
+        }
+        if isStaging { dropStagedUpdate(self) }
+        else if wasCurrent {
+            updateState { $0.withUpdatedLoadingState(.failed(error as NSError)) }
+        }
     }
 }
 
@@ -601,13 +2067,13 @@ func crashRecoveryUpdater() -> CrashRecoveryUpdater {
         case .nonInited, .initializing:
             return .checking
         case let .loading(item, current, total):
-            return .downloading(version: item.displayVersionString ?? "", current: current, total: total)
+            return .downloading(version: item.displayVersionString, current: current, total: total)
         case let .hasUpdate(item):
-            return .downloading(version: item.displayVersionString ?? "", current: 0, total: Int(item.contentLength))
+            return .downloading(version: item.displayVersionString, current: 0, total: Int(item.contentLength))
         case let .unarchiving(item):
-            return .preparing(version: item.displayVersionString ?? "")
+            return .preparing(version: item.displayVersionString)
         case let .readyToInstall(item):
-            return .readyToInstall(version: item.displayVersionString ?? "")
+            return .readyToInstall(version: item.displayVersionString)
         case .installing:
             return .installing
         case .uptodate:
@@ -625,16 +2091,15 @@ func crashRecoveryUpdater() -> CrashRecoveryUpdater {
     })
 }
 
-func updateAppIfNeeded() {
-    guard RegramUpdateSettings().installOnQuit else { return }
-    guard Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true else { return }
-    let state = stateValue.with {$0.loadingState}
-    
-    switch state {
-    case .readyToInstall:
-        driver?.installWhenQuitting()
+@discardableResult
+func updateAppIfNeeded(completion: @escaping () -> Void = {}) -> Bool {
+    guard RegramUpdateSettings().installOnQuit else { return false }
+    guard Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true else { return false }
+    switch stateValue.with({ $0.loadingState }) {
+    case .readyToInstall, .installing:
+        return driver?.installAtTermination(completion: completion) ?? false
     default:
-        break
+        return false
     }
 }
 
@@ -773,5 +2238,184 @@ func startRegramUpdater() {
     resetUpdater()
 }
 
+#if DEBUG
+enum UpdateArchitectureLab {
+    fileprivate static var channelDriverFactory: ((TelegramUpdater) -> ExternalUpdateDriver?)?
+
+    static func runIfRequested() -> Bool {
+        let environment = ProcessInfo.processInfo.environment
+        guard let output = environment["TG_UPDATE_ARCH_LAB"], let feed = environment["TG_UPDATE_ARCH_LAB_FEED"].flatMap({ URL(string: $0) }), let hostPath = environment["TG_UPDATE_ARCH_LAB_HOST"], let hostBundle = Bundle(path: hostPath) else {
+            return false
+        }
+        SignedUpdateFeed.labPublicKey = environment["TG_UPDATE_ARCH_LAB_FEED_PUBLIC_KEY"]
+        UpdateArchitecture.labOverride = environment["TG_UPDATE_ARCH_LAB_ARCH"]
+        UpdateArchitecture.labKeepsUniversal = environment["TG_UPDATE_ARCH_LAB_LEGACY"] == "1"
+        if let system = environment["TG_UPDATE_ARCH_LAB_OS"] {
+            let parts = system.split(separator: ".").compactMap { Int($0) }
+            UpdateArchitecture.labSystemVersion = OperatingSystemVersion(majorVersion: parts.first ?? 0, minorVersion: parts.count > 1 ? parts[1] : 0, patchVersion: 0)
+        }
+        UpdateArchive.labRequirement = environment["TG_UPDATE_ARCH_LAB_REQUIREMENT"]
+        if let arm64Xz = environment["TG_UPDATE_ARCH_LAB_ARM64XZ"] {
+            UpdateArchitecture.labArm64Xz = arm64Xz == "1"
+        }
+        UpdateArchitecture.labProbeTool = environment["TG_UPDATE_ARCH_LAB_PROBE_TOOL"]
+        UpdateArchive.labDeltaHelper = environment["TG_UPDATE_ARCH_LAB_DELTA_HELPER"]
+        UpdateArchive.labHelperTimeout = environment["TG_UPDATE_ARCH_LAB_HELPER_TIMEOUT"].flatMap { TimeInterval($0) }
+        UpdateArchive.labReplaceDownloadedDelta = environment["TG_UPDATE_ARCH_LAB_REPLACE_DELTA"]
+        UpdateArchive.labTamperClone = environment["TG_UPDATE_ARCH_LAB_TAMPER_CLONE"] == "1"
+        if environment["TG_UPDATE_ARCH_LAB_TRANSLATED"] == "1" {
+            UpdateArchitecture.labTranslated = true
+        }
+        if environment["TG_UPDATE_ARCH_LAB_KEEP"] != "1" {
+            UpdateArchitecture.labResetUniversalOnly()
+        }
+        let selectOnly = environment["TG_UPDATE_ARCH_LAB_MODE"] == "select"
+        let installAtQuit = environment["TG_UPDATE_ARCH_LAB_MODE"] == "quit"
+        let holdUntilQuit = environment["TG_UPDATE_ARCH_LAB_MODE"] == "hold-quit"
+        let relaunch = environment["TG_UPDATE_ARCH_LAB_RELAUNCH"] == "1"
+        let stageFeed = environment["TG_UPDATE_ARCH_LAB_STAGE_FEED"].flatMap({ URL(string: $0) })
+        var staging = false
+        let tamper = environment["TG_UPDATE_ARCH_LAB_TAMPER"]
+        var tampered = false
+        let universalOnly: () -> String = {
+            return UpdateArchitecture.universalFallbackVersions.with { $0 }.sorted().joined(separator: ",")
+        }
+        let report: (String) -> Void = { line in
+            let previous = (try? String(contentsOfFile: output, encoding: .utf8)) ?? ""
+            try? (previous + line + "\n").write(toFile: output, atomically: true, encoding: .utf8)
+            if line == "installation-finished" { DispatchQueue.main.async { exit(0) } }
+        }
+        UpdateArchive.labReport = report
+        report("adapter production")
+        report("runtime \(Bundle(for: SUAppcastItem.self).object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown")")
+        report("architecture \(UpdateArchitecture.current) translated \(UpdateArchitecture.isTranslated) legacy \(UpdateArchitecture.labKeepsUniversal) universal-only [\(universalOnly())] xz \(UpdateArchitecture.extractsXzArchives)")
+
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let labHost = UpdateHost(bundle: hostBundle)
+        let labDriver = channelDriverFactory.flatMap({ $0(updater) }) ?? ExternalUpdateDriver(updater: updater)
+        driver = labDriver
+        func waitForQuit() {
+            if let path = environment["TG_UPDATE_ARCH_LAB_QUIT_FILE"], FileManager.default.fileExists(atPath: path) {
+                report("quitting with ready update")
+                if !updateAppIfNeeded(completion: { exit(0) }) { exit(0) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: waitForQuit)
+        }
+        func waitForStagedResult() {
+            guard driver === labDriver else {
+                return
+            }
+            if stagedDriver == nil {
+                guard case let .readyToInstall(item) = stateValue.with({ $0.loadingState }) else {
+                    report("failed to preserve ready update")
+                    exit(4)
+                }
+                report("staged check finished; keeping ready \(item.versionString ?? "-")")
+                labDriver.install(withToolAndRelaunch: relaunch, displayingUserInterface: false)
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: waitForStagedResult)
+        }
+        var reportedItems = false
+        var installing = 0
+        var loadingFile: String?
+        let observer = appUpdateStateSignal.start(next: { state in
+            if !reportedItems && !state.items.isEmpty {
+                reportedItems = true
+                for item in state.items {
+                    report("item \(item.versionString ?? "") \(item.fileURL?.absoluteString ?? "-") length \(item.contentLength) internal \(item.internalUrl ?? "-")")
+                }
+                if selectOnly {
+                    report("universal-only [\(universalOnly())]")
+                    exit(0)
+                }
+            }
+            switch state.loadingState {
+            case .initializing where installAtQuit && installing > 0:
+                report("quit universal-only [\(universalOnly())]")
+                exit(0)
+            case let .loading(item, _, _):
+                let file = item.fileURL?.lastPathComponent
+                if file != loadingFile {
+                    loadingFile = file
+                    report("loading \(file ?? "-")")
+                }
+            case let .readyToInstall(item):
+                report("ready \(item.versionString ?? "-") \(item.fileURL?.lastPathComponent ?? "-") \(item.contentLength) \((driver?.downloadPath as NSString?)?.lastPathComponent ?? "-")")
+                if let stageFeed = stageFeed, !staging {
+                    staging = true
+                    let staged = ExternalUpdateDriver(updater: updater)
+                    staged.stagedOver = item
+                    stagedDriver = staged
+                    stagedStartedAt = CFAbsoluteTimeGetCurrent()
+                    report("staging over \(item.versionString ?? "-")")
+                    staged.checkForUpdates(at: stageFeed, host: labHost, domain: environment["TG_UPDATE_ARCH_LAB_DOMAIN"])
+                    if environment["TG_UPDATE_ARCH_LAB_ALLOW_STAGE_REJECTION"] == "1" {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: waitForStagedResult)
+                    }
+                    return
+                }
+                if let tamper = tamper, !tampered, let downloadPath = driver?.downloadPath {
+                    tampered = true
+                    let updateDirectory = (downloadPath as NSString).deletingLastPathComponent
+                    if let name = (try? FileManager.default.contentsOfDirectory(atPath: updateDirectory))?.first {
+                        let app = (updateDirectory as NSString).appendingPathComponent(name)
+                        if tamper == "modify", let handle = FileHandle(forWritingAtPath: (app as NSString).appendingPathComponent("Contents/Info.plist")) {
+                            handle.seekToEndOfFile()
+                            handle.write(Data("\n".utf8))
+                            handle.closeFile()
+                        } else {
+                            try? FileManager.default.removeItem(atPath: app)
+                            try? FileManager.default.copyItem(atPath: tamper, toPath: app)
+                        }
+                        report("tampered \(name)")
+                    }
+                }
+                if let current = driver as? ExternalUpdateDriver, current !== labDriver {
+                    report("promoted")
+                    current.install(withToolAndRelaunch: relaunch, displayingUserInterface: false)
+                } else if holdUntilQuit {
+                    report("waiting for quit")
+                    waitForQuit()
+                } else if installAtQuit {
+                    updateAppIfNeeded()
+                } else {
+                    labDriver.install(withToolAndRelaunch: relaunch, displayingUserInterface: false)
+                }
+            case .installing:
+                installing += 1
+                let attempt = installing
+                report("installing")
+                report("universal-only now [\(universalOnly())] plain [\(UpdateArchitecture.plainArchiveVersions.with { $0 }.sorted().joined(separator: ","))] no-delta [\(UpdateArchitecture.fullArchiveVersions.with { $0 }.sorted().joined(separator: ","))]")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
+                    if attempt == installing, stateValue.with({ $0.loadingState }) == .installing {
+                        report("exit")
+                        exit(0)
+                    }
+                }
+            case let .failed(error):
+                var failure: NSError? = error
+                while let current = failure {
+                    report("failed \(current.domain) \(current.code) \(current.localizedDescription) \(current.localizedFailureReason ?? "")")
+                    failure = current.userInfo[NSUnderlyingErrorKey] as? NSError
+                }
+                exit(2)
+            case .uptodate:
+                report("uptodate")
+                exit(3)
+            default:
+                break
+            }
+        })
+        DispatchQueue.main.async {
+            labDriver.checkForUpdates(at: feed, host: labHost, domain: environment["TG_UPDATE_ARCH_LAB_DOMAIN"])
+        }
+        app.run()
+        observer.dispose()
+        return true
+    }
+}
+#endif
 
 #endif

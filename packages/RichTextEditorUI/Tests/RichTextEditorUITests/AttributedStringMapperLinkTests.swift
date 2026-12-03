@@ -49,6 +49,18 @@ final class AttributedStringMapperLinkTests: XCTestCase {
         }
     }
 
+    func test_readback_noLink_stillReadsForegroundAndUnderline() {
+        let dict: [NSAttributedString.Key: Any] = [
+            .foregroundColor: NSColor.red,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .font: NSFont.systemFont(ofSize: 16),
+        ]
+        let ca = mapper.characterAttributes(from: dict)
+        XCTAssertNil(ca.link)
+        XCTAssertTrue(ca.underline)
+        XCTAssertNil(ca.foreground)
+    }
+
     func test_roundTrip_linkOnly() {
         let dict = mapper.attributes(for: CharacterAttributes(link: "https://x.com"), style: .body)
         let ca = mapper.characterAttributes(from: dict)

@@ -104,7 +104,6 @@ private func rgLLMURL(baseURLString: String, endpoint: String, defaultBaseURL: S
     }
 
     components.percentEncodedPath = basePath + endpointPath
-    components.percentEncodedQuery = nil
     components.fragment = nil
     return components.url
 }
@@ -432,7 +431,11 @@ public func llmFetchModels(configuration: RGLLMTranslationConfiguration) -> Sign
         return .fail(RGLLMRequestError("Invalid Base URL."))
     }
     if configuration.format == .anthropic, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-        components.queryItems = [URLQueryItem(name: "limit", value: "1000")]
+        var queryItems = components.queryItems ?? []
+        if !queryItems.contains(where: { $0.name == "limit" }) {
+            queryItems.append(URLQueryItem(name: "limit", value: "1000"))
+        }
+        components.queryItems = queryItems
         url = components.url ?? url
     }
     var request = URLRequest(url: url)

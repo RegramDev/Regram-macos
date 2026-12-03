@@ -18,8 +18,13 @@ private func regramPanguInput(_ input: ChatTextInputState) -> ChatTextInputState
     return ChatTextInputState(inputText: transformed.text, selectionRange: length..<length, attributes: attributes)
 }
 
-public func regramEditingInput(_ input: ChatTextInputState, context: any AccountContextProtocol) -> ChatTextInputState {
-    guard RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["features.enablePanguOnEditing"].bool else { return input }
+public func regramEditingInput(_ input: ChatTextInputState, context: any AccountContextProtocol, peerId: PeerId? = nil) -> ChatTextInputState {
+    let accountId = context.peerId.toInt64()
+    let settings = RegramPreferences.shared.settings(accountId: accountId)
+    guard settings["features.enablePanguOnEditing"].bool else { return input }
+    if let peerId, settings.chatPreferences(accountId: accountId, peerId: peerId.toInt64()).panguSpacing == false {
+        return input
+    }
     return regramPanguInput(input)
 }
 

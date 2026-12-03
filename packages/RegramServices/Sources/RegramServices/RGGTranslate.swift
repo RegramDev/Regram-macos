@@ -145,7 +145,7 @@ func rgTranslateInChunks(_ text: String, _ toLang: String, maxLength: Int = rgTr
 
     let chunks = gtranslateSplitTextBySentences(text, maxChunkLength: maxLength)
     if chunks.count == 1 {
-        return translateChunk(chunks[0], toLang)
+        return translateChunk(chunks[0], toLang) |> timeout(chunkTimeout, queue: .concurrentDefaultQueue(), alternate: .fail(.network))
     }
 
     let signals: [Signal<String, TranslateFetchError>] = chunks.map { chunk in
@@ -258,16 +258,11 @@ public func getGTranslateLang(_ userLang: String) -> String {
         return "zh-CN"
     }
 
-    switch lang {
-    case "he":
+    let base = lang.components(separatedBy: "-")[0].components(separatedBy: "_")[0]
+    if base == "he" {
         return "iw"
-    default:
-        break
     }
-
-    lang = lang.components(separatedBy: "-")[0].components(separatedBy: "_")[0]
-
-    return lang
+    return base
 }
 
 

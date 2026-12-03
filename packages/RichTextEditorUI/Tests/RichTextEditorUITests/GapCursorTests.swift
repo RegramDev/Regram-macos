@@ -30,7 +30,8 @@ final class GapCursorTests: AppKitTestCase {
     func test_tapOnImageArea_landsOnGap() throws {
         let v = canvas()
         let img = try XCTUnwrap(v.boxes[1] as? MediaBlockBox)
-        let p = CGPoint(x: img.frame.midX, y: img.mediaOrigin.y + img.mediaAreaHeight / 2)
+        let rect = img.mediaAreaFrame
+        let p = CGPoint(x: rect.midX, y: rect.midY)
         XCTAssertEqual(v.closestGlobalPosition(to: p), img.nodeStart)
     }
 

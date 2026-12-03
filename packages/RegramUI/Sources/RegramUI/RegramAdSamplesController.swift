@@ -1,7 +1,6 @@
 import AlertsUI
 import AppKit
 import ChatHistoryModel
-import GeneralRows
 import InputDataUI
 import Localization
 import Postbox
@@ -381,7 +380,7 @@ private final class RegramAdSampleTextItem: GeneralRowItem {
     override func viewClass() -> AnyClass { RegramAdSampleTextView.self }
 }
 
-private final class RegramAdSampleTextView: GeneralContainableRowView, NSTextViewDelegate {
+private final class RegramAdSampleTextView: RegramNativeRowView, NSTextViewDelegate {
     private let scroll = NSScrollView()
     private let textView = NSTextView()
     private var binding = false
@@ -407,20 +406,34 @@ private final class RegramAdSampleTextView: GeneralContainableRowView, NSTextVie
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private func renderText(_ sample: RGAdSample) {
+        let body = NSMutableAttributedString(
+            string: sample.input.text, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: theme.colors.text])
+        for span in sample.spans where NSMaxRange(span.range.nsRange) <= body.length {
+            let color = span.label == .ad ? NSColor.systemRed : NSColor.systemOrange
+            body.addAttribute(.backgroundColor, value: color.withAlphaComponent(0.24), range: span.range.nsRange)
+        }
+        textView.textStorage?.setAttributedString(body)
+    }
+
+    override func updateColors() {
+        super.updateColors()
+        guard let item = item as? RegramAdSampleTextItem else { return }
+        binding = true
+        defer { binding = false }
+        let range = textView.selectedRange()
+        renderText(item.sample)
+        if NSMaxRange(range) <= (textView.string as NSString).length { textView.setSelectedRange(range) }
+    }
+
     override func set(item: TableRowItem, animated: Bool = false) {
         super.set(item: item, animated: animated)
         guard let item = item as? RegramAdSampleTextItem else { return }
         binding = true
         defer { binding = false }
-        let body = NSMutableAttributedString(
-            string: item.sample.input.text, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: theme.colors.text])
-        for span in item.sample.spans where NSMaxRange(span.range.nsRange) <= body.length {
-            let color = span.label == .ad ? NSColor.systemRed : NSColor.systemOrange
-            body.addAttribute(.backgroundColor, value: color.withAlphaComponent(0.24), range: span.range.nsRange)
-        }
-        textView.textStorage?.setAttributedString(body)
+        renderText(item.sample)
         let range = item.selection.with { $0 }
-        if NSMaxRange(range) <= body.length { textView.setSelectedRange(range) }
+        if NSMaxRange(range) <= (textView.string as NSString).length { textView.setSelectedRange(range) }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {

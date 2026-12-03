@@ -1,8 +1,8 @@
 import Cocoa
 import TelegramCore
 import Postbox
+import HostedRows
 import TGUIKit
-import GeneralRows
 import TelegramContext
 import TelegramTheme
 import TelegramUtils
@@ -12,10 +12,10 @@ import RegramCore
 
 private enum RegramProfilePrivacyEntry: PeerInfoEntry {
     case separator(Int)
-    case toggle(Int, String, String, Bool, PeerId, viewType: GeneralViewType = .singleItem, enabled: Bool = true)
+    case toggle(Int, String, String, Bool, PeerId, viewType: PeerInfoViewType = .singleItem, enabled: Bool = true)
     case notice(Int, String)
-    case remark(Int, String, PeerId, viewType: GeneralViewType = .singleItem)
-    case link(Int, String, String, viewType: GeneralViewType = .singleItem)
+    case remark(Int, String, PeerId, viewType: PeerInfoViewType = .singleItem)
+    case link(Int, String, String, viewType: PeerInfoViewType = .singleItem)
 
     private var index: Int {
         switch self {
@@ -40,15 +40,15 @@ private enum RegramProfilePrivacyEntry: PeerInfoEntry {
 
     func isOrderedBefore(_ entry: PeerInfoEntry) -> Bool { false }
 
-    func item<Context: AccountContextProtocol>(initialSize: NSSize, arguments: PeerInfoArguments<Context>) -> TableRowItem {
+    func item<Context: AccountContextProtocol>(initialSize: NSSize, arguments: PeerInfoArguments<Context>) -> HostedRowItem {
         func string(_ key: String) -> String { regramLocalizedString(key, languageCode: appCurrentLanguage.primaryLanguage.languageCode) }
         switch self {
         case .separator:
-            return GeneralRowItem(initialSize, height: 20, stableId: stableId.hashValue, viewType: .separator)
+            return PeerInfoRowItem(initialSize, height: PeerInfoView<Context>.profileSectionSpacing, stableId: stableId.hashValue, viewType: .separator, backgroundColor: .clear)
         case let .notice(_, key):
-            return GeneralTextRowItem(initialSize, stableId: stableId.hashValue, text: string(key), viewType: .textBottomItem)
+            return PeerInfoSectionTextItem.make(initialSize, stableId: stableId.hashValue, text: string(key), viewType: .textBottomItem)
         case let .toggle(_, key, title, value, peerId, viewType, enabled):
-            return GeneralInteractedRowItem(initialSize, stableId: stableId.hashValue, name: string(title), type: .switchable(value), viewType: viewType, action: {
+            return PeerInfoActionRowItem(initialSize, stableId: stableId.hashValue, name: string(title), type: .switchable(value), viewType: viewType, action: {
                 RegramPreferences.shared.update(accountId: arguments.context.peerId.toInt64()) { settings in
                     if key == "reSieveDisabledPeerIds" {
                         settings.toggleReSieve(for: peerId.toInt64())
@@ -62,11 +62,11 @@ private enum RegramProfilePrivacyEntry: PeerInfoEntry {
                 }
             }, enabled: enabled)
         case let .link(_, title, route, viewType):
-            return GeneralInteractedRowItem(initialSize, stableId: stableId.hashValue, name: string(title), type: .next, viewType: viewType, action: {
+            return PeerInfoActionRowItem(initialSize, stableId: stableId.hashValue, name: string(title), type: .next, viewType: viewType, action: {
                 if let controller = FeatureNavigationHooks.shared.makeRegramController(arguments.context, route) { arguments.pushViewController(controller) }
             })
         case let .remark(_, value, peerId, viewType):
-            return GeneralInteractedRowItem(initialSize, stableId: stableId.hashValue, name: string("GroupRemark.Title"), type: .nextContext(value), viewType: viewType, action: {
+            return PeerInfoActionRowItem(initialSize, stableId: stableId.hashValue, name: string("GroupRemark.Title"), type: .nextContext(value), viewType: viewType, action: {
                 if let controller = FeatureNavigationHooks.shared.makeRegramController(arguments.context, "remark/\(peerId.toInt64())") { arguments.pushViewController(controller) }
             })
         }
@@ -79,44 +79,75 @@ func regramProfilePrivacyEntries<Context: AccountContextProtocol>(_ original: [P
     let settings = RegramPreferences.shared.settings(accountId: accountId)
     var entries = original
     if peer is TelegramUser {
-        let block = entries.firstIndex { entry in
-            if let entry = entry as? UserInfoEntry<Context>, case .block = entry { return true }
-            return false
-        }
-        let hidden: [PeerInfoEntry] = [
-            RegramProfilePrivacyEntry.toggle(1, "blockedPeerIds", "BlockUser.Block", settings["blockedPeerIds"].strings.contains(String(peer.id.toInt64())), peer.id, viewType: block == nil ? .singleItem : .lastItem),
-            RegramProfilePrivacyEntry.notice(2, "BlockUser.Notice")
-        ]
-        if let block, let entry = entries[block] as? UserInfoEntry<Context> {
-            entries[block] = entry.withUpdatedViewType(entry.viewType == .singleItem || entry.viewType == .firstItem ? .firstItem : .innerItem)
-            entries.insert(contentsOf: hidden, at: block + 1)
+        let localBlocked = settings["blockedPeerIds"].strings.contains(String(peer.id.toInt64()))
+        if let groupIndex = entries.firstIndex(where: { entry in
+            guard let group = entry as? PeerInfoLoomRowsEntry else { return false }
+            return group.rows.contains { ($0 as? UserInfoEntry<Context>).map { if case .block = $0 { return true }; return false } ?? false }
+        }), let group = entries[groupIndex] as? PeerInfoLoomRowsEntry,
+           let blockIndex = group.rows.firstIndex(where: { ($0 as? UserInfoEntry<Context>).map { if case .block = $0 { return true }; return false } ?? false }),
+           let blockEntry = group.rows[blockIndex] as? UserInfoEntry<Context> {
+            var rows = group.rows
+            rows[blockIndex] = blockEntry.withUpdatedViewType(blockEntry.viewType == .singleItem || blockEntry.viewType == .firstItem ? .firstItem : .innerItem)
+            rows.insert(RegramProfilePrivacyEntry.toggle(1, "blockedPeerIds", "BlockUser.Block", localBlocked, peer.id, viewType: .lastItem), at: blockIndex + 1)
+            rows.insert(RegramProfilePrivacyEntry.notice(2, "BlockUser.Notice"), at: blockIndex + 2)
+            if let updated = PeerInfoLoomRowsEntry.make(rows, id: group.id, arguments: arguments, preservesLegacyActions: group.preservesLegacyActions) {
+                entries[groupIndex] = updated
+            }
+        } else if let block = entries.firstIndex(where: { ($0 as? UserInfoEntry<Context>).map { if case .block = $0 { return true }; return false } ?? false }),
+                  let entry = entries[block] as? UserInfoEntry<Context> {
+            let rows: [PeerInfoEntry] = [
+                entry.withUpdatedViewType(entry.viewType == .singleItem || entry.viewType == .firstItem ? .firstItem : .innerItem),
+                RegramProfilePrivacyEntry.toggle(1, "blockedPeerIds", "BlockUser.Block", localBlocked, peer.id, viewType: .lastItem),
+                RegramProfilePrivacyEntry.notice(2, "BlockUser.Notice")
+            ]
+            if let card = PeerInfoLoomRowsEntry.make(rows, id: -81_001, arguments: arguments, preservesLegacyActions: true) {
+                entries[block] = card
+            }
         } else {
             let media = entries.firstIndex { entry in
                 if let entry = entry as? UserInfoEntry<Context>, case .media = entry { return true }
                 return false
             } ?? entries.count
-            entries.insert(contentsOf: [RegramProfilePrivacyEntry.separator(11)] + hidden, at: media)
+            let hidden: [PeerInfoEntry] = [
+                RegramProfilePrivacyEntry.toggle(1, "blockedPeerIds", "BlockUser.Block", localBlocked, peer.id, viewType: .singleItem),
+                RegramProfilePrivacyEntry.notice(2, "BlockUser.Notice")
+            ]
+            if let card = PeerInfoLoomRowsEntry.make(hidden, id: -81_001, arguments: arguments, preservesLegacyActions: true) {
+                let section: [PeerInfoEntry] = [RegramProfilePrivacyEntry.separator(11), card]
+                entries.insert(contentsOf: section, at: media)
+            }
         }
     }
-    var additions: [PeerInfoEntry] = [RegramProfilePrivacyEntry.separator(3)]
+    var additions: [PeerInfoEntry] = []
+    var primaryCard: [PeerInfoEntry] = []
     let hasRemark = peer is TelegramGroup || peer is TelegramChannel
     if hasRemark {
         let value = RGGroupRemarks.shared.name(accountId: accountId, peerId: peer.id.toInt64()) ?? regramLocalizedString("GroupRemark.NotSet", languageCode: appCurrentLanguage.primaryLanguage.languageCode)
-        additions.append(RegramProfilePrivacyEntry.remark(4, value, peer.id, viewType: .firstItem))
+        primaryCard.append(RegramProfilePrivacyEntry.remark(4, value, peer.id, viewType: .firstItem))
     }
     let filtered = !settings["messageFilterDisabledPeerIds"].strings.contains(String(view.peerId.toInt64()))
-    additions.append(RegramProfilePrivacyEntry.toggle(5, "messageFilterDisabledPeerIds", "MessageFilter.PerChat.Title", filtered, view.peerId, viewType: hasRemark ? .innerItem : .singleItem))
+    primaryCard.append(RegramProfilePrivacyEntry.toggle(5, "messageFilterDisabledPeerIds", "MessageFilter.PerChat.Title", filtered, view.peerId, viewType: hasRemark ? .innerItem : .singleItem))
     if hasRemark {
-        additions.append(RegramProfilePrivacyEntry.toggle(12, "reSieveDisabledPeerIds", "ReSieve.Enable", settings.reSieveEnabled(for: peer.id.toInt64()), peer.id, viewType: .innerItem, enabled: settings["reSieveEnabled"].bool))
-        additions.append(RegramProfilePrivacyEntry.link(13, "AdSamples.PerChat.Records", "reSieveRecords/\(peer.id.toInt64())", viewType: .lastItem))
+        primaryCard.append(RegramProfilePrivacyEntry.toggle(12, "reSieveDisabledPeerIds", "ReSieve.Enable", settings.reSieveEnabled(for: peer.id.toInt64()), peer.id, viewType: .innerItem, enabled: settings["reSieveEnabled"].bool))
+        primaryCard.append(RegramProfilePrivacyEntry.link(13, "AdSamples.PerChat.Records", "reSieveRecords/\(peer.id.toInt64())", viewType: .lastItem))
     }
-    additions.append(RegramProfilePrivacyEntry.notice(6, "MessageFilter.PerChat.Notice"))
+    primaryCard.append(RegramProfilePrivacyEntry.notice(6, "MessageFilter.PerChat.Notice"))
     if settings["antiRevoke"].bool {
-        additions.append(RegramProfilePrivacyEntry.notice(7, "AntiRevoke.PerChat.AllChats"))
-    } else {
-        additions.append(RegramProfilePrivacyEntry.separator(8))
-        additions.append(RegramProfilePrivacyEntry.toggle(9, "antiRevokePeerIds", "AntiRevoke.PerChat.Title", settings["antiRevokePeerIds"].strings.contains(String(view.peerId.toInt64())), view.peerId))
-        additions.append(RegramProfilePrivacyEntry.notice(10, "AntiRevoke.PerChat.Notice"))
+        primaryCard.append(RegramProfilePrivacyEntry.notice(7, "AntiRevoke.PerChat.AllChats"))
+    }
+    if let card = PeerInfoLoomRowsEntry.make(primaryCard, id: -81_003, arguments: arguments, preservesLegacyActions: true) {
+        additions.append(RegramProfilePrivacyEntry.separator(3))
+        additions.append(card)
+    }
+    if !settings["antiRevoke"].bool {
+        let antiRevokeCard: [PeerInfoEntry] = [
+            RegramProfilePrivacyEntry.toggle(9, "antiRevokePeerIds", "AntiRevoke.PerChat.Title", settings["antiRevokePeerIds"].strings.contains(String(view.peerId.toInt64())), view.peerId),
+            RegramProfilePrivacyEntry.notice(10, "AntiRevoke.PerChat.Notice")
+        ]
+        if let card = PeerInfoLoomRowsEntry.make(antiRevokeCard, id: -81_008, arguments: arguments, preservesLegacyActions: true) {
+            additions.append(RegramProfilePrivacyEntry.separator(8))
+            additions.append(card)
+        }
     }
     entries.insert(contentsOf: additions, at: min(1, entries.count))
     return entries

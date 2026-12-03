@@ -14,6 +14,7 @@ final class MapperTests: XCTestCase {
                                      highlight: RGBAColor(red: 1, green: 1, blue: 0),
                                      baselineOffset: 4)
         let dict = mapper.attributes(for: ca, style: .body)
+        XCTAssertNotNil(dict[.foregroundColor])
         let back = mapper.characterAttributes(from: dict)
         XCTAssertTrue(back.bold); XCTAssertTrue(back.italic)
         XCTAssertTrue(back.underline); XCTAssertTrue(back.strikethrough)

@@ -24,25 +24,51 @@ private func regramDownloadAudio(account: Account, message: Message, file: Teleg
     } |> timeout(90, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.download))
 }
 
-private func regramAppleLocaleIdentifier(_ language: String) -> String {
+private func regramAppleRecognizer(for language: String) -> SFSpeechRecognizer? {
     let trimmed = language.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "_", with: "-")
+    let supported = SFSpeechRecognizer.supportedLocales()
+    var candidates: [String] = []
     if trimmed.isEmpty || trimmed.lowercased() == "auto" {
-        return Locale.current.identifier
+        candidates.append(Locale.current.identifier)
+        candidates.append(contentsOf: Locale.preferredLanguages)
+    } else {
+        candidates.append(trimmed)
+        let lower = trimmed.lowercased()
+        if lower == "zh-hant" || lower == "zh-tw" {
+            candidates.append(contentsOf: ["zh-TW", "zh-HK"])
+        } else if lower == "zh-hans" || lower == "zh-cn" || lower == "zh" {
+            candidates.append(contentsOf: ["zh-CN", "zh-SG"])
+        } else if !lower.contains("-") {
+            let matching = supported.filter { $0.languageCode?.lowercased() == lower }.map(\.identifier).sorted()
+            candidates.append(contentsOf: matching)
+        }
     }
-    return trimmed
+    var seen = Set<String>()
+    let uniqueCandidates = candidates.filter { seen.insert($0.lowercased()).inserted }
+    var onlineFallback: SFSpeechRecognizer?
+    for id in uniqueCandidates {
+        if let recognizer = SFSpeechRecognizer(locale: Locale(identifier: id)), recognizer.isAvailable {
+            if recognizer.supportsOnDeviceRecognition {
+                return recognizer
+            }
+            if onlineFallback == nil {
+                onlineFallback = recognizer
+            }
+        }
+    }
+    return onlineFallback
 }
 
 private func regramAppleTranscription(url: URL, language: String) -> Signal<String, RGTranscriptionError> {
     requestSpeechRecognitionPermission() |> castError(RGTranscriptionError.self) |> mapToSignal { granted in
         guard granted else { return .fail(.configuration("Speech recognition permission is required.")) }
         return Signal { subscriber in
-            let identifier = regramAppleLocaleIdentifier(language)
-            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: identifier)), recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
+            guard let recognizer = regramAppleRecognizer(for: language) else {
                 subscriber.putError(.configuration("On-device speech recognition is unavailable for this language."))
                 return EmptyDisposable
             }
             let request = SFSpeechURLRecognitionRequest(url: url)
-            request.requiresOnDeviceRecognition = true
+            request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
             request.shouldReportPartialResults = false
             let completed = Atomic(value: false)
             let task = recognizer.recognitionTask(with: request) { result, error in

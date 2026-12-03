@@ -12,7 +12,6 @@ import Localization
 import RegramCore
 import RegramSignals
 import ChatHistoryModel
-import GeneralRows
 
 private let bookmarkSearchId = InputDataIdentifier("bookmarks_search")
 
@@ -104,11 +103,12 @@ private func bookmarkEntries(_ state: BookmarkState, arguments: BookmarkArgument
     rows.append(.general(sectionId: 3, index: 0, value: .none, error: nil, identifier: InputDataIdentifier("bookmarks_filter"), data: .init(name: regramString("bookmarks.filter"), color: theme.colors.text, type: .contextSelector(tagTitle, items), viewType: .singleItem)))
     if state.selecting {
         rows.append(.sectionId(4, type: .normal))
-        rows.append(.desc(sectionId: 5, index: 0, text: .plain(strings().messageActionsPanelSelectedCountOther(state.selected.count)), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem)))
+        rows.append(.desc(sectionId: 5, index: 0, text: .plain(L.message.actionsPanelSelectedCount(state.selected.count)), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem)))
         rows.append(.general(sectionId: 5, index: 1, value: .none, error: nil, identifier: InputDataIdentifier("bookmarks_select_all"), data: .init(name: regramString("bookmarks.selectVisible"), color: theme.colors.text, type: .selectable(!state.rows.isEmpty && state.selected.count == state.rows.count), viewType: .firstItem, enabled: !state.rows.isEmpty, action: arguments.selectAll)))
         rows.append(.general(sectionId: 5, index: 2, value: .none, error: nil, identifier: InputDataIdentifier("bookmarks_add_tag"), data: .init(name: regramString("bookmarks.addTag"), color: theme.colors.text, type: .next, viewType: .innerItem, enabled: !state.selected.isEmpty, action: { arguments.bulkTags(false) })))
-        rows.append(.general(sectionId: 5, index: 3, value: .none, error: nil, identifier: InputDataIdentifier("bookmarks_remove_tag"), data: .init(name: regramString("bookmarks.removeTag"), color: theme.colors.text, type: .next, viewType: .innerItem, enabled: !state.selected.isEmpty, action: { arguments.bulkTags(true) })))
-        rows.append(.general(sectionId: 5, index: 4, value: .none, error: nil, identifier: InputDataIdentifier("bookmarks_remove_selected"), data: .init(name: regramString("bookmarks.removeSelected"), color: theme.colors.redUI, type: .none, viewType: .lastItem, enabled: !state.selected.isEmpty, action: arguments.removeSelected)))
+        rows.append(.general(sectionId: 5, index: 3, value: .none, error: nil, identifier: InputDataIdentifier("bookmarks_remove_tag"), data: .init(name: regramString("bookmarks.removeTag"), color: theme.colors.text, type: .next, viewType: .lastItem, enabled: !state.selected.isEmpty, action: { arguments.bulkTags(true) })))
+        rows.append(.sectionId(11, type: .normal))
+        rows.append(.general(sectionId: 12, index: 4, value: .none, error: nil, identifier: InputDataIdentifier("bookmarks_remove_selected"), data: .init(name: regramString("bookmarks.removeSelected"), color: theme.colors.redUI, type: .none, viewType: .singleItem, enabled: !state.selected.isEmpty, action: arguments.removeSelected)))
     }
     rows.append(.sectionId(6, type: .normal))
     for (index, row) in state.rows.enumerated() {
@@ -125,7 +125,7 @@ private func bookmarkEntries(_ state: BookmarkState, arguments: BookmarkArgument
                 regramSearchMessageRowItem(size, stableId: stableId, title: row.title, date: row.date, preview: preview, query: state.query, footer: bookmark.tags.map { "#" + $0 }.joined(separator: "  "), selection: selection, viewType: viewType, action: {
                     if state.selecting { arguments.toggle(id) } else { arguments.open(row) }
                 }, menu: {
-                    let open = ContextMenuItem(strings().messageContextGoto, handler: { arguments.open(row) })
+                    let open = ContextMenuItem(L.message.contextGoto, handler: { arguments.open(row) })
                     open.isEnabled = availability != .loading
                     var items = [open]
                     if availability != .cached, canFetchFromCloud {
@@ -309,7 +309,7 @@ public func RegramBookmarksController(context: any AccountContextProtocol) -> In
     }
     arguments.removeSelected = { [weak arguments] in arguments?.remove(stateValue.with { $0.selected }) }
     arguments.loadMore = { updateRequest { current in var current = current; current.limit += 100; return current } }
-    let signal = combineLatest(state.get(), appearanceSignal) |> deliverOnPrepareQueue |> map { state, _ in InputDataSignalValue(entries: bookmarkEntries(state, arguments: arguments)) }
+    let signal = combineLatest(state.get(), appearanceSignal) |> deliverOnMainQueue |> map { state, _ in InputDataSignalValue(entries: bookmarkEntries(state, arguments: arguments)) }
     let controller = RegramFormController(dataSignal: signal, title: regramString("bookmarks"), validateData: { _ in
         arguments.toggleSelecting()
         return .fail(.none)
@@ -317,14 +317,14 @@ public func RegramBookmarksController(context: any AccountContextProtocol) -> In
         let current = stateValue.with { $0 }
         return { update in
             if current.selecting {
-                update(.enabled(strings().navigationDone))
+                update(.enabled(L.navigation.done))
             } else if current.rows.isEmpty {
-                update(.disabled(strings().messageContextSelect))
+                update(.disabled(L.message.contextSelect))
             } else {
-                update(.enabled(strings().messageContextSelect))
+                update(.enabled(L.message.contextSelect))
             }
         }
-    }, removeAfterDisappear: false, hasDone: true, identifier: "regram.bookmarks", returnKeyInvocation: { _, _ in .nothing }, doneString: { strings().messageContextSelect })
+    }, removeAfterDisappear: false, hasDone: true, identifier: "regram.bookmarks", returnKeyInvocation: { _, _ in .nothing }, doneString: { L.message.contextSelect })
     clearSearch = { [weak controller] in
         if let view = controller?.tableView.item(stableId: InputDataEntryId.custom(bookmarkSearchId))?.viewNecessary as? SearchRowView {
             view.searchView.setString("")
@@ -412,6 +412,6 @@ private func RegramBookmarkTagEditorController(context: any AccountContextProtoc
         return .fail(.none)
     }, updateDoneValue: { _ in
         let enabled = !requireTags || !normalized(state.with { $0 }).isEmpty
-        return { $0(enabled ? .enabled(strings().navigationDone) : .disabled(strings().navigationDone)) }
+        return { $0(enabled ? .enabled(L.navigation.done) : .disabled(L.navigation.done)) }
     }, removeAfterDisappear: false)
 }

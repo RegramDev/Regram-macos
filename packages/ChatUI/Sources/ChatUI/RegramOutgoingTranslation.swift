@@ -10,6 +10,7 @@ import InputDataUI
 import InputView
 import RegramCore
 import RegramServices
+import RegramUI
 import ChatHistoryModel
 
 private struct OutgoingTranslationState: Equatable {
@@ -45,12 +46,7 @@ func regramTranslateOutgoingInput(context: any AccountContextProtocol, peerId: P
     let entities = input.messageTextEntities()
     func external(_ configuration: RegramAccountSettings) -> Signal<ChatTextInputState, TranslateFetchError> {
         let ranges = entities.enumerated().map { RGTranslationLinkPlan.ProtectedRange(range: NSRange(location: $0.element.range.lowerBound, length: $0.element.range.count), id: $0.offset) }
-        let protectedIds = Set(entities.enumerated().compactMap { index, entity -> Int? in
-            switch entity.type {
-            case .Code, .Pre, .TextUrl, .TextMention, .Mention, .CustomEmoji, .BotCommand, .Email, .PhoneNumber, .Hashtag, .BankCard: return index
-            default: return nil
-            }
-        })
+        let protectedIds = regramProtectedTranslationEntityIds(in: input.inputText, entities: entities)
         return outgoingTranslationContext(account: context.account, peerId: peerId, threadId: threadId, settings: configuration) |> castError(TranslateFetchError.self) |> mapToSignal { history in
             regramProtectedTranslation(text: input.inputText, to: target, accountId: context.peerId.toInt64(), settings: configuration, ranges: ranges, protectedIds: protectedIds, context: history) |> map { result in
                 let converted = result.ranges.compactMap { range -> MessageTextEntity? in
@@ -129,7 +125,7 @@ public func regramPresentOutgoingTranslation(context: any AccountContextProtocol
         return InputDataSignalValue(entries: rows)
     }
     let controller = InputDataController(dataSignal: signal, title: outgoingTranslationString("outgoingTranslation.preview"), validateData: { _ in accept(); return .fail(.none) }, afterDisappear: cancel, hasDone: false)
-    let interactions = ModalInteractions(acceptTitle: applyToDraft ? strings().translateApply : outgoingTranslationString("outgoingTranslation.send"), accept: accept, singleButton: true)
+    let interactions = ModalInteractions(acceptTitle: applyToDraft ? L.translate.apply : outgoingTranslationString("outgoingTranslation.send"), accept: accept, singleButton: true)
     let buttonState = (promise.get() |> deliverOnMainQueue).start(next: { value in
         interactions.updateDone { $0.userInteractionEnabled = !value.busy && value.translated != nil }
     })

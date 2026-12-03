@@ -51,11 +51,16 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>283474</string>
+	<string>283642</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.social-networking</string>
+	<key>LSEnvironment</key>
+	<dict>
+		<key>MallocSpaceEfficient</key>
+		<string>1</string>
+	</dict>
 	<key>LSFileQuarantineEnabled</key>
 	<true/>
 	<key>LSMinimumSystemVersion</key>
@@ -65,6 +70,8 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Telegram records the sound of your calls on this Mac when you turn on call summaries for the AI Assistant.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>We need access to your camera so that you can record video messages.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
@@ -89,6 +96,10 @@
 	<true/>
 	<key>SOURCE</key>
 	<string>${SOURCE}</string>
+	<key>LoomPluginRepositoryURL</key>
+	<string>$(LOOM_PLUGIN_REPOSITORY_URL)</string>
+	<key>LoomPluginPublisherKey</key>
+	<string>$(LOOM_PLUGIN_PUBLISHER_KEY)</string>
 	<key>SUFeedURL</key>
 	<string>https://api.github.com/repos/RegramDev/Regram-macos/releases/latest</string>
 	<key>UIAppFonts</key>
