@@ -3,25 +3,22 @@ import Postbox
 import TelegramCore
 import ChatHistoryModel
 
-func regramMessageView(messageId: MessageId, interaction: ChatInteraction) -> ChatRowView? {
-    func find(_ view: NSView) -> ChatRowView? {
-        if let row = view as? ChatRowView, let item = row.item as? ChatRowItem,
-           item.chatInteraction === interaction, item.entry.messages.contains(where: { $0.id == messageId }) { return row }
+func regramLoadedMessages(message: Message, interaction: ChatInteraction) -> [Message] {
+    func findControllerView(_ view: NSView) -> ChatControllerView? {
+        if let controllerView = view as? ChatControllerView, controllerView.chatInteraction === interaction {
+            return controllerView
+        }
         for child in view.subviews {
-            if let found = find(child) { return found }
+            if let found = findControllerView(child) { return found }
         }
         return nil
     }
-    guard Thread.isMainThread, let contentView = interaction.interactionContext.window.contentView else { return nil }
-    return find(contentView)
-}
-
-func regramLoadedMessages(message: Message, interaction: ChatInteraction) -> [Message] {
-    guard let table = regramMessageView(messageId: message.id, interaction: interaction)?.item?.table else { return [] }
+    guard Thread.isMainThread, let contentView = interaction.interactionContext.window.contentView,
+          let history = findControllerView(contentView)?.history else { return [] }
     var result: [Message] = []
     var ids = Set<MessageId>()
-    table.enumerateItems { item in
-        if let item = item as? ChatRowItem, item.chatInteraction === interaction {
+    history.enumerateItems { item in
+        if let item = item as? ChatHistoryMessageRow, item.chatInteraction === interaction {
             for message in item.entry.messages where ids.insert(message.id).inserted { result.append(message) }
         }
         return true

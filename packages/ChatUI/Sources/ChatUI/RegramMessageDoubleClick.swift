@@ -6,22 +6,23 @@ import MessageUtils
 import RegramCore
 import TGUIKit
 
-func regramHandleMessageDoubleClick(_ item: ChatRowItem, view: TableRowView, location: NSPoint) -> Bool {
+func regramHandleMessageDoubleClick(_ item: any ChatHistoryMessageRow, showContextMenu: () -> Void) -> Bool {
     guard let message = item.message else { return false }
     let interaction = item.chatInteraction
     let settings = RegramPreferences.shared.settings(accountId: item.context.peerId.toInt64())
     let action = RGMessageDoubleClickAction.resolved(settings: settings, canEdit: canEditMessage(message, chatInteraction: interaction, context: item.context))
+    let actions = item.historyRowActions
     switch action {
     case .disabled:
         return true
     case .sendReaction:
-        _ = item.reactAction()
+        _ = actions.react()
     case .showReactions:
-        if item.canReact, let event = NSApp.currentEvent { view.showContextMenu(event) }
+        if item.canReact { showContextMenu() }
     case .reply:
-        _ = item.replyAction()
+        _ = actions.reply()
     case .edit:
-        _ = item.editAction()
+        _ = actions.edit()
     case .translate:
         regramToggleQuickTranslation(item)
     case .repeatMessage, .repeatWithoutQuote:

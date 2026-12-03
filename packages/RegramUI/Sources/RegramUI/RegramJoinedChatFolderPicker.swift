@@ -8,7 +8,6 @@ import TelegramTheme
 import TelegramUtils
 import Localization
 import InputDataUI
-import GeneralRows
 import AlertsUI
 import RegramCore
 
@@ -115,8 +114,8 @@ public func RegramPresentFolderPickerAfterJoining(context: any AccountContextPro
                 else { alert(for: context.window, info: regramString("ios.JoinFolder.Unavailable")) }
             })
         })
-        let signal = statePromise.get() |> deliverOnPrepareQueue |> map { state in InputDataSignalValue(entries: regramJoinedFolderEntries(state, arguments: arguments)) }
-        let controller = RegramFormController(dataSignal: signal, title: strings().chatListFilterAddToFolder, removeAfterDisappear: false, hasDone: false)
+        let signal = combineLatest(statePromise.get(), appearanceSignal) |> deliverOnMainQueue |> map { state, _ in InputDataSignalValue(entries: regramJoinedFolderEntries(state, arguments: arguments)) }
+        let controller = RegramFormController(dataSignal: signal, title: L.chatList.filterAddToFolder, removeAfterDisappear: false, hasDone: false)
         let modal = InputDataModalController(controller, size: NSMakeSize(360, 350))
         close = { [weak modal] in modal?.modal?.close() }
         controller.leftModalHeader = ModalHeaderData(image: theme.icons.modalClose, handler: { close?() })

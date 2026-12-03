@@ -14,6 +14,7 @@ public final class RegramCredentials {
     public static let shared = RegramCredentials()
     private let service: String
     private let lock = NSLock()
+    private var cache: [RegramCredentialPurpose: String] = [:]
 
     public init(service: String = (Bundle.main.bundleIdentifier ?? "Regram.macOS") + ".Regram.Services") {
         self.service = service
@@ -22,17 +23,27 @@ public final class RegramCredentials {
     public func read(purpose: RegramCredentialPurpose) throws -> String {
         lock.lock()
         defer { lock.unlock() }
-        if let value = try read(scope: "shared", purpose: purpose) { return value }
+        if let cached = cache[purpose] { return cached }
+        if let value = try read(scope: "shared", purpose: purpose) {
+            cache[purpose] = value
+            return value
+        }
         guard let accountId = RegramPreferences.shared.legacySettingsAccountId,
-              let value = try read(scope: String(accountId), purpose: purpose) else { return "" }
+              let value = try read(scope: String(accountId), purpose: purpose) else {
+            cache[purpose] = ""
+            return ""
+        }
         try write(value, scope: "shared", purpose: purpose)
+        cache[purpose] = value
         return value
     }
 
     public func write(_ value: String, purpose: RegramCredentialPurpose) throws {
         lock.lock()
         defer { lock.unlock() }
-        try write(value.trimmingCharacters(in: .whitespacesAndNewlines), scope: "shared", purpose: purpose)
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        try write(trimmed, scope: "shared", purpose: purpose)
+        cache[purpose] = trimmed
     }
 
     public func removeLegacyAccount(_ accountId: Int64) throws {

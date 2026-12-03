@@ -204,7 +204,7 @@ private final class FFMpegLookaheadReader {
             }
         }
     }
-    
+
     private func setFetchRange(range: Range<Int64>) {
         if self.currentFetchRange != range {
             self.currentFetchRange = range

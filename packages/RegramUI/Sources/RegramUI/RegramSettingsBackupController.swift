@@ -4,7 +4,6 @@ import SwiftSignalKit
 import TelegramContext
 import TelegramTheme
 import InputDataUI
-import GeneralRows
 import AlertsUI
 import InAppSettings
 import RegramCore
@@ -104,13 +103,12 @@ public func RegramSettingsBackupController(context: any AccountContextProtocol, 
         page.section("Backup.Categories")
         for category in RegramBackupCategory.available {
             let count = state.candidate.map { backup in " (\(backup.values.keys.filter { RegramSettingsBackup.category(for: $0) == category }.count))" } ?? ""
-            page.row("category." + category.rawValue, title: regramString(category.titleKey) + count, type: .switchable(state.categories.contains(category)), action: { update { if $0.categories.contains(category) { $0.categories.remove(category) } else { $0.categories.insert(category) } } })
+            page.row("category." + category.rawValue, title: regramString(category.titleKey) + count, type: .selectable(state.categories.contains(category)), action: { update { if $0.categories.contains(category) { $0.categories.remove(category) } else { $0.categories.insert(category) } } })
         }
         if let backup = state.candidate {
             page.section("Backup.Preview")
             let date = DateFormatter.localizedString(from: backup.createdAt, dateStyle: .medium, timeStyle: .none)
-            page.text(date)
-            page.text("\(backup.selectedValues(categories: state.categories).count) " + regramString("Backup.Items"))
+            page.row("previewSummary", title: "\(backup.selectedValues(categories: state.categories).count) " + regramString("Backup.Items"), type: .context(date))
             page.row("restore", title: regramString("Backup.Restore"), enabled: !state.categories.isEmpty, action: {
                 let current = stateValue.with { $0 }
                 guard let backup = current.candidate, !current.categories.isEmpty else { return }

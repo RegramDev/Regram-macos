@@ -1,3 +1,4 @@
+import FoundationUtils
 import Postbox
 import TelegramCore
 import ChatHistoryModel
@@ -287,12 +288,12 @@ final class RegramChatListPreviewCoordinator {
                   let replacement = state.messages.max(by: { $0.index < $1.index }), replacement.index < state.upperBound,
                   replacement.id.peerId == state.key.messageId.peerId,
                   !regramChatListMessageIsHidden(replacement, accountId: accountId, filter: state.filter, revision: preferencesRevision),
-                  case let .chat(item, activities, additionalItem, filter, status, forum, appearance, hideContent, folders, categories, canPreview, revision) = entry,
+                  case let .chat(item, activities, additionalItem, filter, status, forum, appearance, hideContent, folders, categories, canPreview, assistantReply) = entry,
                   additionalItem == nil, case .chatList = item.id, case let .chatList(nativeIndex) = item.index,
                   let sourceTop = regramChatListSourceTop(item.messages.map({ $0._asMessage() })) else { return entry }
             let displayIndex = regramChatListDisplayIndex(native: nativeIndex, sourceTop: sourceTop.index, replacement: replacement.index, pagingFloor: pagingFloor)
             guard displayIndex != nativeIndex else { return entry }
-            return .chat(regramChatListItemWithDisplayIndex(item, displayIndex), activities, additionalItem, filter: filter, generalStatus: status, selectedForum: forum, appearMode: appearance, hideContent: hideContent, folders: folders, communityCategories: categories, canPreviewChat: canPreview, regramRevision: revision)
+            return .chat(regramChatListItemWithDisplayIndex(item, displayIndex), activities, additionalItem, filter: filter, generalStatus: status, selectedForum: forum, appearMode: appearance, hideContent: hideContent, folders: folders, communityCategories: categories, canPreviewChat: canPreview, assistantReply: assistantReply)
         }
         return Presentation(entries: presentedEntries, previews: Dictionary(uniqueKeysWithValues: activeEntries.compactMap { id, key in states[key].map { (id, $0.messages) } }))
     }

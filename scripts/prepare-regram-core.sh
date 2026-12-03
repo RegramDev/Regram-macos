@@ -4,7 +4,7 @@ set -euo pipefail
 REGRAM_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REGRAM_CORE_ROOT="$REGRAM_ROOT/submodules/telegram-ios"
 REGRAM_PATCH="$REGRAM_ROOT/patches/regram-telegram-core.patch"
-REGRAM_EXPECTED_REVISION="24638bc69bd083981b178dd1e7f921eebbf7fc46"
+REGRAM_EXPECTED_REVISION="b919624ae54abe93270a0b53074563f5f507295e"
 
 if [ ! -f "$REGRAM_CORE_ROOT/.git" ] || [ ! -f "$REGRAM_PATCH" ]; then
     echo "Initialize submodules/telegram-ios before preparing the Regram core." >&2
@@ -21,7 +21,6 @@ if [ "$(git -C "$REGRAM_CORE_ROOT" rev-parse HEAD)" != "$REGRAM_EXPECTED_REVISIO
     exit 1
 fi
 
-sh "$REGRAM_ROOT/scripts/prepare-telegram-ios.sh"
 git -C "$REGRAM_CORE_ROOT" apply --check --whitespace=nowarn "$REGRAM_PATCH"
 git -C "$REGRAM_CORE_ROOT" apply --whitespace=nowarn "$REGRAM_PATCH"
 echo "Regram core patch applied."

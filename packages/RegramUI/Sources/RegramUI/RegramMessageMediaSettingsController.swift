@@ -6,7 +6,6 @@ import TelegramContext
 import TelegramTheme
 import Localization
 import InputDataUI
-import GeneralRows
 import RegramCore
 import RegramSignals
 import InAppSettings
@@ -58,7 +57,7 @@ private func regramParityText(_ key: String) -> String {
     let argument: String
     switch key {
     case "Settings.Folders.AllChatsHidden": argument = regramString("ios.Native.AllChats")
-    case "Settings.SendAsButton": argument = strings().chatSendAsHeader
+    case "Settings.SendAsButton": argument = L.chat.sendAsHeader
     default: argument = "Telegram Premium"
     }
     return text.replacingOccurrences(of: "%1$@", with: argument).replacingOccurrences(of: "%@", with: argument)
@@ -78,6 +77,7 @@ private func regramParityRows(_ page: String) -> [RegramParityRow] {
         .notice("setting.alignOwnMessagesLeft.notice"),
         .toggle("messageBookmarksEnabled", "Bookmarks.Title", inverted: false),
         .toggle("hideChannelBottomButton", "Settings.showChannelBottomButton", inverted: true),
+        .toggle("wideChannelPosts", "Settings.wideChannelPosts", inverted: false),
         .toggle("secondsInMessages", "Settings.secondsInMessages", inverted: false),
         .toggle("showMessageId", "Settings.ShowMessageId", inverted: false),
         .toggle("automaticallyRevealSpoilers", "Settings.AutomaticallyRevealSpoilers", inverted: false),
@@ -274,13 +274,20 @@ private func regramMessageMediaEntries(_ state: RegramMessageMediaState, categor
                 general(regramParityText(title), .contextSelector(regramParityValueTitle(key, current), items))
             }
         case let .slider(key):
+            if index > 0 { rows.append(.sectionId(section, type: .normal)); section += 1 }
             let range = key == "stickerSize" ? RGMediaPolicy.stickerSizeRange : 0...100
             let value = min(range.upperBound, max(range.lowerBound, state.settings[key].integer))
             rows.append(.custom(sectionId: section, index: index, value: .none, identifier: identifier, equatable: InputDataEquatable(value), comparable: nil, item: { size, stableId in
                 regramSliderRowItem(size, stableId: stableId, title: regramParityText(key == "outgoingPhotoQuality" ? "Native.Quality" : "Settings.Stickers.Size"), value: Int(value), range: Int(range.lowerBound)...Int(range.upperBound), changed: { arguments.set(key, .integer(Int64($0))) })
             }))
         case let .action(id, title):
-            general(regramParityText(title), .next, action: { arguments.open(id) })
+            let summary: String
+            switch id {
+            case "inlineBotRules": summary = regramString(state.settings["features.autoInlineBotEnabled"].bool ? "ChatPreferences.On" : "ChatPreferences.Off")
+            case "linkPreviewSettings": summary = regramString(state.settings["fixLinkPreviews"].bool ? "ChatPreferences.On" : "ChatPreferences.Off")
+            default: summary = ""
+            }
+            general(regramParityText(title), summary.isEmpty ? .next : .nextContext(summary), action: { arguments.open(id) })
         }
         index += 1
     }

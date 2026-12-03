@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.md) · **English**
 
+## 13.4.0 (283642) — 2026-12-03
+
+- Sync upstream Telegram for macOS to `13.4.0` (`c364d063`, Layer 235), adapting `Loom`, `SharedCore.framework`, `LeanSyncCore`, and sandboxed XPC helper services, and bump the build number to `283642`.
+- Isolate all 16 XPC helper services and the updater helper under `app.regram.macos.*` bundle identifiers, embed each service's sandbox/Enhanced Security entitlements with Hardened Runtime during release signing, and enforce `Sparkle.framework` bundling—preventing App Sandbox container ACL conflicts with official Telegram that left avatars and photos blank.
+- Fix Xcode 27 launch crashes caused by missing precompiled `default.metallib` shaders in `MetalEngine` and `DustLayer`, with runtime shader source compilation fallback.
+- Fix bugs uncovered with all features enabled and issues previously hit on iOS: Pangu spacing attribute leakage and linear UTF-16 scanning, ReSieve long-message bounds, inline-code/separator projection, composed-character sample alignment, semantic cache reloads and CoreML temp cleanup, Google regional language codes, LLM model listing pagination, composed-character truncation in language detection, Apple System Translation fallback without a key window, cached Keychain credentials, minimum 5-character nickname mention checks, and Gallery streaming priority hooks.
+- Polish the Reza Pro native macOS settings UI: adopt macOS System Settings-style gradient SF Symbol badges and fix upside-down entry/category icons, add hover states and accessibility values for navigation rows, align text input theming and validation shake animations, enable live slider previews, and stop returning from settings subpages from stealing focus back into search.
+
 ## 13.2.0 (283474) — 2026-12-01
 
 - Update ReSieve to 1.4.0 model weights and threshold (`0.96`), and fix sample management, window scoring, and chat-list ad preview refreshes.

@@ -1,6 +1,5 @@
 import Cocoa
 import TGUIKit
-import GeneralRows
 import InputDataUI
 import RegramCore
 import TelegramTheme
@@ -135,6 +134,9 @@ func regramSearchEntry(sectionId: Int32, index: Int32, value: String, identifier
 }
 
 func regramRestoreSearchQuery(_ controller: InputDataController, identifier: InputDataIdentifier, autofocusSearch: Bool = true, query: @escaping () -> String) {
+    if !autofocusSearch {
+        controller._restoresFocusAfterNavigation = false
+    }
     let externalFirstResponder = controller._externalFirstResponder
     controller._externalFirstResponder = { [weak controller] in
         if let responder = externalFirstResponder?() { return responder }

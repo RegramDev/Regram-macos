@@ -69,14 +69,17 @@ public final class AudioWaveform: Equatable {
             maxSample = max(maxSample, self.sample(at: index))
         }
         let invScale = 1.0 / max(1.0, CGFloat(maxSample))
-        for i in 0 ..< count {
-            let start = i * sourceCount / count
-            let end = min(sourceCount, max(start + 1, (i + 1) * sourceCount / count))
+        let quotient = sourceCount / count
+        let remainder = sourceCount % count
+        for index in 0 ..< count {
+            let start = index * quotient + index * remainder / count
+            let next = (index + 1) * quotient + (index + 1) * remainder / count
+            let end = min(sourceCount, max(start + 1, next))
             var peak: UInt16 = 0
-            for j in start ..< end {
-                peak = max(peak, self.sample(at: j))
+            for sampleIndex in start ..< end {
+                peak = max(peak, self.sample(at: sampleIndex))
             }
-            result[i] = CGFloat(peak) * invScale
+            result[index] = CGFloat(peak) * invScale
         }
         return result
     }
@@ -88,12 +91,12 @@ public final class AudioWaveform: Equatable {
         let lower = max(0.0, min(1.0, start))
         let upper = max(lower, min(1.0, end))
         let numSamples = self.samples.count / 2
-        let startIndex = Int(Double(numSamples) * lower) * 2
-        let endIndex = Int(Double(numSamples) * upper) * 2
+        let startIndex = min(numSamples, Int(Double(numSamples) * lower)) * 2
+        let endIndex = min(numSamples, Int(Double(numSamples) * upper)) * 2
         guard endIndex > startIndex else {
             return AudioWaveform(samples: Data(), peak: self.peak)
         }
-        return AudioWaveform(samples: self.samples.subdata(in: (self.samples.startIndex + startIndex) ..< (self.samples.startIndex + endIndex)), peak: self.peak)
+        return AudioWaveform(samples: self.samples.subdata(in: self.samples.startIndex + startIndex ..< self.samples.startIndex + endIndex), peak: self.peak)
     }
 
     public static func ==(lhs: AudioWaveform, rhs: AudioWaveform) -> Bool {

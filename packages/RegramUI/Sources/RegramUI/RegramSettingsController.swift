@@ -7,7 +7,6 @@ import TelegramContext
 import TelegramTheme
 import Localization
 import InputDataUI
-import GeneralRows
 import RegramCore
 import RegramSignals
 import RegramServices
@@ -23,7 +22,7 @@ private func regramCategoryController(context: any AccountContextProtocol, categ
     case .translation: return RegramTranslationSettingsController(context: context, focusSetting: focus)
     case .appearance: return RegramAppearanceCategoryController(context: context, focusSetting: focus, page: initialPage)
     case .media: return RegramMediaSettingsController(context: context, initialTab: initialPage, focus: focus)
-    case .privacy, .network, .tools, .notifications: return regramComposedSettingsController(context: context, category: category, focus: focus)
+    case .privacy, .network, .tools, .notifications: return regramComposedSettingsController(context: context, category: category, focus: focus ?? (initialPage == "stories" ? "hideStories" : nil))
     }
 }
 
@@ -98,7 +97,7 @@ private func regramSettingsHomeController(context: any AccountContextProtocol) -
             }
         }))
     }
-    let controller = RegramFormController(dataSignal: signal, title: "Reza Pro", removeAfterDisappear: false, hasDone: false, identifier: "regram.pro.home")
+    let controller = RegramFormController(dataSignal: signal, title: regramString("Settings.Pro.Title"), removeAfterDisappear: false, hasDone: false, identifier: "regram.pro.home")
     regramRestoreSearchQuery(controller, identifier: InputDataIdentifier("pro.home.search"), autofocusSearch: false, query: { currentQuery.with { $0 } })
     return controller
 }
@@ -112,8 +111,26 @@ private func regramComposedSettingsController(context: any AccountContextProtoco
         switch category {
         case .privacy:
             page.section("Settings.Section.PrivacyControls")
-            for (key, title) in [("messageFilter", "MessageFilter.Title"), ("hiddenUsers", "HiddenUsers.Title"), ("antiFeatures", "AntiFeatures.Header"), ("antiRevokeChats", "AntiRevoke.Chats.Title"), ("revokedMessages", "Revoked.Title"), ("ghostMode", "Ghost.Header")] {
-                page.row(key, title: regramString(title), type: .next, action: { push(key) })
+            let enabledRules = settings.filterRules.filter(\.isEnabled).count
+            let filterSummary: String
+            if settings["reSieveEnabled"].bool && enabledRules > 0 { filterSummary = regramString("ReSieve.Title") + " · \(enabledRules)" }
+            else if settings["reSieveEnabled"].bool { filterSummary = regramString("ReSieve.Title") }
+            else if enabledRules > 0 { filterSummary = "\(enabledRules)" }
+            else { filterSummary = regramString("ChatPreferences.Off") }
+            let hiddenCount = settings["blockedPeerIds"].strings.count
+            let antiActive = ["antiRevoke", "saveEditHistory", "antiAutoDelete", "antiSelfDestruct", "allowSavingProtectedContent", "allowDownloadingStories", "disableAllAds"].filter { settings[$0].bool }.count
+            let antiRevokeChatsCount = settings["antiRevokePeerIds"].strings.count
+            let ghostActive = ["ghostDontReadStories", "ghostDontSendOnline", "ghostDontSendTyping"].filter { settings[$0].bool }.count
+            let privacyRows: [(String, String, String)] = [
+                ("messageFilter", "MessageFilter.Title", filterSummary),
+                ("hiddenUsers", "HiddenUsers.Title", hiddenCount > 0 ? "\(hiddenCount)" : ""),
+                ("antiFeatures", "AntiFeatures.Header", antiActive > 0 ? "\(antiActive)/7" : regramString("ChatPreferences.Off")),
+                ("antiRevokeChats", "AntiRevoke.Chats.Title", antiRevokeChatsCount > 0 ? "\(antiRevokeChatsCount)" : ""),
+                ("revokedMessages", "Revoked.Title", ""),
+                ("ghostMode", "Ghost.Header", ghostActive > 0 ? "\(ghostActive)/3" : regramString("ChatPreferences.Off"))
+            ]
+            for (key, title, summary) in privacyRows {
+                page.row(key, title: regramString(title), type: summary.isEmpty ? .next : .nextContext(summary), action: { push(key) })
             }
             page.section("Settings.Section.PrivacyDisplay")
             page.row("hidePhoneInSettings", title: regramString("Settings.HidePhoneInSettingsUI"), type: .switchable(settings["hidePhoneInSettings"].bool), action: { toggle("hidePhoneInSettings") })
@@ -123,20 +140,20 @@ private func regramComposedSettingsController(context: any AccountContextProtoco
             let stories = regramStoriesSettingsEntries(context: context, settings: settings, sectionId: &section, index: &index)
             return InputDataSignalValue(entries: page.entries + stories)
         case .network:
+            let networkPolicy = RegramNetworkPolicy(settings: settings)
             page.section("Settings.Section.Connection")
             page.row("diagnostics", title: regramString("Diagnostics.Title"), type: .next, action: { push("diagnostics") })
-            page.row("networkPolicy", title: regramString("NetworkPolicy.Title"), type: .next, action: { push("networkPolicy") })
+            page.row("networkPolicy", title: regramString("NetworkPolicy.Title"), type: .nextContext(regramString(networkPolicy.dnsMode.titleKey)), action: { push("networkPolicy") })
             page.section("Diagnostics.Download")
             page.row("uploadSpeedBoost", title: regramString("Settings.UploadsBoost"), type: .switchable(settings["uploadSpeedBoost"].bool), action: { toggle("uploadSpeedBoost") })
             page.row("downloadSpeedBoost", title: regramString("Settings.DownloadsBoost"), type: .switchable(settings["downloadSpeedBoost"].string != "none"), action: { RegramPreferences.shared.update(accountId: accountId) { $0["downloadSpeedBoost"] = .string($0["downloadSpeedBoost"].string == "none" ? "medium" : "none") } })
             page.text(regramString("Settings.DownloadsBoost.Notice"))
-            page.section()
-            page.text(strings().recentCallsRecentCalls, header: true)
+            page.section("navigation.calls")
             page.row("enableVoipTcp", title: regramString("Settings.Calls.ForceTCP"), type: .switchable(settings["enableVoipTcp"].bool), action: { toggle("enableVoipTcp") })
             page.text(regramString("Common.KnowWhatYouDo"))
         case .tools:
             page.section("Settings.ProCategory.tools")
-            if Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true {
+            if RegramSettingsScope.includesUpdates {
                 page.row("appUpdate", title: regramString("AppUpdate.Title"), type: .next, action: { push("updates") })
             }
             page.row("backup", title: regramString("Backup.Title"), type: .next, action: { push("backup") })

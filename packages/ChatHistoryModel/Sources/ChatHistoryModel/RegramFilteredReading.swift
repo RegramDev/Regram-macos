@@ -17,7 +17,7 @@ public func regramFilteredMentionIdsToRead(messages: [Message], peerId: PeerId, 
     Set(messages.compactMap { message in
         guard message.id.peerId == peerId, message.id.namespace == Namespaces.Message.Cloud,
               threadId == nil || message.threadId == threadId, message.index <= readThrough,
-              !message.flags.intersection(.IsIncomingMask).isEmpty, message.tags.contains(.unseenPersonalMessage),
+              !message.flags.intersection(.IsIncomingMask).isEmpty,
               message.attributes.contains(where: { attribute in
                   guard let mention = attribute as? ConsumablePersonalMentionMessageAttribute else { return false }
                   return !mention.consumed && !mention.pending
@@ -27,18 +27,18 @@ public func regramFilteredMentionIdsToRead(messages: [Message], peerId: PeerId, 
 }
 
 public func regramEarliestVisiblePersonalMention(account: Account, peerId: PeerId, threadId: Int64?, isHidden: @escaping (Message) -> Bool) -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> {
-    func next(ignoring ids: Set<MessageId>) -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> {
+    func next(ignoring ids: Set<MessageId>, remaining: Int) -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> {
         TelegramEngine(account: account).messages.earliestUnseenPersonalMentionMessage(peerId: peerId, threadId: threadId, ignoreMessageIds: ids)
         |> mapToSignal { result in
-            guard case let .result(id?) = result else { return .single(result) }
+            guard remaining > 0, case let .result(id?) = result else { return .single(result) }
             return account.postbox.transaction { $0.getMessage(id) } |> mapToSignal { message in
                 guard let message, message.id.peerId == peerId, message.id.namespace == Namespaces.Message.Cloud,
                       threadId == nil || message.threadId == threadId, !message.flags.intersection(.IsIncomingMask).isEmpty,
                       isHidden(message) else { return .single(result) }
                 account.viewTracker.updateMarkMentionsSeenForMessageIds(messageIds: [id])
-                return next(ignoring: ids.union([id]))
+                return next(ignoring: ids.union([id]), remaining: remaining - 1)
             }
         }
     }
-    return next(ignoring: [])
+    return next(ignoring: [], remaining: 50)
 }

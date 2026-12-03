@@ -1,13 +1,14 @@
 import Cocoa
 import TelegramCore
 import Postbox
+import HostedRows
 import TGUIKit
-import GeneralRows
 import TelegramContext
 import TelegramTheme
 import TelegramUtils
 import Localization
-import LocationUI
+import InputDataUI
+import LoomCore
 import InAppSettings
 import RegramCore
 import RegramSignals
@@ -28,7 +29,7 @@ private struct RegramOrderedPeerInfoEntry: PeerInfoEntry {
         return order < other.order
     }
 
-    func item<C: AccountContextProtocol>(initialSize: NSSize, arguments: PeerInfoArguments<C>) -> TableRowItem {
+    func item<C: AccountContextProtocol>(initialSize: NSSize, arguments: PeerInfoArguments<C>) -> HostedRowItem {
         entry.item(initialSize: initialSize, arguments: arguments)
     }
 }
@@ -37,7 +38,7 @@ private struct RegramProfileDetailEntry: PeerInfoEntry {
     let index: Int
     let label: String
     let text: String
-    let viewType: GeneralViewType
+    let viewType: PeerInfoViewType
     var stableId: PeerInfoEntryStableId { IntPeerInfoEntryStableId(value: -80_000 - index) }
 
     func isEqual(to: PeerInfoEntry) -> Bool {
@@ -47,9 +48,11 @@ private struct RegramProfileDetailEntry: PeerInfoEntry {
 
     func isOrderedBefore(_ entry: PeerInfoEntry) -> Bool { false }
 
-    func item<C: AccountContextProtocol>(initialSize: NSSize, arguments: PeerInfoArguments<C>) -> TableRowItem {
-        if index == 0 { return GeneralRowItem(initialSize, height: 20, stableId: stableId.hashValue, viewType: .separator) }
-        return TextAndLabelItem(initialSize, stableId: stableId.hashValue, label: label, copyMenuText: strings().textCopyText, text: text, context: arguments.context, viewType: viewType, canCopy: true, _copyToClipboard: { arguments.copy(text) })
+    func item<C: AccountContextProtocol>(initialSize: NSSize, arguments: PeerInfoArguments<C>) -> HostedRowItem {
+        if index == 0 {
+            return PeerInfoRowItem(initialSize, height: PeerInfoView<C>.profileSectionSpacing, stableId: stableId.hashValue, viewType: .separator, backgroundColor: .clear)
+        }
+        return TextAndLabelItem(initialSize, stableId: stableId.hashValue, label: label, copyMenuText: L.text.copyText, text: text, context: arguments.context, viewType: viewType, profileStyle: true, canCopy: true, _copyToClipboard: { arguments.copy(text) })
     }
 }
 
@@ -57,17 +60,21 @@ private struct RegramGroupProfileLocationEntry: PeerInfoEntry {
     let location: PeerGeoLocation
     let title: String
     let label: String
-    let viewType: GeneralViewType
+    let viewType: PeerInfoViewType
     var stableId: PeerInfoEntryStableId { IntPeerInfoEntryStableId(value: -80_008) }
     func isEqual(to: PeerInfoEntry) -> Bool {
         guard let other = to as? RegramGroupProfileLocationEntry else { return false }
         return location == other.location && title == other.title && label == other.label && viewType == other.viewType
     }
     func isOrderedBefore(_ entry: PeerInfoEntry) -> Bool { false }
-    func item<C: AccountContextProtocol>(initialSize: NSSize, arguments: PeerInfoArguments<C>) -> TableRowItem {
-        GeneralInteractedRowItem(initialSize, stableId: stableId.hashValue, name: location.address.replacingOccurrences(of: ", ", with: "\n"), description: label, type: .next, viewType: viewType, action: {
-            let map = TelegramMediaMap(latitude: location.latitude, longitude: location.longitude, heading: nil, accuracyRadius: nil, venue: MapVenue(title: title, address: location.address, provider: nil, id: nil, type: nil), liveBroadcastingTimeout: nil, liveProximityNotificationRadius: nil)
-            showModal(with: LocationModalPreview(arguments.context, map: map, peer: nil, messageId: nil), for: arguments.context.window)
+    func item<C: AccountContextProtocol>(initialSize: NSSize, arguments: PeerInfoArguments<C>) -> HostedRowItem {
+        PeerInfoActionRowItem(initialSize, stableId: stableId.hashValue, name: label, type: .nextContext(location.address), viewType: viewType, action: {
+            if let modal = LoomScreens.modal("location.livepreview", context: arguments.context, state: [
+                "coordinate": .record(["latitude": .double(location.latitude), "longitude": .double(location.longitude)]),
+                "message": .string(location.address),
+            ]) {
+                showModal(with: modal, for: arguments.context.window)
+            }
         })
     }
 }
@@ -140,14 +147,17 @@ func regramProfileEntries<Context: AccountContextProtocol>(_ original: [PeerInfo
     var entries = regramProfilePrivacyEntries(original, view: view, arguments: arguments)
     guard !details.isEmpty || locationEntry != nil else { return entries.enumerated().map { RegramOrderedPeerInfoEntry(order: $0.offset, entry: $0.element) } }
     let insert = min(1, entries.count)
-    var additions: [PeerInfoEntry] = [RegramProfileDetailEntry(index: 0, label: "", text: "", viewType: .singleItem)]
+    var cardRows: [PeerInfoEntry] = []
     let count = details.count + (locationEntry == nil ? 0 : 1)
     for (position, detail) in details.enumerated() {
-        let type: GeneralViewType = count == 1 ? .singleItem : position == 0 ? .firstItem : position == count - 1 ? .lastItem : .innerItem
-        additions.append(RegramProfileDetailEntry(index: detail.id, label: detail.label, text: detail.text, viewType: type))
+        let type: PeerInfoViewType = count == 1 ? .singleItem : position == 0 ? .firstItem : position == count - 1 ? .lastItem : .innerItem
+        cardRows.append(RegramProfileDetailEntry(index: detail.id, label: detail.label, text: detail.text, viewType: type))
     }
-    if let locationEntry { additions.append(locationEntry) }
-    entries.insert(contentsOf: additions, at: insert)
+    if let locationEntry { cardRows.append(locationEntry) }
+    if let card = PeerInfoLoomRowsEntry.make(cardRows, id: -80_000, arguments: arguments) {
+        let section: [PeerInfoEntry] = [RegramProfileDetailEntry(index: 0, label: "", text: "", viewType: .separator), card]
+        entries.insert(contentsOf: section, at: insert)
+    }
     return entries.enumerated().map { RegramOrderedPeerInfoEntry(order: $0.offset, entry: $0.element) }
 }
 

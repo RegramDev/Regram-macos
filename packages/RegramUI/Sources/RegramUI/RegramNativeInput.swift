@@ -1,7 +1,6 @@
 import Cocoa
 import TGUIKit
 import InputDataUI
-import GeneralRows
 import TelegramTheme
 import Localization
 
@@ -106,6 +105,7 @@ private final class RegramNativeInputView: RegramNativeRowView, NSTextFieldDeleg
         label.font = .systemFont(ofSize: 13)
         errorLabel.font = .systemFont(ofSize: 11)
         scroll.borderType = .bezelBorder
+        scroll.drawsBackground = true
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = editor
@@ -125,7 +125,7 @@ private final class RegramNativeInputView: RegramNativeRowView, NSTextFieldDeleg
         placeholder.textColor = .placeholderTextColor
         placeholder.setAccessibilityElement(false)
         editor.addSubview(placeholder)
-        clear.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: strings().voiceOverEditingClearText)
+        clear.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: L.voiceOver.editingClearText)
         clear.isBordered = false
         clear.contentTintColor = .secondaryLabelColor
         clear.target = self
@@ -144,12 +144,13 @@ private final class RegramNativeInputView: RegramNativeRowView, NSTextFieldDeleg
         guard let item = item as? RegramNativeInputItem else { return nil }
         return item.multiline ? editor : currentField.currentEditor() ?? currentField
     }
-    override func hasFirstResponder() -> Bool { true }
 
     override func updateColors() {
         super.updateColors()
         label.textColor = theme.colors.text
         errorLabel.textColor = theme.colors.redUI
+        placeholder.textColor = theme.colors.grayText.withAlphaComponent(0.75)
+        clear.contentTintColor = theme.colors.grayIcon
         for control in [field, secureField] {
             control.textColor = theme.colors.text
             if let editor = control.currentEditor() as? NSTextView {
@@ -157,9 +158,21 @@ private final class RegramNativeInputView: RegramNativeRowView, NSTextFieldDeleg
                 editor.insertionPointColor = theme.colors.text
             }
         }
+        scroll.backgroundColor = theme.colors.background
         editor.textColor = theme.colors.text
         editor.insertionPointColor = theme.colors.text
         editor.backgroundColor = theme.colors.background
+    }
+
+    override func shakeView() {
+        guard let item = item as? RegramNativeInputItem else { return }
+        let target: NSView = item.multiline ? scroll : currentField
+        target.wantsLayer = true
+        let animation = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        animation.values = [0, -6, 6, -4, 4, -2, 2, 0]
+        animation.duration = 0.36
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        target.layer?.add(animation, forKey: "regram.shake")
     }
 
     override func set(item: TableRowItem, animated: Bool = false) {
@@ -179,7 +192,7 @@ private final class RegramNativeInputView: RegramNativeRowView, NSTextFieldDeleg
         if secureField.isHidden { secureField.stringValue = "" }
         if scroll.isHidden { editor.string = "" }
         clear.isHidden = !item.canClear || item.text.isEmpty
-        clear.setAccessibilityLabel(strings().voiceOverEditingClearText)
+        clear.setAccessibilityLabel(L.voiceOver.editingClearText)
         errorLabel.stringValue = item.error?.description ?? ""
         errorLabel.textColor = theme.colors.redUI
         errorLabel.isHidden = item.error == nil
@@ -224,9 +237,18 @@ private final class RegramNativeInputView: RegramNativeRowView, NSTextFieldDeleg
         secureField.frame = frame
         scroll.frame = frame
         if item.multiline {
-            editor.setFrameSize(NSSize(width: scroll.contentSize.width, height: max(scroll.contentSize.height, editor.frame.height)))
             editor.textContainer?.containerSize = NSSize(width: scroll.contentSize.width, height: .greatestFiniteMagnitude)
-            placeholder.frame = NSRect(x: 10, y: 6, width: max(1, scroll.contentSize.width - 20), height: 36)
+            let contentHeight: CGFloat
+            if let layoutManager = editor.layoutManager, let textContainer = editor.textContainer {
+                layoutManager.ensureLayout(for: textContainer)
+                contentHeight = layoutManager.usedRect(for: textContainer).height + editor.textContainerInset.height * 2
+            } else {
+                contentHeight = editor.frame.height
+            }
+            editor.setFrameSize(NSSize(width: scroll.contentSize.width, height: max(scroll.contentSize.height, ceil(contentHeight))))
+            let placeholderWidth = max(1, scroll.contentSize.width - 20)
+            let placeholderHeight = regramNativeTextHeight(NSAttributedString(string: item.placeholder, attributes: [.font: NSFont.systemFont(ofSize: 13)]), width: placeholderWidth)
+            placeholder.frame = NSRect(x: 10, y: 6, width: placeholderWidth, height: min(max(20, placeholderHeight), max(20, scroll.contentSize.height - 12)))
         }
         clear.frame = NSRect(x: frame.maxX + 6, y: frame.minY + 3, width: 20, height: 20)
         errorLabel.frame = NSRect(x: 16, y: frame.maxY + 4, width: width, height: max(0, containerView.bounds.height - frame.maxY - 4))

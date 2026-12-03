@@ -1,6 +1,5 @@
 import Cocoa
 import TGUIKit
-import GeneralRows
 import TelegramTheme
 
 func regramSegmentedRowItem(_ size: NSSize, stableId: AnyHashable, labels: [String], selected: Int, changed: @escaping (Int) -> Void) -> GeneralRowItem {
@@ -75,13 +74,11 @@ private final class RegramSegmentedRowView: RegramNativeRowView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override var backdorColor: NSColor { .clear }
-    override var firstResponder: NSResponder? { self }
+    override var firstResponder: NSResponder? { acceptsFirstResponder ? self : nil }
     override var acceptsFirstResponder: Bool { (item as? RegramSegmentedRowItem)?.labels.isEmpty == false }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .radioGroup }
     override func accessibilityChildren() -> [Any]? { tabs }
-
-    override func hasFirstResponder() -> Bool { acceptsFirstResponder }
 
     override func updateColors() {
         super.updateColors()
@@ -221,14 +218,13 @@ private final class RegramNativeSliderView: RegramNativeRowView {
         value.alignment = .right
         for label in [lower, upper] { label.font = .systemFont(ofSize: 11) }
         upper.alignment = .right
-        slider.isContinuous = false
+        slider.isContinuous = true
         slider.target = self
         slider.action = #selector(changed)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var firstResponder: NSResponder? { slider }
-    override func hasFirstResponder() -> Bool { true }
 
     override func updateColors() {
         super.updateColors()
@@ -273,9 +269,10 @@ private final class RegramNativeSliderView: RegramNativeRowView {
     @objc private func changed() {
         guard let item = item as? RegramNativeSliderItem else { return }
         let next = min(item.range.upperBound, max(item.range.lowerBound, Int(slider.doubleValue.rounded())))
-        slider.integerValue = next
         value.stringValue = item.format(next)
         slider.setAccessibilityValueDescription(item.format(next))
+        if NSApp.currentEvent?.type == .leftMouseDragged { return }
+        slider.integerValue = next
         if next != item.value { item.changed(next) }
     }
 }

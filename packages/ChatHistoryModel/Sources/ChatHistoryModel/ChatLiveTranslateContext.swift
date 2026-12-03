@@ -2,6 +2,7 @@ import RegramCore
 import RegramSignals
 import RegramServices
 import Foundation
+import FoundationUtils
 import NaturalLanguage
 import Postbox
 import SwiftSignalKit
@@ -639,6 +640,8 @@ public final class ChatLiveTranslateContext {
     private let peerId: PeerId
     private let context: any AccountContextProtocol
     private let queue = makeChatTranslationQueue()
+    private let visibleChoice: Promise<ChatTranslationState>?
+    private let visibleChoiceValue = Atomic(value: ChatTranslationState(baseLang: "", fromLang: "", toLang: nil, isEnabled: nil, paywall: false))
     
     
     
@@ -672,9 +675,11 @@ public final class ChatLiveTranslateContext {
         translationScheduler = nil
     }
     
-    public init(peerId: PeerId, context: any AccountContextProtocol) {
+    public init(peerId: PeerId, context: any AccountContextProtocol, visibleHistory: Signal<[Message], NoError>? = nil) {
         self.peerId = peerId
         self.context = context
+        let visibleChoice: Promise<ChatTranslationState>? = visibleHistory.map { _ in Promise(ChatTranslationState(baseLang: "", fromLang: "", toLang: nil, isEnabled: nil, paywall: false)) }
+        self.visibleChoice = visibleChoice
         self.translationScheduler = RegramChatTranslationScheduler(queue: self.queue, request: { [weak self] messages, generation in
             guard let self else { return .fail(.outdated) }
             let state = self.stateValue.with { $0 }
@@ -710,7 +715,21 @@ public final class ChatLiveTranslateContext {
             $0
         }
         
-        let translationState = chatTranslationState(context: context, peerId: peerId)
+        let translationState: Signal<ChatTranslationState?, NoError>
+        if let visibleHistory = visibleHistory, let visibleChoice = visibleChoice {
+            translationState = combineLatest(visibleChatTranslationState(context: context, messages: visibleHistory), visibleChoice.get())
+            |> map { detected, choice -> ChatTranslationState? in
+                guard var detected = detected else {
+                    return nil
+                }
+                detected.toLang = choice.toLang
+                detected.isEnabled = choice.isEnabled
+                detected.tone = choice.tone
+                return detected
+            }
+        } else {
+            translationState = chatTranslationState(context: context, peerId: peerId)
+        }
         
         let autoTranslate = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
 
@@ -911,11 +930,11 @@ public final class ChatLiveTranslateContext {
             DispatchQueue.main.async {
                 switch error {
                 case .limitExceeded:
-                    showModalText(for: context.window, text: strings().loginFloodWait)
+                    showModalText(for: context.window, text: L.login.floodWait)
                 case .generic, .invalidMessageId, .invalidLanguage:
-                    showModalText(for: context.window, text: strings().unknownError)
+                    showModalText(for: context.window, text: L.unscoped.unknownError)
                 case .limitExceededPremium:
-                    showModalText(for: context.window, text: strings().unknownError)
+                    showModalText(for: context.window, text: L.unscoped.unknownError)
                 }
             }
         }, completed: { [weak self] in
@@ -986,7 +1005,7 @@ public final class ChatLiveTranslateContext {
         
         let state = stateValue.with { $0 }
         
-        _ = updateChatTranslationStateInteractively(engine: context.engine, peerId: peerId, { current in
+        self.updateTranslationState({ current in
             var current = current
             if let isEnabled = current.isEnabled {
                 current.isEnabled = !isEnabled
@@ -994,11 +1013,19 @@ public final class ChatLiveTranslateContext {
                 current.isEnabled = !state.autotranslate
             }
             return current
-        }).start()
+        })
     }
     
     public var state: Signal<State, NoError> {
         return statePromise.get()
+    }
+
+    private func updateTranslationState(_ f: @escaping (ChatTranslationState) -> ChatTranslationState) {
+        if let visibleChoice = self.visibleChoice {
+            visibleChoice.set(.single(self.visibleChoiceValue.modify(f)))
+        } else {
+            _ = updateChatTranslationStateInteractively(engine: self.context.engine, peerId: self.peerId, f).start()
+        }
     }
     
     public func translate(_ message: [Message], replies: [Message] = []) {
@@ -1043,30 +1070,29 @@ public final class ChatLiveTranslateContext {
             self.translationScheduler?.update(pending, generation: state.regramGeneration)
         }
     }
-
     public func hideTranslation() {
         _ = context.engine.messages.togglePeerMessagesTranslationHidden(peerId: self.peerId, hidden: true).start()
-        _ = updateChatTranslationStateInteractively(engine: context.engine, peerId: peerId, { current in
+        self.updateTranslationState({ current in
             var current = current
             current.isEnabled = false
             return current
-        }).start()
+        })
     }
     public func translate(toLang: String) -> Void {
-        _ = updateChatTranslationStateInteractively(engine: context.engine, peerId: peerId, { current in
+        self.updateTranslationState({ current in
             var current = current
             current.toLang = toLang
             current.isEnabled = true
             return current
-        }).start()
+        })
     }
 
     public func setTone(_ tone: TranslationTone) {
-        _ = updateChatTranslationStateInteractively(engine: context.engine, peerId: peerId, { current in
+        self.updateTranslationState({ current in
             var current = current
             current.tone = tone
             return current
-        }).start()
+        })
     }
 
     public func translateTranscription(_ messages: [Message]) {
@@ -1115,11 +1141,6 @@ public final class ChatLiveTranslateContext {
     public func enablePaywall() -> Void {
         _ = updateBaseAppSettingsInteractively(accountManager: context.sharedContext.accountManager, {
             $0.withUpdatedPaywall($0.paywall?.increase() ?? .initialize())
-        }).start()
-    }
-    public func disablePaywall() -> Void {
-        _ = updateBaseAppSettingsInteractively(accountManager: context.sharedContext.accountManager, {
-            $0.withUpdatedPaywall($0.paywall?.flush())
         }).start()
     }
 }
@@ -1194,6 +1215,63 @@ public func chatTranslationState(context: any AccountContextProtocol, peerId: En
             })
         }
     }
+}
+
+private func visibleChatTranslationState(context: any AccountContextProtocol, messages: Signal<[Message], NoError>) -> Signal<ChatTranslationState?, NoError> {
+    return combineLatest(baseAppSettings(accountManager: context.sharedContext.accountManager), appearanceSignal)
+    |> mapToSignal { settings, appearance -> Signal<ChatTranslationState?, NoError> in
+        guard settings.translateChats else {
+            return .single(nil)
+        }
+        let baseLang = RegramChatLanguagePolicy.interfaceCode(primary: appearance.language.primaryLanguage.languageCode, base: appearance.languageCode)
+        let ignoredLanguages = RegramChatLanguagePolicy.ignoredLanguages(interfaceLanguage: baseLang, configured: settings.doNotTranslate, systemLanguages: Locale.preferredLanguages)
+        return .single(nil)
+        |> then(
+            messages
+            |> filter { $0.count > 10 }
+            |> take(1)
+            |> deliverOn(chatLanguageRecognitionQueue)
+            |> map { messages -> ChatTranslationState? in
+                let latest = Array(messages.sorted(by: { $0.index < $1.index }).suffix(32))
+                let samples = latest.map { message -> RegramChatLanguagePolicy.Sample in
+                    let sample = chatLanguageSampleText(message, excludeAllLinksAndMeta: true)
+                    let hint = message.attributes.compactMap { ($0 as? SummarizationMessageAttribute)?.fromLang }.first
+                    return .init(text: sample.text, incoming: message.effectivelyIncoming(context.peerId), excludedRanges: sample.excluded, languageHint: hint)
+                }
+                guard let fromLang = RegramChatLanguagePolicy.dominantLanguage(samples: samples, supported: Set(Translate.supportedTranslationLanguages), detect: Translate.detectLanguage),
+                      !RegramChatLanguagePolicy.isIgnored(source: fromLang, languages: ignoredLanguages) else {
+                    return nil
+                }
+                return ChatTranslationState(baseLang: baseLang, fromLang: fromLang, toLang: nil, isEnabled: nil, paywall: false)
+            }
+        )
+    }
+}
+
+public func chatDictationLanguage(visibleHistory: Signal<[Message], NoError>) -> Signal<String?, NoError> {
+    return visibleHistory
+    |> take(1)
+    |> deliverOn(prepareQueue)
+    |> map { messages -> String? in
+        return mostFrequentLanguage(in: Array(messages.sorted(by: { $0.index < $1.index }).suffix(32)), minimumCount: 2)
+    }
+    |> timeout(0.5, queue: prepareQueue, alternate: .single(nil))
+}
+
+private func mostFrequentLanguage(in messages: [Message], minimumCount: Int) -> String? {
+    var languages: [String] = []
+    for message in messages {
+        let sample = chatLanguageSampleText(message, excludeAllLinksAndMeta: false)
+        guard sample.text.count > 10 else { continue }
+        let text = RegramChatLanguagePolicy.recognitionText(.init(text: sample.text, incoming: true, excludedRanges: sample.excluded))
+        if text.count >= 10, let language = Translate.detectLanguage(for: text) {
+            languages.append(language)
+            if languages.count == 16 { break }
+        }
+    }
+    guard languages.count >= minimumCount else { return nil }
+    let counts = languages.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+    return languages.max { counts[$0, default: 0] < counts[$1, default: 0] }
 }
 
 public func chatDictationLanguage(context: any AccountContextProtocol, peerId: EnginePeer.Id) -> Signal<String?, NoError> {

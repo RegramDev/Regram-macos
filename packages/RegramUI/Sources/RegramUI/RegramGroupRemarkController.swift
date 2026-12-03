@@ -41,8 +41,8 @@ public func RegramGroupRemarkController(context: any AccountContextProtocol, pee
         return .fail(.none)
     }, updateDoneValue: { _ in
         let enabled = canSave.with { $0 }
-        return { $0(enabled ? .enabled(strings().modalSave) : .disabled(strings().modalSave)) }
-    }, doneString: { strings().modalSave })
+        return { $0(enabled ? .enabled(L.modal.save) : .disabled(L.modal.save)) }
+    }, doneString: { L.modal.save })
     regramFocusSettings(controller, page: "groupRemark", item: focusSetting)
     return controller
 }

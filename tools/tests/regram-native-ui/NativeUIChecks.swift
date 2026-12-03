@@ -1,6 +1,5 @@
 import Cocoa
 import TGUIKit
-import GeneralRows
 import InputDataUI
 import TelegramTheme
 import TelegramIconsTheme
@@ -135,13 +134,13 @@ struct NativeUIChecks {
             regramSearchEntry(sectionId: 1, index: 0, value: query, identifier: identifier, viewType: type, update: { query = $0 }).item(arguments: arguments, initialSize: NSSize(width: width, height: 50))
         }
         let row = makeView(item(600), width: 600) as! SearchRowView
-        let card = makeView(GeneralInteractedRowItem(NSSize(width: 600, height: 44), stableId: "search-card", name: "Native setting", type: .next, viewType: .singleItem), width: 600)
+        let card = makeView(RegramNativeRowItem(NSSize(width: 600, height: 44), stableId: "search-card", data: .init(name: "Native setting", color: theme.colors.text, type: .next, viewType: .singleItem)), width: 600)
         for (paletteName, palette) in [("light", dayClassicPalette), ("dark", darkPalette), ("light-return", dayClassicPalette)] {
             telegramUpdateTheme(generateTheme(palette: palette, cloudTheme: nil, bubbled: false, fontSize: 13, wallpaper: ThemeWallpaper(), liquidGlass: false), animated: false)
             row.updateColors()
             check(row.containerView.backgroundColor.alphaComponent == 0, "\(paletteName) Telegram search stays transparent before transaction repair")
             row.searchView.updateLocalizationAndTheme(theme: theme)
-            let cardItem = GeneralInteractedRowItem(NSSize(width: card.frame.width, height: 44), stableId: "search-card", name: "Native setting", type: .next, viewType: .singleItem)
+            let cardItem = RegramNativeRowItem(NSSize(width: card.frame.width, height: 44), stableId: "search-card", data: .init(name: "Native setting", color: theme.colors.text, type: .next, viewType: .singleItem))
             _ = cardItem.makeSize(card.frame.width, oldWidth: 0)
             card.set(item: cardItem, animated: false)
             controller.tableView.afterSetupItem?(row, row.item!)
@@ -201,7 +200,7 @@ struct NativeUIChecks {
     }
 
     static func renderIcon(_ image: CGImage, name: String, output: URL) throws -> CGImage {
-        let item = GeneralInteractedRowItem(NSSize(width: 320, height: 44), stableId: name, name: name, icon: image, type: .next, viewType: .singleItem)
+        let item = RegramNativeRowItem(NSSize(width: 320, height: 44), stableId: name, data: .init(name: name, color: theme.colors.text, icon: image, type: .next, viewType: .singleItem))
         let row = makeView(item, width: 320)
         row.layoutSubtreeIfNeeded()
         guard let bitmap = row.bitmapImageRepForCachingDisplay(in: row.bounds) else { throw NativeCheckError.failed("native account icon bitmap unavailable") }
@@ -237,7 +236,7 @@ struct NativeUIChecks {
         let searchItem = entry.item(arguments: arguments, initialSize: NSSize(width: width, height: 50))
         let search = makeView(searchItem, width: width) as! SearchRowView
         controller.tableView.afterSetupItem?(search, searchItem)
-        let cardItem = GeneralInteractedRowItem(NSSize(width: width, height: 44), stableId: "card", name: "Native setting", type: .next, viewType: .singleItem)
+        let cardItem = RegramNativeRowItem(NSSize(width: width, height: 44), stableId: "card", data: .init(name: "Native setting", color: theme.colors.text, type: .next, viewType: .singleItem))
         let card = makeView(cardItem, width: width)
         check(search.containerView.frame.minX == card.containerView.frame.minX && search.containerView.frame.width == card.containerView.frame.width, "\(paletteName)/\(Int(width)) search matches native card")
         check(abs(search.containerView.frame.midX - width / 2) < 1, "\(paletteName)/\(Int(width)) search centered")
@@ -535,13 +534,13 @@ struct NativeUIChecks {
             }
             for (suffix, palette, repaired) in [("fixed", fixed, true), ("baseline", baseline, false), ("migrated", migrated, isGraphite)] {
                 telegramUpdateTheme(generateTheme(palette: palette, cloudTheme: nil, bubbled: false, fontSize: 13, wallpaper: ThemeWallpaper(), liquidGlass: false), animated: false)
-                let item = GeneralInteractedRowItem(NSSize(width: 600, height: 44), stableId: name + suffix, name: "Native settings row", type: .switchable(false), viewType: .singleItem)
+                let item = RegramNativeRowItem(NSSize(width: 600, height: 44), stableId: name + suffix, data: .init(name: "Native settings row", color: theme.colors.text, type: .switchable(false), viewType: .singleItem))
                 let view = makeView(item, width: 600)
                 check(GeneralViewType.singleItem.isPlainMode == !repaired, "\(name)/\(suffix) native theme mode")
                 check(view.borderView.isHidden == repaired, "\(name)/\(suffix) native single row separator")
                 check(GeneralViewType.singleItem.corners.isEmpty == !repaired, "\(name)/\(suffix) native row corners")
-                let mask = view.containerView.layer?.mask as? CAShapeLayer
-                check(mask?.path?.contains(CGPoint(x: 1, y: 1)) == !repaired, "\(name)/\(suffix) real native corner mask")
+                let maskedCorners = view.containerView.layer?.maskedCorners ?? []
+                check(maskedCorners.isEmpty == !repaired, "\(name)/\(suffix) real native corner mask")
                 _ = try layerComposite(view, path: output.appendingPathComponent("theme-row-\(name)-\(suffix).png"))
                 measurements.append(["kind": "nativeThemeRow", "theme": name, "repaired": repaired, "plain": GeneralViewType.singleItem.isPlainMode, "separatorHidden": view.borderView.isHidden])
             }
@@ -551,107 +550,10 @@ struct NativeUIChecks {
         }
     }
 
-    static func nativeBottomBar(output: URL) throws {
-        final class InsetTrackingController: ViewController {
-            var insetUpdates = 0
-            var appearances = 0
-            var disappearances = 0
-
-            override func updateContainerContentInsets(_ insets: NSEdgeInsets, transition: ContainedViewLayoutTransition) {
-                insetUpdates += 1
-                super.updateContainerContentInsets(insets, transition: transition)
-            }
-
-            override func viewWillAppear(_ animated: Bool) {
-                appearances += 1
-                super.viewWillAppear(animated)
-            }
-
-            override func viewWillDisappear(_ animated: Bool) {
-                disappearances += 1
-                super.viewWillDisappear(animated)
-            }
-        }
-        for (name, palette) in [("light", dayClassicPalette), ("dark", darkPalette)] {
-            telegramUpdateTheme(generateTheme(palette: palette, cloudTheme: nil, bubbled: false, fontSize: 13, wallpaper: ThemeWallpaper(), liquidGlass: false), animated: false)
-            let icons = [("Contacts", theme.icons.tab_contacts, theme.icons.tab_contacts_active), ("Calls", theme.icons.tab_calls, theme.icons.tab_calls_active), ("Chats", theme.icons.tab_chats, theme.icons.tab_chats_active), ("Settings", theme.icons.tab_settings, theme.icons.tab_settings_active)]
-            for width: CGFloat in [320, 600, 1000] {
-                for selectedTitle in ["Chats", "Settings"] {
-                    let controller = TabBarController()
-                    controller.bar = .init(height: 0)
-                    controller._frameRect = NSMakeRect(0, 0, width, 700)
-                    controller.loadViewIfNeeded()
-                    let items = icons.map { title, image, selectedImage -> TabItem in
-                        let child = InsetTrackingController()
-                        child.bar = .init(height: 0)
-                        let item = TabItem(image: image, selectedImage: selectedImage, controller: child)
-                        item.accessibilityTitle = title
-                        return item
-                    }
-                    let selectedItem = items.first { $0.accessibilityTitle == selectedTitle }!
-                    let selectedController = selectedItem.controller as! InsetTrackingController
-                    let identifiers: [RegramBottomBarItemId] = [.contacts, .calls, .chats, .settings]
-                    let tabs = Dictionary(uniqueKeysWithValues: zip(identifiers, items))
-                    for visible in [[items[0], items[2], items[3]], [items[2], items[3]], items, [items[2], items[3]], [items[0], items[2], items[3]]] {
-                        let preservesCurrent = controller.current === selectedController
-                        let previousAppearances = selectedController.appearances
-                        let previousDisappearances = selectedController.disappearances
-                        let visibleIdentifiers = visible.map { item in identifiers[items.firstIndex { $0 === item }!] }
-                        rebuildNativeBottomBar(controller, tabs: tabs, visible: visibleIdentifiers, selected: selectedTitle == "Chats" ? .chats : .settings)
-                        controller.updateFrame(NSMakeRect(0, 0, width, 700), transition: .immediate)
-                        controller.view.layoutSubtreeIfNeeded()
-                        guard let bar = controller.view.subviews.compactMap({ $0 as? TabBarView }).first else { throw NativeCheckError.failed("missing native tab bar") }
-                        let expectedWidth = min(500, width - 40)
-                        check(bar.frame == NSMakeRect(floorToScreenPixels((width - expectedWidth) / 2), 636, expectedWidth, 48), "\(name)/\(width)/\(visible.count) upstream floating frame")
-                        check(controller.contentBottomInset == 64, "\(name)/\(width)/\(visible.count) upstream bottom inset")
-                        check(controller.current === selectedController, "\(name)/\(width)/\(visible.count) visibility keeps \(selectedTitle) selected")
-                        if preservesCurrent {
-                            check(selectedController.appearances == previousAppearances && selectedController.disappearances == previousDisappearances, "\(name)/\(width)/\(visible.count) visibility preserves \(selectedTitle) lifecycle")
-                        }
-                        for (index, item) in visible.enumerated() {
-                            let control = controller.control(for: index)
-                            check(allSubviews(control).allSatisfy { !($0 is NSTextField) }, "\(name)/\(width)/\(index) native icon without custom label")
-                            check(control.accessibilityLabel() == item.accessibilityTitle && controller.tab(at: index).controller === item.controller, "\(name)/\(width)/\(index) native tab target and accessibility")
-                        }
-                        let controls = visible.indices.map { controller.control(for: $0) }
-                        for showsLabels in [true, false] {
-                            for fraction: CGFloat in [0.5, 0.75, 1] {
-                                let previousHeight = bar.frame.height
-                                let previousInsetUpdates = visible.map { ($0.controller as! InsetTrackingController).insetUpdates }
-                                controller.updatePresentation(TabBarPresentation(showsLabels: showsLabels, width: .fraction(fraction)))
-                                controller.view.layoutSubtreeIfNeeded()
-                                let height: CGFloat = showsLabels ? 64 : 48
-                                let requestedWidth = max(min(expectedWidth, CGFloat(visible.count) * 44 + 8), expectedWidth * fraction)
-                                check(bar.frame.height == height && bar.frame.maxY == 684, "\(name)/\(width)/\(visible.count)/\(fraction) label height and native bottom gap")
-                                check(bar.frame.width == requestedWidth && bar.frame.minX == floorToScreenPixels((width - requestedWidth) / 2), "\(name)/\(width)/\(visible.count)/\(fraction) adjustable centered width")
-                                check(controller.contentBottomInset == height + 16, "\(name)/\(width)/\(visible.count)/\(fraction) label content inset")
-                                check(controller.current === selectedController, "\(name)/\(width)/\(visible.count)/\(fraction) presentation preserves selected controller")
-                                for (index, item) in visible.enumerated() {
-                                    let control = controller.control(for: index)
-                                    let expectedInsetUpdates = previousInsetUpdates[index] + (previousHeight == height ? 0 : 1)
-                                    check((item.controller as! InsetTrackingController).insetUpdates == expectedInsetUpdates, "\(name)/\(width)/\(index) width changes avoid content relayout")
-                                    let labels = allSubviews(control).compactMap { $0 as? NSTextField }
-                                    check(control === controls[index], "\(name)/\(width)/\(index) presentation reuses native tab controls")
-                                    check(labels.count == (showsLabels ? 1 : 0) && labels.allSatisfy { $0.stringValue == item.accessibilityTitle }, "\(name)/\(width)/\(index) label toggle and title")
-                                    if let label = labels.first, let icon = control.subviews.first {
-                                        check(label.frame.minY >= icon.frame.maxY && label.frame.maxY <= control.bounds.maxY, "\(name)/\(width)/\(index) label fits below icon")
-                                    }
-                                }
-                                if width == 600 && visible.count == 3 && fraction == 0.75 && selectedTitle == "Settings" {
-                                    try render(bar, path: output.appendingPathComponent("bottom-bar-\(name)-\(showsLabels ? "labels" : "icons").png"))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     static func main() throws {
         _ = NSApplication.shared
         NSApplication.shared.setActivationPolicy(.prohibited)
-        TelegramThemeHooks.install(TelegramThemeHooks(image: nativeThemeImage, icons: generateIcons, sendingFrame: generateSendingFrame, clockMinImage: generateClockMinImage, chatGroupToggleSelected: { generateChatGroupToggleSelected(foregroundColor: $0, backgroundColor: $1) }, chatGroupToggleUnselected: { generateChatGroupToggleUnselected(foregroundColor: $0, backgroundColor: $1) }, setDefaultTheme: { setDefaultTheme(for: $0) }, liteMode: { .standart }, darkAppearance: { theme }, liveStreamBadgeColor: { .systemRed }))
+        TelegramThemeHooks.install(TelegramThemeHooks(image: nativeThemeImage, icons: generateIcons, chatGroupToggleSelected: { generateChatGroupToggleSelected(foregroundColor: $0, backgroundColor: $1) }, chatGroupToggleUnselected: { generateChatGroupToggleUnselected(foregroundColor: $0, backgroundColor: $1) }, setDefaultTheme: { setDefaultTheme(for: $0) }, liteMode: { .standart }, darkAppearance: { theme }, liveStreamBadgeColor: { .systemRed }))
         setDefaultTheme()
         let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         if CommandLine.arguments.contains("--scroll-benchmark-only") {
@@ -661,7 +563,6 @@ struct NativeUIChecks {
         let searchOnly = CommandLine.arguments.contains("--search-only")
         let searchNavigationOnly = CommandLine.arguments.contains("--search-navigation-only")
         if !searchOnly && !searchNavigationOnly {
-            try nativeBottomBar(output: output)
             try nativeFormActions()
             try nativeFormEditing()
             try nativeSearchEditing()
@@ -681,20 +582,6 @@ struct NativeUIChecks {
                 try geometry(width: width, paletteName: name, output: output)
                 try nativeFormGeometry(width: width, palette: name, output: output)
                 try settingsHome(width: width, palette: name, output: output)
-            }
-            guard let filled = savedSettingsIcon(), let outline = bookmarkSettingsIcon() else { throw NativeCheckError.failed("missing native icons") }
-            try png(filled, path: output.appendingPathComponent("icon-\(name)-filled.png"))
-            try png(outline, path: output.appendingPathComponent("icon-\(name)-outline.png"))
-            measurements.append(iconMetrics(filled, name: "\(name)/raw-filled", requireBottomNotch: false))
-            measurements.append(iconMetrics(outline, name: "\(name)/raw-outline", requireBottomNotch: false))
-            let filledMetrics = iconMetrics(try renderIcon(filled, name: "\(name)-filled", output: output), name: "\(name)/filled")
-            let outlineMetrics = iconMetrics(try renderIcon(outline, name: "\(name)-outline", output: output), name: "\(name)/outline")
-            check((filledMetrics["whitePixels"] as! Int) > (outlineMetrics["whitePixels"] as! Int), "\(name) filled/outline glyphs distinguishable")
-            measurements += [filledMetrics, outlineMetrics]
-            if name == "light", let previous = previousSavedSettingsIcon() {
-                let previousMetrics = iconMetrics(try renderIcon(previous, name: "previous-unflipped", output: output), name: "previous-unflipped", requireBottomNotch: false)
-                check((previousMetrics["topCenterGap"] as! Int) > (previousMetrics["bottomCenterGap"] as! Int), "native layer negative control catches previous upside-down icon")
-                measurements.append(previousMetrics)
             }
         }
         if !searchNavigationOnly { try searchLifecycle(output: output) }

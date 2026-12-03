@@ -5,7 +5,6 @@ import TelegramContext
 import TelegramTheme
 import Postbox
 import InputDataUI
-import GeneralRows
 import AlertsUI
 import RegramCore
 import RegramServices
@@ -260,13 +259,15 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
                     update({ $0.format = value.rawValue; $0.models = [] }, persist: true)
                 }, state: format == value ? .on : .off)
             }
+            header("Diagnostics.Connection.Title")
             row("service_format", title: "LLMTranslation.Format", type: .contextSelector(format == .openai ? "OpenAI" : "Anthropic", formats), viewType: .firstItem)
             input("BaseURL", title: "LLMTranslation.BaseURL", placeholder: format.defaultBaseURL, viewType: .innerItem)
-            input("APIKey", title: "LLMTranslation.APIKey", viewType: .lastItem)
+            input("APIKey", title: "LLMTranslation.APIKey", placeholder: "sk-...", viewType: .lastItem)
             notice("LLMTranslation.ConnectionNotice")
             nextSection()
 
-            input("Model", title: "LLMTranslation.Model", viewType: .firstItem)
+            header("LLMTranslation.Model")
+            input("Model", title: "LLMTranslation.Model", placeholder: format == .openai ? "gpt-4o-mini" : "claude-haiku-4-5", viewType: .firstItem)
             if !draft.models.isEmpty {
                 var choices = draft.models
                 let current = draft.fields["Model"] ?? ""
@@ -274,16 +275,20 @@ public func RegramServiceController(context: any AccountContextProtocol, purpose
                 let models = choices.map { model in ContextMenuItem(model.isEmpty ? regramString("LLMTranslation.SelectModel") : model, handler: { update({ $0.fields["Model"] = model }, persist: true) }, state: current == model ? .on : .off, removeTail: false) }
                 row("service_model_picker", title: "LLMTranslation.SelectModel", type: .contextSelector(draft.fields["Model"].flatMap { $0.isEmpty ? nil : $0 } ?? regramString("LLMTranslation.SelectModel"), models), viewType: .innerItem)
             }
-            row("service_models", title: "LLMTranslation.FetchModels", type: draft.request == "models" ? .loading : .none, viewType: .innerItem, enabled: draft.request == nil, action: { fetchModels(state.with { $0 }) })
-            row("service_test", title: "LLMTranslation.TestModel", type: draft.request == "test" ? .loading : .none, viewType: .lastItem, enabled: draft.request == nil && !(draft.fields["Model"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, action: { test(state.with { $0 }) })
+            let fetchingModels = draft.request == "models"
+            let testingModel = draft.request == "test"
+            row("service_models", title: fetchingModels ? "Common.Cancel" : "LLMTranslation.FetchModels", type: fetchingModels ? .loading : .none, viewType: .innerItem, enabled: draft.request == nil || fetchingModels, action: {
+                let current = state.with { $0 }
+                if current.request == "models" { cancel() } else { fetchModels(current) }
+            })
+            row("service_test", title: testingModel ? "Common.Cancel" : "LLMTranslation.TestModel", type: testingModel ? .loading : .none, viewType: .lastItem, enabled: testingModel || (draft.request == nil && !(draft.fields["Model"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty), action: {
+                let current = state.with { $0 }
+                if current.request == "test" { cancel() } else { test(current) }
+            })
             nextSection()
-            if draft.request != nil {
-                row("service_cancel", title: "Common.Cancel", type: .none, viewType: .singleItem, action: cancel)
-                nextSection()
-            }
 
             header("LLMTranslation.Prompt")
-            input("Prompt", title: nil, viewType: .firstItem)
+            input("Prompt", title: nil, placeholder: "Translate to @toLang: @text", viewType: .firstItem)
             if purpose == .translation {
                 row("service_context", title: "LLMTranslation.UseContext", type: .switchable(draft.useContext), viewType: .innerItem, action: { update({ $0.useContext.toggle() }, persist: true) })
             }

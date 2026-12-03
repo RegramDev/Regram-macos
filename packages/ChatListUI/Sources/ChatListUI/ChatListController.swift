@@ -1,6 +1,7 @@
 import RegramCore
 import RegramSignals
 import Cocoa
+import FoundationUtils
 import TGUIKit
 import SwiftSignalKit
 import Postbox
@@ -11,21 +12,21 @@ import Localization
 import TelegramContext
 import TelegramTheme
 import TelegramUtils
-import GeneralRows
+import HiddenChats
 import LocalAnimations
 import Strings
 import AlertsUI
 import StarsUI
-import PasskeysUI
 import StoriesUI
-import FolderSharingUI
 import ChatHistoryModel
 import ChatUI
 import ChatModeTypes
 import InlineStickerLayer
 import InputDataUI
+import LoomCore
 import HTMLBubbles
 import AppAnalytics
+import TelegramMediaUtils
 
 private final class Arguments {
     let context: any AccountContextProtocol
@@ -37,15 +38,9 @@ private final class Arguments {
     let applySharedFolderUpdates:(ChatFolderUpdates)->Void
     let hideSharedFolderUpdates:()->Void
     let openStory:(StoryInitialIndex?, Bool, Bool)->Void
-    let getStoryInterfaceState:()->StoryListChatListRowItem.InterfaceState
-    let getNavigationHeight:()->CGFloat
-    let revealStoriesState:()->Void
-    let getState:()->PeerListState
-    let getDeltaProgress:()->CGFloat?
     let acceptSession:(NewSessionReview)->Void
     let revokeSession:(NewSessionReview)->Void
-    let goBack:()->Void
-    init(context: any AccountContextProtocol, openFilterSettings: @escaping(ChatListFilter)->Void, createTopic: @escaping()->Void, switchOffForum: @escaping()->Void, getHideProgress:@escaping()->CGFloat?,  hideDeprecatedSystem:@escaping()->Void, applySharedFolderUpdates:@escaping(ChatFolderUpdates)->Void, hideSharedFolderUpdates: @escaping()->Void, openStory:@escaping(StoryInitialIndex?, Bool, Bool)->Void, getStoryInterfaceState:@escaping()->StoryListChatListRowItem.InterfaceState, getNavigationHeight: @escaping()->CGFloat, revealStoriesState:@escaping()->Void, getState:@escaping()->PeerListState, getDeltaProgress:@escaping()->CGFloat?, acceptSession:@escaping(NewSessionReview)->Void, revokeSession:@escaping(NewSessionReview)->Void, goBack:@escaping()->Void) {
+    init(context: any AccountContextProtocol, openFilterSettings: @escaping(ChatListFilter)->Void, createTopic: @escaping()->Void, switchOffForum: @escaping()->Void, getHideProgress:@escaping()->CGFloat?,  hideDeprecatedSystem:@escaping()->Void, applySharedFolderUpdates:@escaping(ChatFolderUpdates)->Void, hideSharedFolderUpdates: @escaping()->Void, openStory:@escaping(StoryInitialIndex?, Bool, Bool)->Void, acceptSession:@escaping(NewSessionReview)->Void, revokeSession:@escaping(NewSessionReview)->Void) {
         self.context = context
         self.openFilterSettings = openFilterSettings
         self.createTopic = createTopic
@@ -55,14 +50,8 @@ private final class Arguments {
         self.applySharedFolderUpdates = applySharedFolderUpdates
         self.hideSharedFolderUpdates = hideSharedFolderUpdates
         self.openStory = openStory
-        self.getStoryInterfaceState = getStoryInterfaceState
-        self.getNavigationHeight = getNavigationHeight
-        self.revealStoriesState = revealStoriesState
-        self.getState = getState
-        self.getDeltaProgress = getDeltaProgress
         self.acceptSession = acceptSession
         self.revokeSession = revokeSession
-        self.goBack = goBack
     }
 }
 
@@ -70,9 +59,7 @@ public enum UIChatListEntryId : Hashable {
     case chatId(EngineChatList.Item.Id, PeerId, Int32)
     case groupId(EngineChatList.Group)
     case forum(PeerId)
-    case reveal
     case empty
-    case savedMessageIndex(EngineChatList.Item.Id)
     case loading
     case systemDeprecated
     case sharedFolderUpdated
@@ -83,6 +70,8 @@ public enum UIChatListEntryId : Hashable {
     case custom
     case auction
     case htmlDemo(String)
+    case aiAssistant
+    case aiChat(Int32)
 }
 
 
@@ -129,13 +118,13 @@ public struct UIChatListBuyStarsAction : UIChatListTextAction {
         
         let title: String
         let text: String
-        let starsValue = strings().chatListSubscriptionsLowBalanceOther(Int(amount.value))
+        let starsValue = L.chatList.subscriptionsLowBalance(Int(amount.value))
         if let peer = peers.first, peers.count == 1 {
-            title = strings().chatListSubscriptionsLowBalanceSingleTitle(starsValue, peer._asPeer().compactDisplayTitle)
-            text = strings().chatListSubscriptionsLowBalanceSingleText
+            title = L.chatList.subscriptionsLowBalanceSingleTitle(starsValue, peer._asPeer().compactDisplayTitle)
+            text = L.chatList.subscriptionsLowBalanceSingleText
         } else {
-            title = strings().chatListSubscriptionsLowBalanceMultipleTitle(starsValue)
-            text = strings().chatListSubscriptionsLowBalanceMultipleText
+            title = L.chatList.subscriptionsLowBalanceMultipleTitle(starsValue)
+            text = L.chatList.subscriptionsLowBalanceMultipleText
         }
         let attributedTitle = NSMutableAttributedString(string: "\(clown_space)\(title)", font: .normal(.text), textColor: theme.colors.text)
         attributedTitle.insertEmbedded(.embeddedAnimated(LocalAnimatedSticker.star_currency_new.file), for: clown)
@@ -153,7 +142,7 @@ public struct UIChatFrozenAction : UIChatListTextAction {
     public var info: NSAttributedString
     
     public func action() {
-        showModal(with: FrozenAccountController(context: context), for: context.window)
+        LoomScreens.open("passkeys.frozenaccount", context: context, presentation: .modal)
     }
     
     public func dismiss() {
@@ -175,20 +164,23 @@ public struct UIChatFrozenAction : UIChatListTextAction {
         self.context = context
         self.canDismiss = false
        
-        let attributedTitle = NSMutableAttributedString(string: strings().chatListFreezeAccountTitle, font: .medium(.text), textColor: theme.colors.redUI)
+        let attributedTitle = NSMutableAttributedString(string: L.chatList.freezeAccountTitle, font: .medium(.text), textColor: theme.colors.redUI)
         
         self.text = attributedTitle
         let appealLink = context.appConfiguration.getStringValue("freeze_appeal_url", orElse: "https://t.me/spambot")
 
-        let text = strings().chatListFreezeAccountTitle
+        let text = L.chatList.freezeAccountTitle
         
         self.info = parseMarkdownIntoAttributedString(text, attributes: .init(body: .init(font: .normal(.text), textColor: theme.colors.grayText), bold: .init(font: .medium(.text), textColor: theme.colors.grayText), link: .init(font: .normal(.text), textColor: theme.colors.accent), linkAttribute: { link in
             return (NSAttributedString.Key.link.rawValue, LinkHooks.shared.callbackLink(link, { value in
                 switch value {
                 case "appeal":
                     ChatUIHooks.shared.executeInAppLink(appealLink.nsstring, context, { peerId, _, _, action in
-                        let chatController = ChatListUIHooks.shared.makeChatController(context, .peer(peerId), action)
-                        context.bindings.rootNavigation().push(chatController)
+                        confirmLockdownChatNavigation(context: context, peerId: peerId) {
+                            if let chatController = AppActions.perform(.chatListMakeChatController, context, (.peer(peerId), action)) {
+                                context.bindings.rootNavigation().push(chatController)
+                            }
+                        }
                     })
                 default:
                     LinkHooks.shared.openExternalLink(value, false)
@@ -209,7 +201,11 @@ public struct UICustomLinkAction : UIChatListTextAction {
     public func action() {
         let context = self.context
         ChatUIHooks.shared.executeInAppLink(self.url.nsstring, context, { peerId, _, messageId, action in
-            context.bindings.rootNavigation().push(ChatListUIHooks.shared.makeChatAdditionControllerWithFocus(context, .peer(peerId), .init(messageId: messageId), action))
+            confirmLockdownChatNavigation(context: context, peerId: peerId) {
+                if let controller = AppActions.perform(.chatListMakeChatAdditionControllerWithFocus, context, (.peer(peerId), .init(messageId: messageId), action)) {
+                    context.bindings.rootNavigation().push(controller)
+                }
+            }
         })
     }
     
@@ -237,7 +233,7 @@ public struct UICustomLinkAction : UIChatListTextAction {
         self.id = id
         self.url = url
                
-        let text = ChatMessageItem.applyMessageEntities(with: [TextEntitiesMessageAttribute(entities: title.entities)], for: title.string, message: nil, context: context, fontSize: .text, openInfo: { peerId, _, messageId, initAction in
+        let text = ChatMessageEntities.applyMessageEntities(with: [TextEntitiesMessageAttribute(entities: title.entities)], for: title.string, message: nil, context: context, fontSize: .text, openInfo: { peerId, _, messageId, initAction in
             
         }, textColor: theme.colors.text, isDark: theme.colors.isDark, bubbled: false).mutableCopy() as! NSMutableAttributedString
         
@@ -245,7 +241,7 @@ public struct UICustomLinkAction : UIChatListTextAction {
         
         self.text = text
         
-        let info = ChatMessageItem.applyMessageEntities(with: [TextEntitiesMessageAttribute(entities: subtitle.entities)], for: subtitle.string, message: nil, context: context, fontSize: .text, openInfo: { _, _ ,_ , _ in }, textColor: theme.colors.grayText, isDark: theme.colors.isDark, bubbled: false).mutableCopy() as! NSMutableAttributedString
+        let info = ChatMessageEntities.applyMessageEntities(with: [TextEntitiesMessageAttribute(entities: subtitle.entities)], for: subtitle.string, message: nil, context: context, fontSize: .text, openInfo: { _, _ ,_ , _ in }, textColor: theme.colors.grayText, isDark: theme.colors.isDark, bubbled: false).mutableCopy() as! NSMutableAttributedString
         
         InlineStickerItem.apply(to: info, associatedMedia: [:], entities: subtitle.entities, isPremium: true)
 
@@ -258,6 +254,42 @@ public struct UICustomLinkAction : UIChatListTextAction {
 
 
 
+
+public struct UIHiddenChatsAddAction : UIChatListTextAction {
+    private let account: Account
+
+    public init(account: Account) {
+        self.account = account
+    }
+
+    public var text: NSAttributedString {
+        return .initialize(string: L.hiddenChats.widgetAddChats, color: theme.colors.accent, font: .medium(.text))
+    }
+
+    public var info: NSAttributedString {
+        return .initialize(string: L.hiddenChats.addChatsInfo, color: theme.colors.grayText, font: .normal(.text))
+    }
+
+    public func action() {
+        HiddenChatsEntry.shared.addChats?(self.account)
+    }
+
+    public func dismiss() {
+        HiddenChatsContext.context(for: self.account).dismissAddHint()
+    }
+
+    public var canDismiss: Bool {
+        return true
+    }
+
+    public var icon: CGImage? {
+        return nil
+    }
+
+    public func isEqual(_ rhs: any UIChatListTextAction) -> Bool {
+        return rhs is UIHiddenChatsAddAction
+    }
+}
 
 public protocol UIChatListTextAction {
     var text: NSAttributedString { get }
@@ -323,9 +355,8 @@ public enum UIChatListEntry : Identifiable, Comparable {
         public var active: [GiftAuctionContext.State]
     }
     
-    case chat(EngineChatList.Item, [PeerListState.InputActivities.Activity], UIChatAdditionalItem?, filter: ChatListFilter, generalStatus: ItemHideStatus?, selectedForum: PeerId?, appearMode: PeerListState.AppearMode, hideContent: Bool, folders: FilterData?, communityCategories: [PeerId: ChatListFilterPeerCategories], canPreviewChat: Bool, regramRevision: Int64 = 0)
+    case chat(EngineChatList.Item, [PeerListState.InputActivities.Activity], UIChatAdditionalItem?, filter: ChatListFilter, generalStatus: ItemHideStatus?, selectedForum: PeerId?, appearMode: PeerListState.AppearMode, hideContent: Bool, folders: FilterData?, communityCategories: [PeerId: ChatListFilterPeerCategories], canPreviewChat: Bool, assistantReply: Bool)
     case group(Int, EngineChatList.GroupItem, Bool, ItemHideStatus, PeerListState.AppearMode, Bool, EngineStorySubscriptions?)
-    case reveal([ChatListFilter], ChatListFilter, ChatListFilterBadges)
     case empty(ChatListFilter, PeerListMode, SplitViewState, PeerEquatable?, hideContent: Bool)
     case systemDeprecated(ChatListFilter)
     case auction(ChatListAuctionInfo)
@@ -337,22 +368,18 @@ public enum UIChatListEntry : Identifiable, Comparable {
     case space
     case loading(ChatListFilter)
     case htmlDemo(Int, String)
+    case aiAssistant(ChatListAIAssistantItem)
+    case aiChat(ChatListAIChatItem, appearMode: PeerListState.AppearMode, hideContent: Bool)
     public static func == (lhs: UIChatListEntry, rhs: UIChatListEntry) -> Bool {
         switch lhs {
-        case let .chat(entry, activity, additionItem, filter, generalStatus, selectedForum, appearMode, hideContent, folders, communityCategories, canPreviewChat, regramRevision):
-            if case .chat(entry, activity, additionItem, filter, generalStatus, selectedForum, appearMode, hideContent, folders, communityCategories, canPreviewChat, regramRevision) = rhs {
+        case let .chat(entry, activity, additionItem, filter, generalStatus, selectedForum, appearMode, hideContent, folders, communityCategories, canPreviewChat, assistantReply):
+            if case .chat(entry, activity, additionItem, filter, generalStatus, selectedForum, appearMode, hideContent, folders, communityCategories, canPreviewChat, assistantReply) = rhs {
                return true
             } else {
                 return false
             }
         case let .group(index, item, animated, isHidden, appearMode, hideContent, storyState):
             if case .group(index, item, animated, isHidden, appearMode, hideContent, storyState) = rhs {
-                return true
-            } else {
-                return false
-            }
-        case let .reveal(filters, current, counters):
-            if case .reveal(filters, current, counters) = rhs {
                 return true
             } else {
                 return false
@@ -417,6 +444,18 @@ public enum UIChatListEntry : Identifiable, Comparable {
             } else {
                 return false
             }
+        case let .aiAssistant(item):
+            if case .aiAssistant(item) = rhs {
+                return true
+            } else {
+                return false
+            }
+        case let .aiChat(item, appearMode, hideContent):
+            if case .aiChat(item, appearMode, hideContent) = rhs {
+                return true
+            } else {
+                return false
+            }
         case let .htmlDemo(index, id):
             if case .htmlDemo(index, id) = rhs {
                 return true
@@ -431,7 +470,7 @@ public enum UIChatListEntry : Identifiable, Comparable {
         case let .chat(entry, _, additionItem, _, _, _, _, _, _, _, _, _):
             if let additionItem = additionItem {
                 var current = MessageIndex.absoluteUpperBound().globalPredecessor()
-                for _ in 0 ..< additionItem.index {
+                for _ in 0 ..< max(0, additionItem.index) {
                     current = current.globalPredecessor()
                 }
                 return ChatListIndex(pinningIndex: 0, messageIndex: current)
@@ -455,13 +494,11 @@ public enum UIChatListEntry : Identifiable, Comparable {
                 
                 return ChatListIndex(pinningIndex: index, messageIndex: .init(id: MessageId(peerId: entry.renderedPeer.peerId, namespace: namespace, id: id), timestamp: timestamp))
             }
-        case .reveal:
-            return ChatListIndex(pinningIndex: 0, messageIndex: MessageIndex.absoluteUpperBound().globalPredecessor())
         case .space:
             return ChatListIndex(pinningIndex: 0, messageIndex: MessageIndex.absoluteUpperBound())
         case let .group(id, _, _, _, _, _, _):
             var index = MessageIndex.absoluteUpperBound().globalPredecessor().globalPredecessor()
-            for _ in 0 ..< id {
+            for _ in 0 ..< max(0, id) {
                 index = index.peerLocalPredecessor()
             }
             return ChatListIndex(pinningIndex: 0, messageIndex: index)
@@ -483,9 +520,13 @@ public enum UIChatListEntry : Identifiable, Comparable {
             return ChatListIndex(pinningIndex: 0, messageIndex: MessageIndex.absoluteUpperBound().globalPredecessor())
         case .auction:
             return ChatListIndex(pinningIndex: 0, messageIndex: MessageIndex.absoluteUpperBound().globalPredecessor())
+        case .aiAssistant:
+            return ChatListIndex(pinningIndex: 0, messageIndex: MessageIndex.absoluteUpperBound().globalPredecessor())
+        case let .aiChat(item, _, _):
+            return UIChatListEntry.aiChatIndex(item)
         case let .htmlDemo(index, _):
             var messageIndex = MessageIndex.absoluteUpperBound().globalPredecessor().globalPredecessor().globalPredecessor()
-            for _ in 0 ..< index {
+            for _ in 0 ..< max(0, index) {
                 messageIndex = messageIndex.globalPredecessor()
             }
             return ChatListIndex(pinningIndex: 0, messageIndex: messageIndex)
@@ -506,8 +547,6 @@ public enum UIChatListEntry : Identifiable, Comparable {
             }
         case let .group(_, group, _, _, _, _, _):
             return .groupId(group.id)
-        case .reveal:
-            return .reveal
         case .empty:
             return .empty
         case .systemDeprecated:
@@ -530,103 +569,90 @@ public enum UIChatListEntry : Identifiable, Comparable {
             return .space
         case let .htmlDemo(_, id):
             return .htmlDemo(id)
+        case .aiAssistant:
+            return .aiAssistant
+        case let .aiChat(item, _, _):
+            return .aiChat(item.id)
         }
+    }
+
+    static func aiChatIndex(_ item: ChatListAIChatItem) -> ChatListIndex {
+        return ChatListAgentsFolder.index(peerId: item.peer.id, id: item.id, timestamp: item.timestamp, pinned: item.pinned)
     }
 
 }
 
 
 
-fileprivate func prepareEntries(from:[AppearanceWrapperEntry<UIChatListEntry>]?, to:[AppearanceWrapperEntry<UIChatListEntry>], adIndex: UInt16?, arguments: Arguments, initialSize:NSSize, animated:Bool, scrollState:TableScrollState? = nil, groupId: EngineChatList.Group, listMode: PeerListMode, regramPreviews: [UIChatListEntryId: [Message]] = [:], layoutPreferences: RegramChatListLayoutPreferences? = nil) -> Signal<TableUpdateTransition, NoError> {
+fileprivate func makeChatListEntryItem(_ entry: AppearanceWrapperEntry<UIChatListEntry>, arguments: Arguments, initialSize: NSSize, groupId: EngineChatList.Group, listMode: PeerListMode, regramPreviews: [UIChatListEntryId: [Message]] = [:], layoutPreferences: RegramChatListLayoutPreferences? = nil) -> ChatListRow {
     let layoutPreferences = layoutPreferences ?? RegramChatListLayoutPreferences(settings: RegramPreferences.shared.settings(accountId: arguments.context.peerId.toInt64()))
-    return Signal { subscriber in
-                
-        func makeItem(_ entry: AppearanceWrapperEntry<UIChatListEntry>) -> TableRowItem {
-            switch entry.entry {
-            case let .chat(item, activities, addition, filter, hideStatus, selectedForum, appearMode, hideContent, filterData, communityCategories, previewChat, _):
-                var pinnedType: ChatListPinnedType = .some
-                if let addition = addition {
-                    pinnedType = .ad(addition.item)
-                } else if entry.entry.index.pinningIndex == nil {
-                    pinnedType = .none
-                }
-                let messages = item.messages.map {
-                    $0._asMessage()
-                }
-                let mode: ChatListRowItem.Mode
-                if listMode.isSavedMessages {
-                    mode = .savedMessages(item.renderedPeer.peerId.toInt64())
-                } else {
-                    if let data = item.threadData, case let .forum(id) = item.id {
-                        mode = .topic(id, data)
-                    } else {
-                        mode = .chat
-                    }
-                }
-                
-                return ChatListRowItem(initialSize, context: arguments.context, stableId: entry.entry.stableId, mode: mode, messages: messages, index: entry.entry.index, readState: item.readCounters, draft: item.draft, pinnedType: pinnedType, renderedPeer: item.renderedPeer, peerPresence: item.presence, forumTopicData: item.forumTopicData, forumTopicItems: item.topForumTopicItems, activities: activities, associatedGroupId: groupId, isMuted: item.isMuted, hasFailed: item.hasFailed, hasUnreadMentions: item.hasUnseenMentions, hasUnreadReactions: item.hasUnseenReactions, hasUnreadVotes: item.hasUnseenPollVotes, filter: filter, hideStatus: hideStatus, appearMode: appearMode, hideContent: hideContent, getHideProgress: arguments.getHideProgress, selectedForum: selectedForum, autoremoveTimeout: item.autoremoveTimeout, story: item.storyStats, openStory: arguments.openStory, isContact: item.isContact, displayAsTopics: item.displayAsTopicList, folders: filterData, communityCategories: communityCategories, canPreviewChat: previewChat, previewMessages: regramPreviews[entry.entry.stableId], layoutPreferences: layoutPreferences)
+    switch entry.entry {
+    case let .chat(item, activities, addition, filter, hideStatus, selectedForum, appearMode, hideContent, filterData, communityCategories, previewChat, assistantReply):
+        var pinnedType: ChatListPinnedType = .some
+        if let addition = addition {
+            pinnedType = .ad(addition.item)
+        } else if entry.entry.index.pinningIndex == nil {
+            pinnedType = .none
+        }
+        let messages = item.messages.map {
+            $0._asMessage()
+        }
+        let mode: ChatListRowItem.Mode
+        if listMode.isSavedMessages {
+            mode = .savedMessages(item.renderedPeer.peerId.toInt64())
+        } else {
+            if let data = item.threadData, case let .forum(id) = item.id {
+                mode = .topic(id, data)
+            } else {
+                mode = .chat
+            }
+        }
+        
+        return ChatListRowItem(initialSize, context: arguments.context, stableId: entry.entry.stableId, mode: mode, messages: messages, index: entry.entry.index, readState: item.readCounters, draft: item.draft, pinnedType: pinnedType, renderedPeer: item.renderedPeer, forumTopicData: item.forumTopicData, forumTopicItems: item.topForumTopicItems, activities: activities, associatedGroupId: groupId, isMuted: item.isMuted, hasFailed: item.hasFailed, hasUnreadMentions: item.hasUnseenMentions, hasUnreadReactions: item.hasUnseenReactions, hasUnreadVotes: item.hasUnseenPollVotes, hasAssistantReply: assistantReply, filter: filter, hideStatus: hideStatus, appearMode: appearMode, hideContent: hideContent, getHideProgress: arguments.getHideProgress, selectedForum: selectedForum, autoremoveTimeout: item.autoremoveTimeout, story: item.storyStats, openStory: arguments.openStory, isContact: item.isContact, displayAsTopics: item.displayAsTopicList, folders: filterData, communityCategories: communityCategories, canPreviewChat: previewChat, previewMessages: regramPreviews[entry.entry.stableId], layoutPreferences: layoutPreferences)
 
-            case let .group(_, item, animated, hideStatus, appearMode, hideContent, storyState):
-                var messages:[Message] = []
-                if let message = item.topMessage {
-                    messages.append(message._asMessage())
-                }
-                return ChatListRowItem(initialSize, context: arguments.context, stableId: entry.entry.stableId, pinnedType: .none, groupId: item.id, groupItems: item.items, messages: messages, unreadCount: item.unreadCount, animateGroup: animated, hideStatus: hideStatus, appearMode: appearMode, hideContent: hideContent, getHideProgress: arguments.getHideProgress, openStory: arguments.openStory, storyState: storyState, layoutPreferences: layoutPreferences)
-            case let .reveal(tabs, selected, counters):
-                return ChatListRevealItem(initialSize, context: arguments.context, tabs: tabs, selected: selected, counters: counters)
-            case let .empty(filter, mode, state, peer, hideContent):
-                return ChatListEmptyRowItem(initialSize, stableId: entry.stableId, filter: filter, mode: mode, peer: peer?.peer, layoutState: state, hideContent: hideContent, context: arguments.context, openFilterSettings: arguments.openFilterSettings, createTopic: arguments.createTopic, switchOffForum: arguments.switchOffForum)
-            case .systemDeprecated:
-                return ChatListSystemDeprecatedItem(initialSize, stableId: entry.stableId, hideAction: arguments.hideDeprecatedSystem)
-            case let .sharedFolderUpdated(updates):
-                return ChatListFolderUpdatedRowItem(initialSize, stableId: entry.stableId, updates: updates, action: {
-                    arguments.applySharedFolderUpdates(updates)
-                }, hide: arguments.hideSharedFolderUpdates)
-            case let .suspicious(session):
-                return SuspiciousAuthRowItem(initialSize, stableId: entry.stableId, context: arguments.context, session: session, accept: arguments.acceptSession, revoke: arguments.revokeSession)
-            case let .birthdays(birthdays):
-                if birthdays.isEmpty {
-                    return ChatListAddBirthdayItem(initialSize, stableId: entry.stableId, context: arguments.context)
-                } else {
-                    return ChatListBirthdayItem(initialSize, stableId: entry.stableId, birthdays: birthdays, context: arguments.context)
-                }
-            case let .grace(canClose):
-                return ChatListGraceRowItem(initialSize, stableId: entry.stableId, context: arguments.context, canClose: canClose)
-            case let .loading(filter):
-                return ChatListLoadingRowItem(initialSize, stableId: entry.stableId, filter: filter, context: arguments.context)
-            case .space:
-                return ChatListSpaceItem(initialSize, stableId: entry.stableId, getState: arguments.getState, getDeltaProgress: arguments.getDeltaProgress, getInterfaceState: arguments.getStoryInterfaceState, getNavigationHeight: arguments.getNavigationHeight) 
-            case let .custom(action):
-                return ChatListTextActionRowItem(initialSize, stableId: entry.stableId, context: arguments.context, title: action.text, info: action.info, icon: action.icon, canDismiss: action.canDismiss, action: action.action, dismiss: action.dismiss)
-            case let .auction(info):
-                return ChatListAuctionInfoItem(initialSize, stableId: entry.stableId, context: arguments.context, info: info)
-            case let .htmlDemo(_, id):
-                return HTMLDemoChatListRowItem(initialSize, context: arguments.context, stableId: entry.stableId, chat: HTMLDemoCatalog.chat(id)!)
-            }
+    case let .group(_, item, animated, hideStatus, appearMode, hideContent, storyState):
+        var messages:[Message] = []
+        if let message = item.topMessage {
+            messages.append(message._asMessage())
         }
-        
-        
-        let (deleted,inserted,updated) = proccessEntries(from, right: to, { entry -> TableRowItem in
-            let item = makeItem(entry)
-            if type(of: item) == ChatListRowItem.self {
-                item.premeasuredWidth = initialSize.width
-            }
-            return item
-        })
-        
-        let animated = animated
-        let nState = scrollState ?? (animated ? .none(nil) : .saveVisible(.lower, false))
-        
-      
-        let transition = TableUpdateTransition(deleted: deleted, inserted: inserted, updated:updated, animated: animated, state: nState, grouping: !animated || scrollState != nil, animateVisibleOnly: false, groupInOne: false)
-        subscriber.putNext(transition)
-        subscriber.putCompletion()
-        return ActionDisposable {
+        return ChatListRowItem(initialSize, context: arguments.context, stableId: entry.entry.stableId, pinnedType: .none, groupId: item.id, groupItems: item.items, messages: messages, unreadCount: item.unreadCount, animateGroup: animated, hideStatus: hideStatus, appearMode: appearMode, hideContent: hideContent, getHideProgress: arguments.getHideProgress, openStory: arguments.openStory, storyState: storyState, layoutPreferences: layoutPreferences)
+    case let .empty(filter, mode, state, peer, hideContent):
+        return ChatListEmptyRowItem(initialSize, stableId: entry.stableId, filter: filter, mode: mode, peer: peer?.peer, layoutState: state, hideContent: hideContent, context: arguments.context, openFilterSettings: arguments.openFilterSettings, createTopic: arguments.createTopic, switchOffForum: arguments.switchOffForum)
+    case .systemDeprecated:
+        return ChatListSystemDeprecatedItem(initialSize, stableId: entry.stableId, hideAction: arguments.hideDeprecatedSystem)
+    case let .sharedFolderUpdated(updates):
+        return ChatListFolderUpdatedRowItem(initialSize, stableId: entry.stableId, updates: updates, action: {
+            arguments.applySharedFolderUpdates(updates)
+        }, hide: arguments.hideSharedFolderUpdates)
+    case let .suspicious(session):
+        return SuspiciousAuthRowItem(initialSize, stableId: entry.stableId, context: arguments.context, session: session, accept: arguments.acceptSession, revoke: arguments.revokeSession)
+    case let .birthdays(birthdays):
+        if birthdays.isEmpty {
+            return ChatListAddBirthdayItem(initialSize, stableId: entry.stableId, context: arguments.context)
+        } else {
+            return ChatListBirthdayItem(initialSize, stableId: entry.stableId, birthdays: birthdays, context: arguments.context)
         }
+    case let .grace(canClose):
+        return ChatListGraceRowItem(initialSize, stableId: entry.stableId, context: arguments.context, canClose: canClose)
+    case let .loading(filter):
+        return ChatListLoadingRowItem(initialSize, stableId: entry.stableId, filter: filter, context: arguments.context)
+    case .space:
+        return ChatListRow(initialSize, stableId: entry.stableId)
+    case let .custom(action):
+        if let suggestion = action as? UICustomLinkAction {
+            return ChatListTextActionRowItem(initialSize, stableId: entry.stableId, context: arguments.context, suggestion: suggestion)
+        }
+        return ChatListTextActionRowItem(initialSize, stableId: entry.stableId, context: arguments.context, title: action.text, info: action.info, icon: action.icon, canDismiss: action.canDismiss, action: action.action, dismiss: action.dismiss)
+    case let .auction(info):
+        return ChatListAuctionInfoItem(initialSize, stableId: entry.stableId, context: arguments.context, info: info)
+    case let .aiAssistant(item):
+        return AIAssistantChatListRowItem(initialSize, context: arguments.context, stableId: entry.stableId, item: item)
+    case let .aiChat(item, appearMode, hideContent):
+        return AIChatListRowItem(initialSize, context: arguments.context, stableId: entry.stableId, item: item, appearMode: appearMode, hideContent: hideContent)
+    case let .htmlDemo(_, id):
+        return HTMLDemoChatListRowItem(initialSize, context: arguments.context, stableId: entry.stableId, chat: HTMLDemoCatalog.chat(id)!)
     }
 }
-
-
 
 struct ChatListStateProjection: Equatable {
     struct Filter: Equatable {
@@ -720,12 +746,6 @@ public struct FilterData : Equatable {
 }
 
 
-private struct ChatListRenderedTransition {
-    let transition: TableUpdateTransition
-    let list: EngineChatList
-    let filterData: FilterData
-}
-
 public class ChatListController<Context: AccountContextProtocol> : PeersListController<Context>, ChatListControllerKind {
     
     private let folderUpdatesDisposable = MetaDisposable()
@@ -739,18 +759,15 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     }
 
     public func updateFilter(_ f:(FilterData)->FilterData) {
-        
+
         let previousData = stateValue.with { $0.filterData }
         let data = f(previousData)
         guard data != previousData else { return }
-        
-        if !context.isPremium {
-            if let index = data.tabs.firstIndex(of: data.filter) {
-                if index > context.premiumLimits.dialog_filters_limit_default {
-                    FeatureNavigationHooks.shared.showPremiumLimit(context, .folders)
-                    return
-                }
-            }
+        let selectsAnotherFolder = ChatListUIHooks.shared.chatListFilterId(previousData.filter) != ChatListUIHooks.shared.chatListFilterId(data.filter)
+
+        if !ChatListAgentsFolder.isAgents(data.filter), chatListFolderSelectionIsLocked(data, selectsAnotherFolder: selectsAnotherFolder, isPremium: context.isPremium, freeLimit: context.premiumLimits.dialog_filters_limit_default) {
+            AppActions.perform(.featureShowPremiumLimit, context, (.folders, nil))
+            return
         }
         
         var changedFolder = false
@@ -769,8 +786,12 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         if changedFolder {
             RegramChatListPolicy.recordSelectedFolderId(data.filter == .allChats ? -1 : data.filter.id, accountId: context.peerId.toInt64())
             self.removeRevealStateIfNeeded(nil)
-            self.genericView.tableView.scroll(to: .up(true))
-            self.folderUpdatesDisposable.set(context.engine.peers.pollChatFolderUpdates(folderId: ChatListUIHooks.shared.chatListFilterId(data.filter)).start())
+            loomRows?.scrollToTop()
+            if ChatListAgentsFolder.isAgents(data.filter) {
+                self.folderUpdatesDisposable.set(nil)
+            } else {
+                self.folderUpdatesDisposable.set(context.engine.peers.pollChatFolderUpdates(folderId: ChatListUIHooks.shared.chatListFilterId(data.filter)).start())
+            }
             self.genericView.searchView.change(state: .None,  true)
         }
 
@@ -780,10 +801,12 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     }
     
     private let previousChatList:Atomic<EngineChatList?> = Atomic(value: nil)
+    private let loomPreparedList: Atomic<EngineChatList?> = Atomic(value: nil)
+    private let loomShownList: Atomic<EngineChatList?> = Atomic(value: nil)
+    private let loomPreparedFilterData = Atomic<FilterData?>(value: nil)
     private let displayedFilterData = Atomic<FilterData?>(value: nil)
     private let first = Atomic(value:true)
     private let animated = Atomic(value: false)
-    private let removePeerIdGroupDisposable = MetaDisposable()
     private let downloadsDisposable = MetaDisposable()
     private let removalUndoDisposable = MetaDisposable()
     private let disposable = MetaDisposable()
@@ -799,16 +822,18 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     private var didSuggestAutoarchive: Bool = false
     
     private var regramPreviewCoordinator: RegramChatListPreviewCoordinator?
-    private var regramAppliedLayout: RegramChatListLayoutPreferences?
     private var preloadStorySubscriptionsDisposable: Disposable?
     private var preloadStoryResourceDisposables: [MediaId: Disposable] = [:]
     private let visibleStoryRefreshEvents = ValuePipe<Void>()
     private let visibleStoryRefreshDisposable = MetaDisposable()
+    private var lockdownMediaObserver: NSObjectProtocol?
 
     private let subContext: StarsSubscriptionsContext?
 
     
     private let filterDisposable = MetaDisposable()
+    private(set) var loomRows: ChatListLoomBody?
+    private var makeLoomItem: ((AppearanceWrapperEntry<UIChatListEntry>) -> ChatListRow)?
     
 
     
@@ -819,6 +844,9 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     
     public override func viewDidLoad() {
         super.viewDidLoad()
+        #if DEBUG
+        NotificationCenter.default.post(name: Notification.Name("LaunchTimeline.mark"), object: "chatList.viewDidLoad")
+        #endif
         
         let initialSize = self.atomicSize
         let context = self.context
@@ -826,14 +854,17 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         let regramPreviewCoordinator = RegramChatListPreviewCoordinator(account: context.account, accountId: context.peerId.toInt64(), queue: transitionQueue)
         self.regramPreviewCoordinator = regramPreviewCoordinator
         let reSievePreview = RegramAdChatListPreview(account: context.account, accountPeerId: context.peerId, queue: transitionQueue)
+        let previousChatList = self.previousChatList
+        let loomPreparedList = self.loomPreparedList
+        let loomPreparedFilterData = self.loomPreparedFilterData
         let first = Atomic<(hasEarlier: Bool, hasLater: Bool)>(value: (hasEarlier: false, hasLater: false))
         let scrollUp:Atomic<Bool> = self.first
         let groupId = self.mode.groupId
         let mode = self.mode
-        let previousEntries:Atomic<[AppearanceWrapperEntry<UIChatListEntry>]?> = Atomic(value: nil)
         let animated: Atomic<Bool> = self.animated
         let animateGroupNextTransition = self.animateGroupNextTransition
         var scroll:TableScrollState? = nil
+        var appliedLoomTopRequest: ChatListIndexRequest?
         
         let preferHighQualityStories: Signal<Bool, NoError> = combineLatest(
             context.sharedContext.baseApplicationSettings
@@ -852,14 +883,23 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         |> distinctUntilChanged
 
         
-        self.preloadStorySubscriptionsDisposable = chatListVisibleStoryResources(visibility: self.viewOnStage, hidden: regramPreferenceChanges(accountId: context.peerId.toInt64())
+        lockdownMediaObserver = NotificationCenter.default.addObserver(forName: LockdownContentPolicy.lockdownChanged, object: nil, queue: .main) { [weak self] _ in
+            if let self, LockdownContentPolicy.restrictsAutomaticMedia(scope: .extended) {
+                for disposable in self.preloadStoryResourceDisposables.values {
+                    disposable.dispose()
+                }
+                self.preloadStoryResourceDisposables.removeAll()
+            }
+        }
+        self.preloadStorySubscriptionsDisposable = (chatListVisibleStoryResources(visibility: self.viewOnStage, hidden: regramPreferenceChanges(accountId: context.peerId.toInt64())
                    |> map { $0["hideStories"].bool || $0["features.hideTopStories"].bool }
                    |> distinctUntilChanged, empty: [EngineMedia.Id: StoryPreloadInfo](), load: {
                        context.engine.messages.preloadStorySubscriptions(isHidden: groupId == .archive, preferHighQuality: preferHighQualityStories)
-                   }).start(next: { [weak self] resources in
+                   }) |> deliverOnMainQueue).start(next: { [weak self] resources in
                        guard let `self` = self else {
                            return
                        }
+                       guard !LockdownContentPolicy.restrictsAutomaticMedia(scope: .extended) else { return }
                        
                        var validIds: [MediaId] = []
                        for (_, info) in resources.sorted(by: { $0.value.priority < $1.value.priority }) {
@@ -885,13 +925,8 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
 
         visibleStoryRefreshDisposable.set(chatListSettledScrollUpdates(visibleStoryRefreshEvents.signal(), visibility: self.viewOnStage).start(next: { [weak self] in
             guard let self else { return }
-            var peerIds: [PeerId] = []
-            self.genericView.tableView.enumerateVisibleItems(with: { item in
-                if let item = item as? ChatListRowItem, let peer = item.peer as? TelegramUser, !item.isContact {
-                    peerIds.append(peer.id)
-                }
-                return true
-            })
+            guard !RegramPreferences.shared.settings(accountId: self.context.peerId.toInt64())["hideStories"].bool else { return }
+            let peerIds = self.loomRows?.visibleNonContactUserPeerIds() ?? []
             if !peerIds.isEmpty {
                 self.context.account.viewTracker.refreshStoryStatsForPeerIds(peerIds: peerIds)
             }
@@ -900,10 +935,12 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
 
 
         let arguments = Arguments(context: context, openFilterSettings: { filter in
-            if case .filter = filter {
-                context.bindings.rootNavigation().push(ChatListUIHooks.shared.makeChatListFilterController(context, filter))
-            } else {
-                context.bindings.rootNavigation().push(ChatListUIHooks.shared.makeChatListFiltersListController(context))
+            if case .filter = filter, !ChatListAgentsFolder.isAgents(filter) {
+                if let controller = AppActions.perform(.chatListMakeFilterController, context, filter) ?? nil {
+                    context.bindings.rootNavigation().push(controller)
+                }
+            } else if let controller = AppActions.perform(.chatListMakeFiltersListController, context, ()) {
+                context.bindings.rootNavigation().push(controller)
             }
         }, createTopic: {
             switch mode {
@@ -915,7 +952,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         }, switchOffForum: {
             switch mode {
             case let .forum(peerId, _, _):
-                _ = context.engine.peers.setChannelForumMode(id: peerId, isForum: false, displayForumAsTabs: true, displayForumAsSidebar: false).start()
+                _ = context.engine.peers.setChannelForumMode(id: peerId, isForum: false, displayForumAsTabs: true).start()
             default:
                 break
             }
@@ -927,7 +964,9 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             }).start()
         }, applySharedFolderUpdates: { [weak self] updates in
             if let filter = self?.filterValue.filter {
-                showModal(with: ChatListUIHooks.shared.makeSharedFolderClosureController(context, .joinChats(updates: updates, content: updates.chatFolderLinkContents, filter: filter)), for: context.window)
+                if let controller = AppActions.perform(.chatListMakeSharedFolderClosureController, context, .joinChats(updates: updates, content: updates.chatFolderLinkContents, filter: filter)) ?? nil {
+                    showModal(with: controller, for: context.window)
+                }
             }
         }, hideSharedFolderUpdates: { [weak self] in
             if let filter = self?.filterValue.filter {
@@ -935,41 +974,108 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             }
         }, openStory: { initialId, singlePeer, isHidden in
             ChatUIHooks.shared.showStories(context, isHidden, initialId, singlePeer)
-        }, getStoryInterfaceState: { [weak self] in
-            guard let `self` = self else {
-                return .empty
-            }
-            return self.getStoryInterfaceState()
-        }, getNavigationHeight: { [weak self] in
-            guard let `self` = self else {
-                return 0
-            }
-            return self.genericView.navigationHeight
-        }, revealStoriesState: { [weak self] in
-            self?.revealStoriesState()
-        }, getState: { [weak self] in
-            guard let state = self?.state else {
-                return .initialize(self?.isContacts ?? false)
-            }
-            return state
-        }, getDeltaProgress: { [weak self] in
-            return self?.getDeltaProgress()
         }, acceptSession: { session in
-            showModalText(for: context.window, text: strings().newSessionReviewAcceptText, title: strings().newSessionReviewAcceptTitle, callback: { _ in
-                if let controller = FeatureNavigationHooks.shared.makeRecentSessionsController(context) {
-                    context.bindings.rootNavigation().push(controller)
-                }
+            showModalText(for: context.window, text: L.newSessionReview.acceptText, title: L.newSessionReview.acceptTitle, callback: { _ in
+                LoomScreens.open("settings.sessions", context: context, presentation: .push)
             })
             _ = context.engine.privacy.confirmNewSessionReview(id: session.id).start()
         }, revokeSession: { session in
             _ = context.engine.privacy.terminateAnotherSession(id: session.id).start()
-            showModal(with: SuspiciousRevokeModal(context: context, session: session), for: context.window)
-        }, goBack: { [weak self] in
-            self?.navigationController?.back()
+            LoomScreens.open("passkeys.suspiciousrevoke", context: context, state: ["location": .string(session.location), "device": .string(session.device)], presentation: .modal)
         })
+
+        let regramRestingNearTop = Atomic(value: true)
+        let regramLatestPreviews = Atomic<[UIChatListEntryId: [Message]]>(value: [:])
+        let loomRows = ChatListLoomBody(context: context, groupId: groupId, savedMessages: mode.isSavedMessages)
+        let makeLoomItem: (AppearanceWrapperEntry<UIChatListEntry>) -> ChatListRow = { entry in
+            makeChatListEntryItem(entry, arguments: arguments, initialSize: initialSize.with { $0 }, groupId: groupId, listMode: mode, regramPreviews: regramLatestPreviews.with { $0 })
+        }
+        self.loomRows = loomRows
+        self.makeLoomItem = makeLoomItem
+        if let loomRows {
+            loomRows.makeItem = makeLoomItem
+            genericView.listOverlay = loomRows.view
+            loomRows.screen.loomView?.allowsRevealDirection = { [weak self] direction in
+                guard let self, self.context.layout != .minimisize else { return false }
+                guard RegramChatListPolicy.swipeAction(settings: RegramPreferences.shared.settings(accountId: self.context.peerId.toInt64())).allowsQuickActions else { return false }
+                return direction < 0 || self.mode.isPlain && self.mode.groupId != .archive && !self.mode.isForum
+            }
+            genericView.forwardLoomListScroll = { [weak loomRows] event in
+                guard let view = loomRows?.screen.loomView, let scroll = view.firstScroll() else { return false }
+                view.scrollWheel(with: event, scrolling: scroll)
+                return true
+            }
+            loomRows.onOpen = { [weak self] key in
+                self?.openLoomRow(key)
+            }
+            moveListSelection = { [weak self] direction, wraps in
+                self?.moveLoomSelection(direction, wraps: wraps) ?? false
+            }
+            loomRows.onMenu = { [weak self] key, event in
+                self?.showLoomRowMenu(key, event: event)
+            }
+            loomRows.onReorder = { [weak self, weak loomRows] moved, reference, down in
+                guard let self, let loomRows else {
+                    return
+                }
+                if case let .forum(peerId, _, _) = self.mode {
+                    let threadIds = loomRows.pinnedKeys.compactMap { key -> Int64? in
+                        guard let entry = loomRows.pinnedEntry(for: key),
+                              case let .chat(item, _, _, _, _, _, _, _, _, _, _, _) = entry,
+                              item.threadData != nil, case let .forum(id) = item.id else { return nil }
+                        return id
+                    }
+                    _ = self.first.swap(true)
+                    self.reorderDisposable.set(self.context.engine.peers.setForumChannelPinnedTopics(id: peerId, threadIds: threadIds).start())
+                    return
+                }
+                guard let movedEntry = loomRows.pinnedEntry(for: moved) else { return }
+                let movedId = PinnedItemId.peer(movedEntry.index.messageIndex.id.peerId)
+                let referenceId = reference.flatMap { loomRows.pinnedEntry(for: $0) }.map { PinnedItemId.peer($0.index.messageIndex.id.peerId) }
+                self.reorderPinned(movedId, reference: referenceId, down: down)
+            }
+            loomRows.onAutohide = { [weak self] autohide, hidden in
+                self?.updateHiddenItemsState { current in
+                    var current = current
+                    if autohide.archive {
+                        current.archive = .hidden(hidden)
+                    } else {
+                        current.generalTopic = .hidden(hidden)
+                    }
+                    return current
+                }
+            }
+            loomRows.onDrop = { [weak self] key, files, pasteboard in
+                self?.dropOnLoomRow(key, files: files, pasteboard: pasteboard)
+            }
+            loomRows.onScrollEvent = { [weak self] event in
+                return self?.processScroll(event) ?? false
+            }
+            loomRows.onScrolled = { [weak self] in
+                self?.processScroll()
+            }
+            loomRows.onVisibleScroll = { [weak self] atTop in
+                let event = NSApp.currentEvent
+                let isTracking = event?.type == .scrollWheel && (event?.phase == .changed || event?.momentumPhase == .changed)
+                _ = regramRestingNearTop.swap(!isTracking && atTop)
+                self?.visibleStoryRefreshEvents.putNext(())
+            }
+            loomRows.onScrolledAway = { [weak self] away in
+                self?.genericView.scrolledAway = away
+            }
+            loomRows.onLiveScrollEnd = { [weak self] in
+                self?.storyRevealDidEndLiveScroll()
+            }
+            genericView.onListInsets = { [weak loomRows] top, bottom, animated in
+                loomRows?.setSpace(height: top, animated: animated)
+                loomRows?.setBottomInset(bottom)
+            }
+            self.storyRevealBody = loomRows
+            genericView.updateScrollerInset(animated: false)
+        }
         
         let previousLocation: Atomic<ChatLocation?> = Atomic(value: nil)
-        globalPeerDisposable.set(context.globalPeerHandler.get().start(next: { [weak self] location in
+        globalPeerDisposable.set((context.globalPeerHandler.get() |> deliverOnMainQueue).start(next: { [weak self] location in
             if previousLocation.swap(location) != location {
                 self?.removeRevealStateIfNeeded(nil)
             }
@@ -984,12 +1090,32 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         }))
 
         
-        let chatHistoryView: Signal<(ChatListViewUpdate, FilterData, Bool, ChatFolderUpdates?), NoError> = filterSignal |> distinctUntilChanged(isEqual: { lhs, rhs in
+        let hiddenChats = HiddenChatsContext.context(for: context.account)
+        let chatHistoryView: Signal<(ChatListViewUpdate, FilterData, Bool, ChatFolderUpdates?), NoError> = combineLatest(filterSignal |> distinctUntilChanged(isEqual: { lhs, rhs in
             return lhs.filter == rhs.filter && lhs.request == rhs.request
-        }) |> mapToSignal { data in
+        }), hiddenChats.visibility) |> mapToSignal { data, visibility in
             
-            let signal = combineLatest(context.engine.peers.subscribedChatFolderUpdates(folderId: ChatListUIHooks.shared.chatListFilterId(data.filter)), chatListViewForLocation(chatListLocation: mode.location, location: data.request, filter: data.filter, account: context.account))
-            return  signal |> map { updates, view in
+            let baseFilter: ChatListFilter? = ChatListAgentsFolder.isAgents(data.filter) ? .allChats : data.filter
+            let filtersHiddenChats: Bool
+            switch mode.location {
+            case .chatList, .savedMessagesChats:
+                filtersHiddenChats = true
+            default:
+                filtersHiddenChats = false
+            }
+            let archiveState: Signal<HiddenChatsArchiveState, NoError> = filtersHiddenChats && mode.groupId == .root ? hiddenChats.archivedHiddenState(visibility) : .single(.unaffected)
+            let updates: Signal<ChatFolderUpdates?, NoError>
+            if case let .filter(folderId, _, _, folder) = data.filter, folder.isShared {
+                updates = (.single(nil) |> then(context.engine.peers.subscribedChatFolderUpdates(folderId: folderId))) |> distinctUntilChanged
+            } else {
+                updates = .single(nil)
+            }
+            let signal = combineLatest(archiveState, updates, chatListViewForLocation(chatListLocation: mode.location, location: data.request, filter: filtersHiddenChats ? visibility.apply(to: baseFilter) : baseFilter, account: context.account))
+            return  signal |> map { archiveState, updates, view in
+                var view = view
+                if filtersHiddenChats {
+                    view.list = visibility.apply(to: view.list, archive: archiveState)
+                }
                 return (view, data, false, updates)
             }
         }
@@ -1000,7 +1126,9 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         let storyState: Signal<EngineStorySubscriptions?, NoError>
         if self.mode.groupId == .root {
             storyState = regramPreferenceChanges(accountId: context.peerId.toInt64()) |> map { $0["hideStories"].bool } |> distinctUntilChanged |> mapToSignal { hidden in
-                hidden ? .single(nil) : context.engine.messages.storySubscriptions(isHidden: true) |> map(Optional.init)
+                hidden ? .single(nil) : combineLatest(context.engine.messages.storySubscriptions(isHidden: true), HiddenChatsContext.context(for: context.account).visibility) |> map { stories, visibility in
+                    return Optional(visibility.apply(to: stories))
+                }
             }
         } else {
             storyState = .single(nil)
@@ -1011,10 +1139,16 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         let previousLayout: Atomic<SplitViewState> = Atomic(value: context.layout)
                 
         
-        let suggestions = combineLatest(context.engine.notices.getServerProvidedSuggestions(), ChatListUIHooks.shared.crashReportCard(context))
-        let birthdays: Signal<[UIChatListBirthday], NoError> = combineLatest(context.engine.notices.getServerDismissedSuggestions(), context.account.stateManager.contactBirthdays) |> map { dismissed, list in
+        let aiChats: Signal<[ChatListAIChatItem], NoError>
+        if case .plain = self.mode {
+            aiChats = AppActions.perform(.chatListAIChats, context, ()) ?? .single([])
+        } else {
+            aiChats = .single([])
+        }
+        let suggestions = combineLatest(context.engine.notices.getServerProvidedSuggestions(), AppActions.perform(.chatListCrashReportCard, context, ()) ?? .single(nil), AppActions.perform(.chatListAIAssistant, context, ()) ?? .single(nil), aiChats)
+        let birthdays: Signal<[UIChatListBirthday], NoError> = combineLatest(context.engine.notices.getServerDismissedSuggestions(), context.account.stateManager.contactBirthdays, HiddenChatsContext.context(for: context.account).visibility) |> map { dismissed, list, visibility in
             return (list.filter {
-                $0.value.isToday
+                $0.value.isToday && visibility.isVisible($0.key)
             }, dismissed)
         } |> mapToSignal { values, dismissed in
             return context.account.postbox.transaction { transaction in
@@ -1046,9 +1180,9 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         
         
         
-        let regramRestingNearTop = Atomic(value: true)
         let regramRefreshRevision = Atomic<Int64>(value: 0)
         let regramFilterRevision = Atomic<Int64>(value: 0)
+        let regramPreviousEntryIds = Atomic<Set<UIChatListEntryId>>(value: [])
         let regramFilterChanges = regramContentPreferenceChanges(accountId: context.peerId.toInt64()) |> map { _ -> Int64 in regramFilterRevision.modify { $0 &+ 1 } }
         let regramArchiveGroup: Signal<EngineChatList.GroupItem?, NoError> = combineLatest(regramPreferenceChanges(accountId: context.peerId.toInt64()), filterSignal) |> map { settings, filter in
             return settings["features.showArchiveInFolders"].bool && !settings["features.hideSavedAndArchivedMessagesInList"].bool && filter.filter != .allChats
@@ -1061,15 +1195,19 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             return appearance
         }
         let regramAppearance = combineLatest(keywordAppearance, reSievePreview.changes) |> map { appearance, _ in appearance }
+        let storyAndArchive = combineLatest(storyState, regramArchiveGroup)
         let selectionState = self.stateValue
-        let list:Signal<ChatListRenderedTransition, NoError> = combineLatest(queue: transitionQueue, chatHistoryView, regramAppearance, stateUpdater |> map(ChatListStateProjection.init) |> distinctUntilChanged, appNotificationSettings(accountManager: context.sharedContext.accountManager), additionalSettings(accountManager: context.sharedContext.accountManager), storyState, suspiciousSession, suggestions, birthdays, myBirthday, subState, appConfiguration, context.giftAuctionsManager.state, PendingChatRemovals.get(context).hiddenPeerIds, regramArchiveGroup) |> filter { value in
+        let loomPreparation = loomRows?.preparation
+        let list: Signal<Void, NoError> = combineLatest(queue: transitionQueue, chatHistoryView, regramAppearance, stateUpdater |> map(ChatListStateProjection.init) |> distinctUntilChanged, appNotificationSettings(accountManager: context.sharedContext.accountManager), additionalSettings(accountManager: context.sharedContext.accountManager), storyAndArchive, suspiciousSession, suggestions, birthdays, myBirthday, subState, appConfiguration, context.giftAuctionsManager.state, PendingChatRemovals.get(context).hiddenPeerIds) |> filter { value in
             let filterData = value.0.1
             return selectionState.with { $0.filterData.filter == filterData.filter && $0.filterData.request == filterData.request }
-        } |> mapToQueue { value, appearance, state, inAppSettings, additionalSettings, storyState, suspiciousSession, suggestionsAndCrashReport, birthdays, myBirthday, missingBalanceState, appConfiguration, activeAuctions, pendingRemovals, regramArchiveGroup -> Signal<ChatListRenderedTransition, NoError> in
-            let (suggestions, crashReportCard) = suggestionsAndCrashReport
+        } |> mapToQueue { [weak loomPreparation] value, appearance, state, inAppSettings, additionalSettings, storyAndArchiveValue, suspiciousSession, suggestionsAndCrashReport, birthdays, myBirthday, missingBalanceState, appConfiguration, activeAuctions, pendingRemovals -> Signal<Void, NoError> in
+            let (storyState, regramArchiveGroup) = storyAndArchiveValue
+            let (suggestions, crashReportCard, aiAssistant, aiChats) = suggestionsAndCrashReport
                                 
             let filterData = value.1
-            let rowFolders = FilterData(filter: .allChats, tabs: state.filterData.tabs, sidebar: false, showTags: state.filterData.showTags, request: .Initial(100, nil), badges: .init(total: 0, filters: []), requestTimestamp: 0, isTop: true)
+            guard filterData.filter == state.filterData.filter else { return .complete() }
+            let rowFolders = FilterData(filter: .allChats, tabs: state.filterData.tabs.filter { !ChatListAgentsFolder.isAgents($0) }, sidebar: false, showTags: state.filterData.showTags, request: .Initial(50, nil), badges: .init(total: 0, filters: []), requestTimestamp: 0, isTop: true)
             let folderUpdates = value.3
             let update = value.0
             let removeNextAnimation = update.removeNextAnimation
@@ -1083,8 +1221,10 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             }
             
 
+            _ = previousChatList.swap(update.list)
+            let showsOnlyAgents = ChatListAgentsFolder.isAgents(filterData.filter)
             var prepare:[(EngineChatList.Item, UIChatAdditionalItem?)] = []
-            for value in update.list.items {
+            for value in update.list.items where !showsOnlyAgents {
                 prepare.append((value, nil))
             }
             
@@ -1129,22 +1269,56 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                 case let .chatList(peerId):
                     space = .init(peerId: peerId, category: .global)
                 }
-                return .chat(item.0, state.activities.activities[space] ?? [], item.1, filter: filterData.filter, generalStatus: generalStatus, selectedForum: state.selectedForum, appearMode: state.controllerAppear, hideContent: state.appear == .short, folders: rowFolders, communityCategories: update.communityCategories, canPreviewChat: additionalSettings.previewChats, regramRevision: regramRevision)
+                return .chat(item.0, state.activities.activities[space] ?? [], item.1, filter: filterData.filter, generalStatus: generalStatus, selectedForum: state.selectedForum, appearMode: state.controllerAppear, hideContent: state.appear == .short, folders: rowFolders, communityCategories: update.communityCategories, canPreviewChat: additionalSettings.previewChats, assistantReply: aiAssistant?.unreadPeers.contains(item.0.renderedPeer.peerId) ?? false)
             }
             
-            if let group = regramArchiveGroup, !prepare.isEmpty, !update.list.hasLater, state.mode == .plain, filterData.filter != .allChats, state.appear != .short, !regramSettings["features.hideSavedAndArchivedMessagesInList"].bool, !update.list.groupItems.contains(where: { $0.id == group.id }) {
+            if let group = regramArchiveGroup, !prepare.isEmpty, !update.list.hasLater, state.mode == .plain, filterData.filter != .allChats, !showsOnlyAgents, state.appear != .short, !regramSettings["features.hideSavedAndArchivedMessagesInList"].bool, !update.list.groupItems.contains(where: { $0.id == group.id }) {
                 mapped.append(.group(update.list.groupItems.count, visibleGroup(group), false, state.hiddenItems.archive, state.controllerAppear, state.appear == .short, storyState))
             }
-            if case .filter = filterData.filter, mapped.isEmpty {} else {
+            if case .filter = filterData.filter, mapped.isEmpty || showsOnlyAgents {} else {
                 if !update.list.hasLater, state.appear != .short {
                     let hideStatus: ItemHideStatus = hiddenItems.archive
                     for (i, group) in update.list.groupItems.reversed().enumerated() where !regramSettings["features.hideSavedAndArchivedMessagesInList"].bool {
                         mapped.append(.group(i, visibleGroup(group), animateGroupNextTransition.swap(nil) == group.id, hideStatus, state.controllerAppear, state.appear == .short, storyState))
                     }
                     if state.mode == .plain, state.filterData.filter == .allChats, !update.list.hasLater {
-                        if !regramSettings["features.hideSavedAndArchivedMessagesInList"].bool, update.list.groupItems.isEmpty, let storyState = storyState, !storyState.items.isEmpty {
+                        if !regramSettings["features.hideSavedAndArchivedMessagesInList"].bool, !regramSettings["hideStories"].bool, update.list.groupItems.isEmpty, let storyState = storyState, !storyState.items.isEmpty {
                             mapped.append(.group(0, .init(id: .archive, topMessage: nil, items: [], unreadCount: 0), animateGroupNextTransition.swap(nil) == .archive, hideStatus, state.controllerAppear, state.appear == .short, storyState))
                         }
+                    }
+                }
+            }
+            if let aiAssistant, aiAssistant.showsRow, state.mode == .plain, state.forumPeer == nil, state.filterData.filter == .allChats {
+                mapped.append(.aiAssistant(aiAssistant))
+            }
+            if !aiChats.isEmpty, state.mode == .plain, state.forumPeer == nil, ChatListAgentsFolder.showsAgents(in: state.filterData.filter) {
+                var lowerBound: ChatListIndex?
+                var upperBound: ChatListIndex?
+                var inWindow = true
+                if update.list.hasEarlier || update.list.hasLater {
+                    let indices: [ChatListIndex] = update.list.items.compactMap { item in
+                        if case let .chatList(index) = item.index {
+                            return index
+                        }
+                        return nil
+                    }
+                    if indices.isEmpty {
+                        inWindow = false
+                    } else {
+                        lowerBound = update.list.hasEarlier ? indices.min() : nil
+                        upperBound = update.list.hasLater ? indices.max() : nil
+                    }
+                }
+                if inWindow {
+                    for item in aiChats {
+                        let index = UIChatListEntry.aiChatIndex(item)
+                        if let lowerBound, index < lowerBound {
+                            continue
+                        }
+                        if let upperBound, upperBound < index {
+                            continue
+                        }
+                        mapped.append(.aiChat(item, appearMode: state.controllerAppear, hideContent: state.appear == .short))
                     }
                 }
             }
@@ -1163,7 +1337,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                     mapped.append(.loading(filterData.filter))
                 }
             } else {
-                if update.list.isLoading {
+                if update.list.isLoading, !showsOnlyAgents {
                     mapped.append(.loading(filterData.filter))
                 }
             }
@@ -1240,6 +1414,17 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                 additionItems.insert(.auction(auction), at: 0)
             }
             
+            let hiddenChatsVisibility = HiddenChatsContext.context(for: context.account).current
+            if mode.groupId == .root, case .chatList = mode.location, hiddenChatsVisibility.isPrivate {
+                additionItems = hiddenChatsVisibility.addHintDismissed ? [] : [.custom(UIHiddenChatsAddAction(account: context.account))]
+                mapped.removeAll(where: { entry in
+                    if case .empty = entry {
+                        return true
+                    }
+                    return false
+                })
+            }
+            
             if let first = additionItems.first {
                 mapped.append(first)
             }
@@ -1273,84 +1458,51 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             }
             
             
-            let previousList = previousEntries.swap(entries)
-            if regramSettings["features.keepNewChatsVisibleAtTop"].bool, regramRestingNearTop.with({ $0 }), let previousList, !previousList.isEmpty, !update.list.hasLater {
-                let oldIds = Set(previousList.map { $0.entry.stableId })
+            let oldIds = regramPreviousEntryIds.swap(Set(entries.map { $0.entry.stableId }))
+            if regramSettings["features.keepNewChatsVisibleAtTop"].bool, regramRestingNearTop.with({ $0 }), !oldIds.isEmpty, !update.list.hasLater {
                 let hasNewChat = mapped.contains { entry in
                     if case .chat = entry { return !oldIds.contains(entry.stableId) }
                     return false
                 }
                 if hasNewChat, case .none = scroll { scroll = .up(false) }
             }
-            return prepareEntries(from: previousList, to: entries, adIndex: nil, arguments: arguments, initialSize: initialSize.with { $0 }, animated: animated, scrollState: scroll, groupId: groupId, listMode: mode, regramPreviews: presentation.previews, layoutPreferences: RegramChatListLayoutPreferences(settings: regramSettings)) |> map { transition in
-                return ChatListRenderedTransition(transition: transition, list: update.list, filterData: filterData)
+            guard let loomPreparation else { return .complete() }
+            let scrollToTop: Bool?
+            if case let .up(animate)? = scroll {
+                scrollToTop = animate
+            } else if case let .up(animate)? = update.scroll,
+                      !update.list.hasLater, !update.list.isLoading,
+                      appliedLoomTopRequest != filterData.request {
+                appliedLoomTopRequest = filterData.request
+                scrollToTop = animate
+            } else {
+                scrollToTop = nil
             }
+            if update.scroll == nil { appliedLoomTopRequest = nil }
+            _ = regramLatestPreviews.swap(presentation.previews)
+            loomPreparation.prepare(entries.reversed(), width: initialSize.with { $0 }.width, animated: animated, scrollToTop: scrollToTop, regramRevision: regramRevision, regramPreviews: presentation.previews, makeItem: makeLoomItem)
+            _ = loomPreparedList.swap(update.list)
+            _ = loomPreparedFilterData.swap(filterData)
+            return .single(Void())
         }
         
         
         
-        let appliedTransition = list |> deliverOnMainQueue |> mapToQueue { [weak self] result -> Signal<Void, NoError> in
-            self?.enqueueTransition(result)
-            return .complete()
-        }
-        
-        disposable.set(appliedTransition.start())
+        disposable.set((list |> deliverOnMainQueue).start(next: { [weak self] in
+            self?.applyPreparedRows()
+        }))
       
         
         
-        var pinnedCount: Int = 0
-        self.genericView.tableView.enumerateItems { item -> Bool in
-            guard let item = item as? ChatListRowItem, item.isFixedItem else {return false}
-            if item.canResortPinned {
-                pinnedCount += 1
-            }
-            return item.isFixedItem
-        }
-        
-        genericView.tableView.resortController = TableResortController(resortRange: NSMakeRange(0, pinnedCount), start: { row in
-            
-        }, resort: { row in
-            
-        }, complete: { [weak self] from, to in
-            self?.resortPinned(from, to)
-        })
-        
-        
-        genericView.tableView.addScroll(listener: TableScrollListener(dispatchWhenVisibleRangeUpdated: false, { [weak self] scroll in
-            guard let `self` = self else {
-                return
-            }
-            self.removeRevealStateIfNeeded(nil)
-        }))
-        
-        
-        genericView.tableView.addScroll(listener: TableScrollListener(dispatchWhenVisibleRangeUpdated: true, { [weak self] _ in
-            self?.visibleStoryRefreshEvents.putNext(())
-        }))
-        
-        genericView.tableView.set(stickClass: ChatListRevealItem.self, handler: { _ in
-            
-        })
-        
-        genericView.tableView.emptyChecker = { items in
-            return !items.contains(where: { !($0 is ChatListEmptyRowItem) })
-        }
-
-        genericView.tableView.setScrollHandler({ [weak self] scroll in
-            if let self {
-                let event = NSApp.currentEvent
-                let isTracking = event?.type == .scrollWheel && (event?.phase == .changed || event?.momentumPhase == .changed)
-                _ = regramRestingNearTop.swap(!isTracking && self.genericView.tableView.documentOffset.y >= 0 && self.genericView.tableView.documentOffset.y <= self.genericView.navigationHeight + 1)
-            }
-            
+        let requestMoreIn: (ScrollDirection, EngineChatList?) -> Void = { [weak self] direction, view in
             self?.removeRevealStateIfNeeded(nil)
 
-            if let strongSelf = self, let view = strongSelf.paginationView() {
+            if let strongSelf = self, let view = strongSelf.paginationView(fallback: view) {
                 var messageIndex:EngineChatList.Item.Index?
                 
                 let isTop: Bool
                 
-                switch scroll.direction {
+                switch direction {
                 case .bottom:
                     if view.hasEarlier {
                         messageIndex = view.items.first?.index
@@ -1387,7 +1539,13 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                 }
             }
             
-        })
+        }
+        loomRows?.loadBlockedUntil = { [weak self] in
+            self?.state.map { $0.filterData.requestTimestamp + 0.5 }
+        }
+        loomRows?.onLoadMore = { [weak self] direction in
+            requestMoreIn(direction, self?.loomShownList.with { $0 } ?? previousChatList.with { $0 })
+        }
         
         let filterView = combineLatest(chatListFilterPreferences(engine: context.engine), regramPreferenceChanges(accountId: context.peerId.toInt64())) |> map { filters, settings -> ChatListFolders in
             let list = settings["allChatsHidden"].bool ? filters.list.filter { $0 != .allChats } : filters.list
@@ -1427,7 +1585,14 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             }))
         default:
             var first: Bool = true
-            filterDisposable.set(combineLatest(filterView, filterBadges).start(next: { [weak self] filters, badges in
+            let hasAgents: Signal<Bool, NoError>
+            if case .plain = mode {
+                hasAgents = (.single(false) |> then((AppActions.perform(.chatListAIChats, context, ()) ?? .single([])) |> map { !$0.isEmpty })) |> distinctUntilChanged |> deliverOnMainQueue
+            } else {
+                hasAgents = .single(false)
+            }
+            filterDisposable.set(combineLatest(filterView, filterBadges, hasAgents).start(next: { [weak self] filters, badges, hasAgents in
+                let tabs = ChatListAgentsFolder.tabs(filters.list, hasAgents: hasAgents && !filters.sidebar)
                 var startupId: Int32?
                 if first {
                     let accountId = context.peerId.toInt64()
@@ -1445,12 +1610,12 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                 }
                 self?.updateFilter( { current in
                     var current = current
-                    current = current.withUpdatedTabs(filters.list)
+                    current = current.withUpdatedTabs(tabs)
                         .withUpdatedSidebar(filters.sidebar)
                         .withUpdatedShowTags(filters.showTags)
-                    if first, let startupId, let startup = filters.list.first(where: { $0.id == (startupId == -1 ? 0 : startupId) }) {
+                    if first, let startupId, let startup = tabs.first(where: { ChatListUIHooks.shared.chatListFilterId($0) == (startupId == -1 ? 0 : startupId) }) {
                         current = current.withUpdatedFilter(startup)
-                    } else if !first, let updated = filters.list.first(where: { ChatListUIHooks.shared.chatListFilterId($0) == ChatListUIHooks.shared.chatListFilterId(current.filter) }) {
+                    } else if !first, let updated = tabs.first(where: { ChatListUIHooks.shared.chatListFilterId($0) == ChatListUIHooks.shared.chatListFilterId(current.filter) }) {
                         current = current.withUpdatedFilter(updated)
                     } else {
                         current = current.withUpdatedFilter(nil)
@@ -1475,8 +1640,8 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             }))
 
             let pendingRemovals = PendingChatRemovals.get(context)
-            removalUndoDisposable.set(pendingRemovals.toast.start(next: { [weak self] toast in
-                self?.genericView.updateRemovalUndo(toast, undo: { [weak pendingRemovals] in
+            removalUndoDisposable.set((pendingRemovals.toast |> deliverOnMainQueue).start(next: { [weak self, pendingRemovals] toast in
+                self?.genericView.updateRemovalUndo(toast, context: context, undo: { [weak pendingRemovals] in
                     pendingRemovals?.undo()
                 }, animated: true)
             }))
@@ -1530,100 +1695,123 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     }
     
     
-    private func paginationView() -> EngineChatList? {
+    private func paginationView(fallback: EngineChatList?) -> EngineChatList? {
         let selected = filterValue
         guard let displayed = displayedFilterData.with({ $0 }), displayed.filter == selected.filter, displayed.request == selected.request else {
             return nil
         }
-        return previousChatList.with { $0 }
+        return fallback ?? previousChatList.with { $0 }
     }
 
-    private func enqueueTransition(_ result: ChatListRenderedTransition) {
-        let transition = result.transition
-        _ = previousChatList.swap(result.list)
-        _ = displayedFilterData.swap(result.filterData)
-        let layout = (transition.updated + transition.inserted).compactMap { ($0.1 as? ChatListRowItem)?.regramLayoutPreferences }.first
-        let applied = self.genericView.tableView.merge(with: transition)
-        self.readyOnce()
-        if !applied {
+    private var listAtTop: Bool {
+        return loomRows?.isAtTop ?? true
+    }
+
+    public override func listContains(_ id: UIChatListEntryId) -> Bool {
+        return loomRows?.has(id) ?? false
+    }
+
+    public override func listChangeSelection(_ id: UIChatListEntryId?) {
+        loomRows?.select(id.map(ChatListLoomRows.key))
+    }
+
+    private func openLoomRow(_ key: String) {
+        guard let loomRows, let makeLoomItem, let item = loomRows.item(for: key, makeItem: makeLoomItem) else {
             return
         }
-        if let layout {
-            let remeasure = regramAppliedLayout.map { $0.compact != layout.compact || $0.messageLines != layout.messageLines } ?? false
-            regramAppliedLayout = layout
-            if remeasure {
-                let visible = genericView.tableView.visibleItems()
-                genericView.tableView.reloadHeight()
-                genericView.tableView.saveScrollState(visible)
-            }
+        guard selectionWillChange(row: -1, item: item, byClick: true) else {
+            return
         }
-        
-        self.afterTransaction(transition)
-                
-        switch self.mode {
-        case .folder:
-            if self.genericView.tableView.isEmpty {
-                self.navigationController?.close()
-            }
-        default:
-            break
+        let isNew = loomRows.selectedKey != key
+        if item is ChatListRowItem || item is ChatListAuctionInfoItem {
+            loomRows.select(key)
         }
-        
-        var first: ChatListRowItem?
-        self.genericView.tableView.enumerateItems { item -> Bool in
-            if let item = item as? ChatListRowItem, item.hideStatus != nil {
-                first = item
-            }
-            
-            return first == nil
+        selectionDidChange(row: -1, item: item, byClick: true, isNew: isNew)
+    }
+
+    private func moveLoomSelection(_ direction: Int, wraps: Bool) -> Bool {
+        guard let loomRows, let makeLoomItem else {
+            return false
         }
-        
-        
-        if let first = first, let hideStatus = first.hideStatus {
-            self.genericView.tableView.autohide = TableAutohide(item: first, hideUntilOverscroll: hideStatus.isHidden, hideHandler: { [weak self] hidden in
-                self?.updateHiddenItemsState { current in
-                    var current = current
-                    if first.isArchiveItem {
-                        current.archive = .hidden(hidden)
-                    } else {
-                        current.generalTopic = .hidden(hidden)
-                    }
-                    return current
-                }
+        let rows = loomRows.order.filter { loomRows.isChatRow($0) }
+        let selection = ChatListKeyboardSelection.move(
+            rows: rows, selected: loomRows.selectedKey, direction: direction, wraps: wraps,
+            in: loomRows.screen.loomView, topInset: genericView.navigationHeight
+        ) { key -> (item: ChatListRow, isNew: Bool)? in
+            guard let item = loomRows.item(for: key, makeItem: makeLoomItem), selectionWillChange(row: -1, item: item, byClick: false) else {
+                return nil
+            }
+            let isNew = loomRows.selectedKey != key
+            loomRows.select(key)
+            return (item, isNew)
+        }
+        if let selection {
+            selectionDidChange(row: -1, item: selection.item, byClick: false, isNew: selection.isNew)
+        }
+        return true
+    }
+
+    private let loomMenuDisposable = MetaDisposable()
+
+    private func dropOnLoomRow(_ key: String, files: [String], pasteboard: NSPasteboard.Name) {
+        guard let loomRows, let makeLoomItem, let item = loomRows.item(for: key, makeItem: makeLoomItem) as? ChatListRowItem else {
+            return
+        }
+        guard let peer = item.peer, peer.canSendMessage(false, threadData: item.mode.threadData), let chatLocation = item.chatLocation else {
+            return
+        }
+        let context = self.context
+        let board = NSPasteboard(name: pasteboard)
+        if let tiff = board.data(forType: .tiff) {
+            _ = (putToTemp(imageData: tiff) |> deliverOnMainQueue).start(next: { path in
+                ChatUIHooks.shared.navigateToChatWithFocus(context.bindings.rootNavigation(), context, chatLocation, nil, .files(list: [path], behavior: .automatic))
             })
         } else {
-            self.genericView.tableView.autohide = nil
-        }
-        
-        var pinnedRange: NSRange = NSMakeRange(NSNotFound, 0)
-        self.genericView.tableView.enumerateItems { item -> Bool in
-            guard let item = item as? ChatListRowItem else {return true}
-            switch item.pinnedType {
-            case .some, .last:
-                if pinnedRange.location == NSNotFound {
-                    pinnedRange.location = item.index
+            let list = files.filter { path in
+                if let size = fileSize(path) {
+                    return AppActions.perform(.featureFileSizeLimitExceed, context, size) ?? true
                 }
-                pinnedRange.length += 1
-            default:
-                break
+                return false
             }
-            return item.isFixedItem || item.groupId != .root
+            if !list.isEmpty {
+                ChatUIHooks.shared.navigateToChatWithFocus(context.bindings.rootNavigation(), context, chatLocation, nil, .files(list: list, behavior: .automatic))
+            }
         }
-        
-        self.genericView.tableView.resortController?.resortRange = pinnedRange
-        
-        
-        let needPreload = previousChatList.with  { $0?.hasLater == false }
-        var preloadItems:Set<ChatHistoryPreloadItem> = Set()
+    }
+
+    private func showLoomRowMenu(_ key: String, event: NSEvent?) {
+        guard let loomRows, let makeLoomItem, let item = loomRows.item(for: key, makeItem: makeLoomItem), let event = event ?? NSApp.currentEvent else {
+            return
+        }
+        let menus = (item as? ChatListBirthdayItem).map { Signal<[ContextMenuItem], NoError>.single($0.loomMenuItems()) } ?? item.menuItems(in: .zero)
+        loomMenuDisposable.set((menus |> deliverOnMainQueue |> take(1)).start(next: { [weak self, weak loomRows] items in
+            guard let self, let loomRows, let loomView = loomRows.screen.loomView else { return }
+            var options = LoomMenuOptions(event: event, anchor: loomView.popoverAnchor(id: key))
+            options.style = LoomMenuDocument.style(.current(presentation.colors))
+            ChatListRowLoomMenu.configureMedia(in: &options, for: items, context: self.context)
+            options.onShow = { [weak loomRows] in loomRows?.setContextMenuRow(key, visible: true) }
+            options.onClose = { [weak loomRows] in loomRows?.setContextMenuRow(key, visible: false) }
+            loomRows.rowMenu.present(items, in: loomView, options: options) { records in
+                _ = loomRows.screen.handle("rowMenuItems", [records])
+            }
+        }))
+    }
+
+    private func applyPreparedRows() {
+        guard let loomRows else {
+            self.readyOnce()
+            return
+        }
+        _ = loomShownList.swap(loomPreparedList.with { $0 })
+        _ = displayedFilterData.swap(loomPreparedFilterData.with { $0 })
+        loomRows.flush()
+        self.readyOnce()
+        let needPreload = previousChatList.with { $0?.hasLater == false }
+        var preloadItems: Set<ChatHistoryPreloadItem> = Set()
         if needPreload {
             switch mode {
             case .plain, .folder:
-                self.genericView.tableView.enumerateItems(with: { item -> Bool in
-                    guard let item = item as? ChatListRowItem, let index = item.chatListIndex else {return true}
-                    preloadItems.insert(.init(index: index, threadId: item.mode.threadId, isMuted: item.isMuted, hasUnread: item.hasUnread))
-                    return preloadItems.count < 30
-                })
-                break
+                preloadItems = Set(loomRows.preload)
             default:
                 break
             }
@@ -1632,87 +1820,55 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             context.account.viewTracker.chatListPreloadItems.set(.single(preloadItems) |> delay(0.2, queue: prepareQueue))
         }
     }
-    
-    private func resortPinned(_ from: Int, _ to: Int) {
-        let context = self.context
-        switch mode {
-        case let .forum(peerId, _, _):
-            var items:[Int64] = []
 
-            var offset: Int = 0
-                       
-            
-            self.genericView.tableView.enumerateItems { item -> Bool in
-                guard let item = item as? ChatListRowItem else {
-                    offset += 1
-                    return true
-                }
-                if item.isAd {
-                    offset += 1
-                }
-                switch item.pinnedType {
-                case .some, .last:
-                    if let threadId = item.mode.threadId {
-                        items.append(threadId)
-                    }
-                default:
-                    break
-                }
-               
-                return item.isFixedItem || item.groupId != .root
-            }
-            _ = first.swap(true)
-            let signal = context.engine.peers.setForumChannelPinnedTopics(id: peerId, threadIds: items) |> deliverOnMainQueue
-            reorderDisposable.set(signal.start())
-
-        default:
-            guard from != to else {
-                return
-            }
-            let tableView = self.genericView.tableView
-            guard let moved = tableView.optionalItem(at: to) as? ChatListRowItem, let itemId = moved.chatLocation?.pinnedItemId else {
-                return
-            }
-            let reference = tableView.optionalItem(at: from < to ? to - 1 : to + 1) as? ChatListRowItem
-            let referenceId = reference?.chatLocation?.pinnedItemId
-
-            let groupId: EngineChatList.Group = self.mode.groupId
-
-            let location: TogglePeerChatPinnedLocation
-            
-            switch self.filterValue.filter {
-            case .allChats:
-                location = .group(groupId._asGroup())
-            case let .filter(id, _, _, _):
-                location = .filter(id)
-            }
-            
-            let engine = context.engine
-            let signal = engine.peers.getPinnedItemIds(location: location) |> mapToSignal { itemIds -> Signal<Bool, NoError> in
-                guard itemIds.contains(itemId) else {
-                    return .single(false)
-                }
-                var itemIds = itemIds.filter { $0 != itemId }
-                if let referenceId, let index = itemIds.firstIndex(of: referenceId) {
-                    itemIds.insert(itemId, at: from < to ? index + 1 : index)
-                } else if from < to {
-                    itemIds.append(itemId)
-                } else {
-                    itemIds.insert(itemId, at: 0)
-                }
-                return engine.peers.reorderPinnedItemIds(location: location, itemIds: itemIds)
-            }
-            _ = first.swap(true)
-            reorderDisposable.set(signal.start())
+    public override func updateSwipingState(_ state: SwipeState, controller: ViewController, isPrevious: Bool) {
+        super.updateSwipingState(state, controller: controller, isPrevious: isPrevious)
+        guard isPrevious, controller.stake.keepLeft > 0, let loomRows else {
+            return
         }
-        
+        switch state {
+        case .start, .swiping:
+            loomRows.setHideProgress(getSwipeProgress() ?? 0, settle: false)
+        case .success:
+            loomRows.setHideProgress(1, settle: true)
+        case .failed:
+            loomRows.setHideProgress(0, settle: true)
+        }
+    }
+
+    private func reorderPinned(_ itemId: PinnedItemId, reference referenceId: PinnedItemId?, down: Bool) {
+        let groupId: EngineChatList.Group = self.mode.groupId
+        let location: TogglePeerChatPinnedLocation
+        switch self.filterValue.filter {
+        case .allChats:
+            location = .group(groupId._asGroup())
+        case let .filter(id, _, _, _):
+            location = .filter(id)
+        }
+        let engine = context.engine
+        let signal = engine.peers.getPinnedItemIds(location: location) |> mapToSignal { itemIds -> Signal<Bool, NoError> in
+            guard itemIds.contains(itemId) else {
+                return .single(false)
+            }
+            var itemIds = itemIds.filter { $0 != itemId }
+            if let referenceId, let index = itemIds.firstIndex(of: referenceId) {
+                itemIds.insert(itemId, at: down ? index + 1 : index)
+            } else if down {
+                itemIds.append(itemId)
+            } else {
+                itemIds.insert(itemId, at: 0)
+            }
+            return engine.peers.reorderPinnedItemIds(location: location, itemIds: itemIds)
+        }
+        _ = first.swap(true)
+        reorderDisposable.set(signal.start())
     }
     
     
     public override func scrollup(force: Bool = false) {
         
         if force {
-            self.genericView.tableView.scroll(to: .up(true), ignoreLayerAnimation: true)
+            self.loomRows?.scrollToTop()
             return
         }
         
@@ -1731,7 +1887,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         
         let view = self.previousChatList.with { $0 }
         
-        if self.genericView.tableView.contentOffset.y == 0, view?.hasLater == false {
+        if self.listAtTop, view?.hasLater == false {
             switch mode {
             case .folder:
                 navigationController?.back()
@@ -1762,14 +1918,14 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                     $0.withUpdatedRequest(.Initial(100, .up(true)), removeAnimation: true).withUpdatedIsTop(true)
                 }
             } else {
-                if self.genericView.tableView.documentOffset.y == 0 {
+                if self.listAtTop {
                     if !self.revealStoriesState(), self.filterValue.filter != .allChats {
                         self.updateFilter {
                             $0.withUpdatedFilter(nil)
                         }
                     }
                 } else {
-                    self.genericView.tableView.scroll(to: .up(true), ignoreLayerAnimation: true)
+                    self.loomRows?.scrollToTop()
                 }
                 self.updateFilter {
                     $0.withUpdatedIsTop(true)
@@ -1814,50 +1970,43 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                 let context = strongSelf.context
                 _ = context.engine.notices.dismissServerProvidedSuggestion(suggestion: ServerProvidedSuggestion.autoarchivePopular.id).startStandalone()
                 
-                verifyAlert_button(for: context.window, header: strings().alertHideNewChatsHeader, information: strings().alertHideNewChatsText, ok: strings().alertHideNewChatsOK, cancel: strings().alertHideNewChatsCancel, successHandler: { _ in
-                    ChatListUIHooks.shared.openPrivacySettings(context)
+                verifyAlert_button(for: context.window, header: L.alert.hideNewChatsHeader, information: L.alert.hideNewChatsText, ok: L.alert.hideNewChatsOK, cancel: L.alert.hideNewChatsCancel, successHandler: { _ in
+                    AppActions.perform(.chatListOpenPrivacySettings, context, ())
                 })
                 
             }))
     
 
-        context.window.set(mouseHandler: { [weak self] event -> KeyHandlerResult in
-            guard let `self` = self else {return .rejected}
-            if event.modifierFlags.contains(.control) {
-                if self.genericView.tableView._mouseInside() {
-                    let row = self.genericView.tableView.row(at: self.genericView.tableView.clipView.convert(event.locationInWindow, from: nil))
-                    if row >= 0 {
-                        let view = self.genericView.hitTest(self.genericView.convert(event.locationInWindow, from: nil))
-                        if view?.className.contains("Segment") == false {
-                            self.genericView.tableView.item(at: row).view?.mouseDown(with: event)
-                            return .invoked
-                        } else {
-                            return .rejected
-                        }
-                    }
-                }
-            }
-            return .rejected
-        }, with: self, for: .leftMouseDown, priority: .high)
-        
-        
-        context.window.add(swipe: { [weak self] direction, isActive -> SwipeHandlerResult in
-            guard let `self` = self, let window = self.window else {return .failed}
-            let swipePolicy = RegramChatListPolicy.swipeAction(settings: RegramPreferences.shared.settings(accountId: self.context.peerId.toInt64()))
-            let gestureState: SwipeState
-            let folderDelta: Int
-            switch direction { case let .left(state): gestureState = state; folderDelta = 1; case let .right(state): gestureState = state; folderDelta = -1; case .none: return .failed }
-            let folderContinuation: Bool
-            switch gestureState {
-            case let .swiping(_, controller), let .success(_, controller), let .failed(_, controller): folderContinuation = controller === self
-            case .start: folderContinuation = false
-            }
-            let gestureHit = self.genericView.hitTest(self.genericView.convert(window.mouseLocationOutsideOfEventStream, from: nil))
-            let overFolders = gestureHit?.isInSuperclassView(ChatListRevealView.self) == true
-            if !swipePolicy.allowsQuickActions || overFolders || folderContinuation {
+        if loomRows != nil {
+            context.window.set(mouseHandler: { [weak self] event in
+                self?.handleLoomRevealWheel(event) == true ? .invoked : .rejected
+            }, with: self, for: .scrollWheel, priority: .high)
+            context.window.add(swipe: { [weak self] direction, _ -> SwipeHandlerResult in
+                guard let self, let window = self.window else { return .failed }
+                let swipePolicy = RegramChatListPolicy.swipeAction(settings: RegramPreferences.shared.settings(accountId: self.context.peerId.toInt64()))
                 guard swipePolicy.allowsFolderSwitch, self.mode == .plain, self.filterValue.tabs.count > 1 else { return .failed }
+                let gestureState: SwipeState
+                let folderDelta: Int
+                switch direction {
+                case let .left(state): gestureState = state; folderDelta = 1
+                case let .right(state): gestureState = state; folderDelta = -1
+                case .none: return .failed
+                }
+                let folderContinuation: Bool
                 switch gestureState {
-                case .start: return .success(self)
+                case let .swiping(_, controller), let .success(_, controller), let .failed(_, controller): folderContinuation = controller === self
+                case .start: folderContinuation = false
+                }
+                var gestureHit = self.genericView.hitTest(self.genericView.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+                var overFolders = false
+                while let view = gestureHit {
+                    if view is ChatListLoomFoldersView { overFolders = true; break }
+                    gestureHit = view.superview
+                }
+                guard !swipePolicy.allowsQuickActions || overFolders || folderContinuation else { return .failed }
+                switch gestureState {
+                case .start:
+                    return .success(self)
                 case .success:
                     let data = self.filterValue
                     if let selected = data.tabs.firstIndex(of: data.filter) {
@@ -1867,44 +2016,12 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                             self.updateFilter { $0.withUpdatedFilter(selectedFilter) }
                         }
                     }
-                default: break
-                }
-                return .nothing
-            }
-
-            switch gestureState {
-            case .start:
-                guard self.context.layout != .minimisize else {
-                    return .failed
-                }
-                let hitTestView = self.genericView.hitTest(self.genericView.convert(window.mouseLocationOutsideOfEventStream, from: nil))
-                if let view = hitTestView, view.isInSuperclassView(ChatListRevealView.self) {
-                    return .failed
-                } else if let view = hitTestView, view.isInSuperclassView(ChatListUIHooks.shared.storyListViewClass()) {
-                    if self.getStoryInterfaceState() == .revealed {
-                        return .failed
-                    }
-                }
-                let row = self.genericView.tableView.row(at: self.genericView.tableView.clipView.convert(window.mouseLocationOutsideOfEventStream, from: nil))
-                guard row != -1, let item = self.genericView.tableView.item(at: row) as? ChatListRowItem, item.hasRevealState, !item.isAd, let view = item.view as? ChatListRowView else {
-                    return .failed
-                }
-                if case .left = direction, !view.isRevealActive, !self.mode.isPlain || self.mode.groupId == .archive || self.mode.isForum {
-                    return .failed
-                }
-                self.removeRevealStateIfNeeded(item.peerId)
-                guard view.handleRevealSwipe(direction, cancelled: false) else {
-                    return .failed
-                }
-                return .success(RevealTableItemController(item: item))
-            case let .swiping(_, controller), let .success(_, controller), let .failed(_, controller):
-                guard let controller = controller as? RevealTableItemController, let view = controller.item.view as? ChatListRowView else {
+                    return .nothing
+                default:
                     return .nothing
                 }
-                _ = view.handleRevealSwipe(direction, cancelled: !isActive)
-                return .nothing
-            }
-        }, with: self.genericView.tableView, identifier: "chat-list", priority: .high)
+            }, with: self.genericView, identifier: "chat-list", priority: .high)
+        }
         
       
         
@@ -1912,65 +2029,78 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             setHighlightEvents()
         }
     }
+
+    private func handleLoomRevealWheel(_ event: NSEvent) -> Bool {
+        guard let loomView = loomRows?.screen.loomView else { return false }
+        var point: CGPoint?
+        if event.phase == .began || event.phase == .mayBegin, let content = loomView.window?.contentView {
+            let location = event.locationInWindow
+            let parentPoint = content.superview?.convert(location, from: nil) ?? location
+            if let hit = content.hitTest(parentPoint), hit === loomView || hit.isDescendant(of: loomView) {
+                point = loomView.convert(location, from: nil)
+            }
+        }
+        return loomView.handleRevealScrollWheel(event, at: point)
+    }
     
     private func setHighlightEvents() {
         
         removeHighlightEvents()
-        
-        context.window.set(handler: { [weak self] _ -> KeyHandlerResult in
-            if let item = self?.genericView.tableView.highlightedItem(), item.index > 0 {
-                self?.genericView.tableView.highlightPrev(turnDirection: false)
-                while self?.genericView.tableView.highlightedItem() is PopularPeersRowItem || self?.genericView.tableView.highlightedItem() is SeparatorRowItem {
-                    self?.genericView.tableView.highlightNext(turnDirection: false)
-                }
+
+        if let loomRows, let makeLoomItem {
+            let canHighlight: (String) -> Bool = { [weak self, weak loomRows] key in
+                guard let self, let loomRows, let item = loomRows.item(for: key, makeItem: makeLoomItem) else { return false }
+                return self.selectionWillChange(row: -1, item: item, byClick: false)
             }
-            return .invoked
-        }, with: self, for: .UpArrow, priority: .low)
-        
-        
-        context.window.set(handler: { [weak self] _ -> KeyHandlerResult in
-            self?.genericView.tableView.highlightNext(turnDirection: false)
-            while self?.genericView.tableView.highlightedItem() is PopularPeersRowItem || self?.genericView.tableView.highlightedItem() is SeparatorRowItem {
-                self?.genericView.tableView.highlightNext(turnDirection: false)
-            }
-            return .invoked
-        }, with: self, for: .DownArrow, priority: .low)
-        
+            context.window.set(handler: { [weak loomRows] _ -> KeyHandlerResult in
+                loomRows?.moveHighlight(-1, canHighlight: canHighlight)
+                return .invoked
+            }, with: self, for: .UpArrow, priority: .low)
+            context.window.set(handler: { [weak loomRows] _ -> KeyHandlerResult in
+                loomRows?.moveHighlight(1, canHighlight: canHighlight)
+                return .invoked
+            }, with: self, for: .DownArrow, priority: .low)
+        }
     }
     
     private func removeHighlightEvents() {
-        genericView.tableView.cancelHighlight()
+        loomRows?.highlight(nil)
         context.window.remove(object: self, for: .DownArrow, forceCheckFlags: true)
         context.window.remove(object: self, for: .UpArrow, forceCheckFlags: true)
     }
     
-    private func removeRevealStateIfNeeded(_ ignoreId: PeerId?) {
-        genericView.tableView.enumerateExistingItemViews { item, view in
-            if let item = item as? ChatListRowItem, item.peerId != ignoreId {
-                (view as? ChatListRowView)?.closeReveal()
+    private func removeRevealStateIfNeeded(_ ignoreId: PeerId?, includingTracking: Bool = false) {
+        if let loomRows {
+            if includingTracking {
+                loomRows.screen.loomView?.closeReveal()
+            } else {
+                loomRows.closeIdleReveal()
             }
         }
     }
     
     private func _openChat(_ index: Int) {
-        if !genericView.tableView.isEmpty {
-            let archiveItem = genericView.tableView.item(at: 0) as? ChatListRowItem
-            var index: Int = index
-            if let item = archiveItem, item.isAutohidden || item.hideStatus == .collapsed {
-                index += 1
+        if let loomRows {
+            let keys = loomRows.order
+            guard !keys.isEmpty else {
+                return
             }
-            if archiveItem == nil {
+            var index = index
+            if loomRows.isChatRow(keys[0]) {
+                if loomRows.isHiddenRow(keys[0]) {
+                    index += 1
+                }
+            } else {
                 index += 1
-                if genericView.tableView.count > 1 {
-                    let archiveItem = genericView.tableView.item(at: 1) as? ChatListRowItem
-                    if let item = archiveItem, item.isAutohidden || item.hideStatus == .collapsed {
-                        index += 1
-                    }
+                if keys.count > 1, loomRows.isChatRow(keys[1]), loomRows.isHiddenRow(keys[1]) {
+                    index += 1
                 }
             }
-            
-            if genericView.tableView.count > index {
-                _ = genericView.tableView.select(item: genericView.tableView.item(at: index), notify: true, byClick: true)
+            if keys.count > index {
+                let key = keys[index]
+                if !loomRows.consumeShortcutForReveal(on: key) {
+                    openLoomRow(key)
+                }
             }
         }
     }
@@ -2012,9 +2142,8 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         context.window.removeAllHandlers(for: self)
-        context.window.removeAllHandlers(for: genericView.tableView)
         
-        removeRevealStateIfNeeded(nil)
+        removeRevealStateIfNeeded(nil, includingTracking: true)
         
         suggestAutoarchiveDisposable.set(nil)
     }
@@ -2026,7 +2155,6 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     
     deinit {
         regramPreviewCoordinator?.dispose()
-        removePeerIdGroupDisposable.dispose()
         disposable.dispose()
         reorderDisposable.dispose()
         globalPeerDisposable.dispose()
@@ -2037,6 +2165,9 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         folderUpdatesDisposable.dispose()
         preloadStorySubscriptionsDisposable?.dispose()
         visibleStoryRefreshDisposable.dispose()
+        if let lockdownMediaObserver {
+            NotificationCenter.default.removeObserver(lockdownMediaObserver)
+        }
         for (_, disposable) in preloadStoryResourceDisposables {
             disposable.dispose()
         }
@@ -2061,6 +2192,14 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         }
     }
 
+    public override func returnKeyAction() -> KeyHandlerResult {
+        if let loomRows, let key = loomRows.highlightedKey {
+            openLoomRow(key)
+            return .invoked
+        }
+        return super.returnKeyAction()
+    }
+
     public override func escapeKeyAction() -> KeyHandlerResult {
         if mode.groupId == .archive, let navigation = navigationController {
             navigation.back()
@@ -2081,6 +2220,10 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             }
             return .invoked
         }
+        if let loomRows, loomRows.highlightedKey != nil, context.layout != .minimisize {
+            loomRows.highlight(nil)
+            return .invoked
+        }
         return super.escapeKeyAction()
     }
     
@@ -2093,7 +2236,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             self.subContext = nil
         }
         
-        self.downloadsSummary = DownloadsSummary(context.fetchManager as! FetchManagerImpl, context: context)
+        self.downloadsSummary = DownloadsSummary(accountFetchManager(for: context) as! FetchManagerImpl, context: context)
         let searchOptions:AppSearchOptions
         switch mode {
         case .savedMessagesChats:
@@ -2119,24 +2262,20 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         case .community:
             break
         }
-        
-        if mode.filterId != nil {
-            context.closeFolderFirst = true
-        }
     }
 
-    public override func selectionWillChange(row:Int, item:TableRowItem, byClick: Bool) -> Bool {
-        if byClick, let view = item.view as? ChatListRowView, view.isRevealActive {
-            view.closeReveal()
+    private func pulseFocus(on item: ChatListRowItem) {
+        loomRows?.pulseFocus(ChatListLoomRows.key(item.entryId))
+    }
+
+    public override func selectionWillChange(row:Int, item:ChatListRow, byClick: Bool) -> Bool {
+        if item is AIChatListRowItem, context.bindings.rootNavigation().modalAction != nil {
             return false
         }
-        if item is ChatListRowItem, let chat = context.bindings.rootNavigation().controller as? ChatController<Context> {
-            let stableId = item.stableId
+        if let row = item as? ChatListRowItem, let chat = context.bindings.rootNavigation().controller as? ChatController<Context> {
+            let key = ChatListLoomRows.key(row.entryId)
             let reselect: () -> Void = { [weak self] in
-                guard let self, let item = self.genericView.tableView.item(stableId: stableId) else {
-                    return
-                }
-                _ = self.genericView.tableView.select(item: item, byClick: byClick)
+                self?.openLoomRow(key)
             }
             if !chat.confirmDiscardRecordingIfNeeded(confirmed: reselect) {
                 return false
@@ -2161,18 +2300,18 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         }
         if let item = item as? ChatListRowItem {
             if let peer = item.peer, peer.isCommunity {
-                if byClick {
-                    item.view?.focusAnimation(nil, text: nil)
+                if byClick, let controller = CommunityListLoomController(context, communityId: peer.id) {
+                    pulseFocus(on: item)
                     //TODO: Temporary solution until Community pushes can detach the tied forum without navigating back first.
                     if navigationController?.controller !== self {
                         navigationController?.back(animated: false)
                     }
-                    navigationController?.push(ChatListUIHooks.shared.makeCommunityListController(context, peer.id))
+                    navigationController?.push(controller)
                 }
                 return false
             } else if item.groupId != .root {
                 if byClick {
-                    item.view?.focusAnimation(nil, text: nil)
+                    pulseFocus(on: item)
                     open(with: item.entryId, initialAction: nil, addition: false)
                 }
                 return false
@@ -2185,7 +2324,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                 }
             } else if item.peerId == context.peerId, item.displayAsTopics {
                 if byClick {
-                    item.view?.focusAnimation(nil, text: nil)
+                    pulseFocus(on: item)
                     open(with: item.entryId, initialAction: nil, addition: false, openAsTopics: item.displayAsTopics)
                     return false
                 } else {
@@ -2200,9 +2339,6 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                 }
             }
         }
-        if item is ChatListRevealItem {
-            return false
-        }
         if item is ChatListSystemDeprecatedItem {
             return false
         }
@@ -2214,8 +2350,9 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     
    
     
-    public override  func selectionDidChange(row:Int, item:TableRowItem, byClick:Bool, isNew:Bool) -> Void {
+    public override  func selectionDidChange(row:Int, item:ChatListRow, byClick:Bool, isNew:Bool) -> Void {
         let navigation = context.bindings.rootNavigation()
+        let instantSelection = row == -1 && loomRows != nil
         if let item = item as? ChatListRowItem {
             if !isNew, let controller = navigation.controller as? ChatController<Context>, !(item.isForum && !item.isTopic) {
                 switch controller.mode {
@@ -2229,21 +2366,21 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                             $0.className == NSStringFromClass(ChatController<Context>.self)
                         }
                         if let controller = controller {
-                            navigation.push(controller)
+                            navigation.push(controller, !instantSelection)
                         }
                     } else {
                         controller.clearReplyStack()
                         controller.scrollUpOrToUnread()
                     }
                 case .scheduled, .pinned:
-                    navigation.back()
+                    navigation.back(animated: !instantSelection)
                 }
                 
             } else {
                 
                 let context = self.context
                                 
-                ChatListUIHooks.shared.updateGlobalPeer(context)
+                AppActions.perform(.chatListUpdateGlobalPeer, context, ())
                 
                 let initialAction: ChatInitialAction?
                 
@@ -2254,7 +2391,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                     initialAction = nil
                 }
                 
-                open(with: item.entryId, initialAction: initialAction, addition: false, openAsTopics: item.displayAsTopics)
+                open(with: item.entryId, initialAction: initialAction, addition: false, openAsTopics: item.displayAsTopics, instantSelection: instantSelection)
                 
             }
         }
@@ -2263,15 +2400,9 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         guard let window = self.window else {
             return false
         }
-        let hitTestView = self.genericView.hitTest(self.genericView.convert(window.mouseLocationOutsideOfEventStream, from: nil))
-        if let view = hitTestView, view.isInSuperclassView(ChatListRevealView.self) {
-            return false
-        } else if let view = hitTestView, view.isInSuperclassView(StoryListChatListRowView.self) {
-            if self.getStoryInterfaceState() == .revealed || self.getStoryInterfaceState().progress != 0 {
-                return false
-            }
-        }
-        return true
+        let point = window.mouseLocationOutsideOfEventStream
+        let hitTestView = self.genericView.hitTest(self.genericView.convert(point, from: nil))
+        return hitTestView?.enclosingHorizontalScrollConsumer(atWindowPoint: point) == nil
     }
   
 }

@@ -1,6 +1,5 @@
 import Cocoa
 import TGUIKit
-import GeneralRows
 import InputDataUI
 import TelegramTheme
 import SwiftSignalKit
@@ -73,7 +72,8 @@ extension NativeUIChecks {
         let slider = allSubviews(sliderRow).compactMap { $0 as? NSSlider }.first!
         slider.doubleValue = 71.8
         formAction(slider)
-        check(amounts == [72] && !slider.isContinuous, "native slider commits a rounded value without saving on every drag frame")
+        let sliderValueLabel = allSubviews(sliderRow).compactMap { $0 as? NSTextField }.first { $0.stringValue.contains("72") }
+        check(amounts == [72] && slider.isContinuous && sliderValueLabel != nil, "native slider updates live readout continuously and commits a rounded value on release")
         sliderRow.set(item: regramSliderRowItem(NSSize(width: 600, height: 88), stableId: "slider", title: "Quality", value: 72, range: 0...100, changed: { amounts.append($0 * 2) }))
         slider.integerValue = 72
         formAction(slider)

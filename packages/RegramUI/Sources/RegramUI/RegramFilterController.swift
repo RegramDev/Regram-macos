@@ -7,7 +7,6 @@ import TelegramContext
 import TelegramTheme
 import Localization
 import InputDataUI
-import GeneralRows
 import AlertsUI
 import RegramCore
 import RegramSignals
@@ -73,6 +72,12 @@ public func RegramFilterController(context: any AccountContextProtocol, focusSet
         }
         rows.append(.desc(sectionId: 3, index: 4, text: .plain(regramString("MessageFilter.Keywords.Title")), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem, rightItem: .init(isLoading: false, text: .initialize(string: "⋯", color: theme.colors.accent, font: .medium(.title)), contextMenu: tools))))
         let rules = Array(settings.filterRules.reversed())
+        if rules.isEmpty {
+            let emptyText = regramString("filter.empty")
+            rows.append(.custom(sectionId: 3, index: 5, value: .none, identifier: InputDataIdentifier("filter_rules_empty"), equatable: InputDataEquatable(emptyText), comparable: nil, item: { size, stableId in
+                RegramEmptyRowItem(size, stableId: stableId, height: 112, text: emptyText, symbolName: "line.3.horizontal.decrease.circle")
+            }))
+        }
         for (index, rule) in rules.enumerated() {
             var details: [String] = []
             if !rule.isEnabled { details.append(regramString("MessageFilter.Rule.Disabled")) }
@@ -89,17 +94,19 @@ public func RegramFilterController(context: any AccountContextProtocol, focusSet
                         selection.set((RegramUIHooks.shared.selectChats(context, rule.peerIds.map(PeerId.init)) |> deliverOnMainQueue).start(next: { ids in edit(rule.id) { $0.peerIds = ids.map { $0.toInt64() } } }))
                     }),
                     ContextMenuItem(regramString(rule.isRegex ? "MessageFilter.Rule.MakePlain" : "MessageFilter.Rule.MakeRegex"), handler: { edit(rule.id) { $0.isRegex.toggle() } }),
-                    ContextMenuItem(regramString("MessageFilter.Rule.Delete"), handler: { remove(rule.id) })
+                    ContextMenuItem(regramString("MessageFilter.Rule.Delete"), handler: { remove(rule.id) }, itemMode: .destruct)
                 ]
             }
             let preview = rule.pattern.prefix(120).prefix(while: { !$0.isNewline })
             let title = preview.endIndex == rule.pattern.endIndex ? rule.pattern : "\(preview)…"
-            rows.append(.general(sectionId: 3, index: Int32(index + 5), value: .none, error: nil, identifier: InputDataIdentifier("filter_rule_" + rule.id), data: .init(name: title, color: rule.isEnabled ? theme.colors.text : theme.colors.grayText, type: value.editing ? .context(regramString("MessageFilter.Rule.Delete")) : .next, viewType: rules.count == 1 ? .singleItem : index == 0 ? .firstItem : index + 1 == rules.count ? .lastItem : .innerItem, description: details.joined(separator: " · "), action: {
+            rows.append(.general(sectionId: 3, index: Int32(index + 5), value: .none, error: nil, identifier: InputDataIdentifier("filter_rule_" + rule.id), data: .init(name: title, color: rule.isEnabled ? theme.colors.text : theme.colors.grayText, type: value.editing ? .contextColored(regramString("MessageFilter.Rule.Delete"), theme.colors.redUI) : .next, viewType: rules.count == 1 ? .singleItem : index == 0 ? .firstItem : index + 1 == rules.count ? .lastItem : .innerItem, description: details.joined(separator: " · "), action: {
                 if draft.with({ $0.editing }) { remove(rule.id) }
                 else if let rule = currentRules().first(where: { $0.id == rule.id }) { context.bindings.rootNavigation().push(RegramRuleController(context: context, rule: rule)) }
             }, menuItems: menu)))
         }
-        rows.append(.desc(sectionId: 3, index: Int32(rules.count + 5), text: .plain(regramString("MessageFilter.Rules.Notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
+        if !rules.isEmpty {
+            rows.append(.desc(sectionId: 3, index: Int32(rules.count + 5), text: .plain(regramString("MessageFilter.Rules.Notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
+        }
         return InputDataSignalValue(entries: rows)
     }
     let controller = RegramFormController(dataSignal: signal, title: regramString("MessageFilter.Title"), validateData: { _ in
@@ -110,11 +117,11 @@ public func RegramFilterController(context: any AccountContextProtocol, focusSet
         return .fail(.none)
     }, updateDoneValue: { _ in
         let editing = draft.with { $0.editing }
-        return { $0(.enabled(editing ? strings().navigationDone : strings().navigationEdit)) }
+        return { $0(.enabled(editing ? L.navigation.done : L.navigation.edit)) }
     }, removeAfterDisappear: false, hasDone: true, identifier: "regram.messageFilter", returnKeyInvocation: { id, _ in
         if id == patternId { add(); return .nothing }
         return .default
-    }, doneString: { strings().navigationEdit })
+    }, doneString: { L.navigation.edit })
     controller.onDeinit = { selection.dispose() }
     regramFocusSettings(controller, page: "messageFilter", item: focusSetting)
     return controller
@@ -122,14 +129,18 @@ public func RegramFilterController(context: any AccountContextProtocol, focusSet
 
 public func RegramRuleController(context: any AccountContextProtocol, rule: RGMessageFilterRule) -> InputDataController {
     let identifier = InputDataIdentifier("filter_pattern")
-    let rows: [InputDataEntry] = [
-        .sectionId(0, type: .normal),
-        .input(sectionId: 1, index: 0, value: .string(rule.pattern), error: nil, identifier: identifier, mode: .plain, data: .init(viewType: .singleItem), placeholder: nil, inputPlaceholder: regramString(rule.isRegex ? "MessageFilter.InputPlaceholderRegex" : "MessageFilter.InputPlaceholder"), filter: { $0 }, limit: 8192),
-        .desc(sectionId: 1, index: 1, text: .plain(regramString(rule.isRegex ? "MessageFilter.Rule.EditMessageRegex" : "MessageFilter.Rule.EditMessage")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem))
-    ]
-    return RegramFormController(dataSignal: .single(InputDataSignalValue(entries: rows)), title: regramString("MessageFilter.Rule.EditTitle"), validateData: { data in
+    let pattern = Atomic(value: rule.pattern)
+    let signal = appearanceSignal |> map { _ -> InputDataSignalValue in
+        let rows: [InputDataEntry] = [
+            .sectionId(0, type: .normal),
+            .input(sectionId: 1, index: 0, value: .string(pattern.with { $0 }), error: nil, identifier: identifier, mode: .plain, data: .init(viewType: .singleItem), placeholder: .init(regramString(rule.isRegex ? "MessageFilter.Rule.Regex" : "filter.keyword")), inputPlaceholder: regramString(rule.isRegex ? "MessageFilter.InputPlaceholderRegex" : "MessageFilter.InputPlaceholder"), filter: { $0 }, limit: 8192),
+            .desc(sectionId: 1, index: 1, text: .plain(regramString(rule.isRegex ? "MessageFilter.Rule.EditMessageRegex" : "MessageFilter.Rule.EditMessage")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem))
+        ]
+        return InputDataSignalValue(entries: rows)
+    }
+    return RegramFormController(dataSignal: signal, title: regramString("MessageFilter.Rule.EditTitle"), validateData: { data in
         var result = rule
-        result.pattern = (data[identifier]?.stringValue ?? rule.pattern).trimmingCharacters(in: .whitespacesAndNewlines)
+        result.pattern = (data[identifier]?.stringValue ?? pattern.with { $0 }).trimmingCharacters(in: .whitespacesAndNewlines)
         guard result.isValid else { return .fail(.fields([identifier: .shake])) }
         var duplicate = false
         RegramPreferences.shared.update(accountId: context.peerId.toInt64()) { settings in
@@ -144,6 +155,9 @@ public func RegramRuleController(context: any AccountContextProtocol, rule: RGMe
         }
         if duplicate { return .fail(.fields([identifier: .shake])) }
         return .success(.navigationBack)
+    }, updateDatas: { data in
+        if let value = data[identifier]?.stringValue { _ = pattern.swap(value) }
+        return .fail(.none)
     }, identifier: "regram.messageFilter.rule")
 }
 
@@ -205,7 +219,7 @@ public func RegramMessageFilterTestController(context: any AccountContextProtoco
     let controller = RegramFormController(dataSignal: signal, title: regramString("MessageFilter.Test.Title"), updateDatas: { data in
         if let text = data[InputDataIdentifier("filter_testText")]?.stringValue { update { if $0.text != text { $0.text = text; $0.results = []; $0.generation = UUID(); $0.running = false } } }
         return .fail(.none)
-    }, hasDone: false, identifier: "regram.messageFilter")
+    }, hasDone: false, identifier: "regram.messageFilter.test")
     controller.willDisappear = { _ in cancel() }
     controller.onDeinit = cancel
     return controller

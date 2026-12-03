@@ -212,14 +212,21 @@ public func RegramWebTranslationController(context: any AccountContextProtocol, 
 
 public func RegramWebTranslationURLController(context: any AccountContextProtocol) -> InputDataController {
     let identifier = InputDataIdentifier("web_translation_url")
-    let rows: [InputDataEntry] = [
-        .sectionId(0, type: .normal),
-        .input(sectionId: 1, index: 0, value: .string(""), error: nil, identifier: identifier, mode: .plain, data: .init(viewType: .singleItem), placeholder: nil, inputPlaceholder: "https://", filter: { $0 }, limit: 4096),
-        .desc(sectionId: 1, index: 1, text: .plain(regramString("webTranslation.notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem))
-    ]
-    return RegramFormController(dataSignal: .single(InputDataSignalValue(entries: rows)), title: regramString("webTranslation.action"), validateData: { data in
+    let current = Atomic(value: "")
+    let signal = appearanceSignal |> map { _ -> InputDataSignalValue in
+        let rows: [InputDataEntry] = [
+            .sectionId(0, type: .normal),
+            .input(sectionId: 1, index: 0, value: .string(current.with { $0 }), error: nil, identifier: identifier, mode: .plain, data: .init(viewType: .singleItem), placeholder: .init("URL"), inputPlaceholder: "https://", filter: { $0 }, limit: 4096),
+            .desc(sectionId: 1, index: 1, text: .plain(regramString("webTranslation.notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem))
+        ]
+        return InputDataSignalValue(entries: rows)
+    }
+    return RegramFormController(dataSignal: signal, title: regramString("webTranslation.action"), validateData: { data in
         guard let text = data[identifier]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), let url = URL(string: text), let controller = RegramWebTranslationController(context: context, url: url) else { return .fail(.fields([identifier: .shake])) }
         context.bindings.rootNavigation().push(controller)
+        return .fail(.none)
+    }, updateDatas: { data in
+        if let value = data[identifier]?.stringValue { _ = current.swap(value) }
         return .fail(.none)
     }, removeAfterDisappear: false, hasDone: true, identifier: "regram.webTranslation", doneString: { regramString("webTranslation.open") })
 }

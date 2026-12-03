@@ -11,7 +11,6 @@ import InputDataUI
 import RegramCore
 import Localization
 import ChatHistoryModel
-import GeneralRows
 
 struct RegramSearchMessageRow: Equatable {
     let messageId: MessageId

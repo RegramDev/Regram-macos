@@ -9,7 +9,7 @@ package dependencies, so once the submodules are checked out the build is offlin
 
 ## Install a release build
 
-Download Reza 13.2.0 (283474) for [Apple Silicon](https://github.com/RegramDev/Regram-macos/releases/download/v13.2.0-283474/Regram-13.2.0-283474-arm64.dmg) or [Intel](https://github.com/RegramDev/Regram-macos/releases/download/v13.2.0-283474/Regram-13.2.0-283474-x86_64.dmg). This release requires macOS 12.0 or later. Verify the download against [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.2.0-283474/SHA256SUMS.txt).
+Download Reza 13.4.0 (283642) for [Apple Silicon](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283642/Regram-13.4.0-283642-arm64.dmg) or [Intel](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283642/Regram-13.4.0-283642-x86_64.dmg). This release requires macOS 12.0 or later. Verify the download against [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283642/SHA256SUMS.txt).
 
 This release is signed with an Apple/Mac Development certificate and has not been notarized by Apple. Open the downloaded DMG, drag Regram to Applications, and launch it from that folder.
 
@@ -35,6 +35,9 @@ If Gatekeeper blocks the first launch, first confirm that the download came from
   `~/.cargo/bin` and rustup installs the toolchain pinned in the engine's
   `rust-toolchain.toml` automatically. tlottie is built with the toolchain of
   `mtproto-engine`, so all Rust libraries in the app share one standard library.
+  The widget JavaScript engine (Nova, `submodules/nova`) is the exception: it is built
+  with its own pinned toolchain and keeps its standard library private (only its
+  `nova_*` functions are exported).
   ```
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
   ```
@@ -66,7 +69,7 @@ For this Regram checkout, initialize the app dependencies explicitly if the opti
 `third-party/twidget` or `third-party/widget-sandbox` repositories are unavailable:
 
 ```
-git submodule update --init --recursive -- submodules/libtgvoip submodules/Sparkle submodules/telegram-ios submodules/tgcalls submodules/tg_owt submodules/libprisma submodules/regex submodules/tlottie
+git submodule update --init --recursive -- submodules/libtgvoip submodules/Sparkle submodules/telegram-ios submodules/tgcalls submodules/tg_owt submodules/libprisma submodules/regex submodules/tlottie submodules/nova submodules/tinyasr packages/Loom
 bash scripts/prepare-regram-core.sh
 ```
 
@@ -85,6 +88,15 @@ Set `REGRAM_API_ID` and `REGRAM_API_HASH` in the local file. It is ignored by Gi
 included by both Debug and Release configurations. The application and share extension
 read the processed values from their own Info.plist. There is no official-client API
 credential fallback.
+
+Two of the submodules are upstream's own projects:
+
+- `packages/Loom`: Loom, the UI engine almost every screen is written in
+  ([TelegramMessenger/Loom](https://github.com/TelegramMessenger/Loom)). The screens themselves are
+  `.loom` documents inside the packages in `packages/`.
+- `tools/agent-harness`: Dictator, the local AI assistant app that pairs with Telegram
+  ([TelegramMessenger/Dictator](https://github.com/TelegramMessenger/Dictator)). The Telegram app builds
+  without it; build it with `tools/agent-harness/build.sh`.
 
 ## 2. Prepare the machine
 
@@ -113,11 +125,13 @@ This takes a while, mostly because of WebRTC. The script:
 1. Generates TelegramApi's SwiftPM sources with SwiftTL, then the FlatSerialization
    sources for TelegramCore with the bundled `scripts/flatc`.
 2. Builds, in order, `OpenH264`, `OpenSSLEncryption`, `libopus`, `libvpx`, `Mozjpeg`,
-   `libwebp`, `dav1d`, `ffmpeg`, `webrtc` (tg_owt), `tde2e` and `WalletEngine` through
-   their projects in `core-xprojects/<lib>/`. Outputs land in `core-xprojects/<lib>/build`,
-   which is git-ignored. `WalletEngine` also regenerates
-   `packages/WalletEngine/Sources/WalletEngineFFI/WalletEngineFFI.swift` (checked in) and
-   `packages/WalletEngine/wallet_engineFFI.xcframework` (ignored).
+   `libwebp`, `dav1d`, `ffmpeg`, `webrtc` (tg_owt), `tde2e`, `WalletEngine`,
+   `MTProtoEngine` and `NovaEngine` through their projects in `core-xprojects/<lib>/`.
+   Outputs land in `core-xprojects/<lib>/build`, which is git-ignored. `WalletEngine` also
+   regenerates `packages/WalletEngine/Sources/WalletEngineFFI/WalletEngineFFI.swift`
+   (checked in) and `packages/WalletEngine/wallet_engineFFI.xcframework` (ignored).
+   `NovaEngine` builds the widget JavaScript engine from `submodules/nova` into
+   `third-party/widget-sandbox/packages/nova-engine/NovaEngineFFI.xcframework` (ignored).
 3. Copies public headers into the `SharedHeaders` directories that `tgcalls`, the
    OpusBinding, FFMpegBinding, OpenSSLEncryptionProvider, libwebp and Mozjpeg packages
    expect.
@@ -152,6 +166,24 @@ sh core-xprojects/wallet-engine/wallet-engine/build.sh \
 Commit the regenerated `WalletEngineFFI.swift` if it changed. The xcframework is never
 committed; every machine builds it.
 
+### Rebuilding only the widget engine (Nova)
+
+`configure_frameworks.sh` rebuilds it when `submodules/nova` moves. By hand:
+
+```
+sh core-xprojects/nova-engine/nova-engine/build.sh \
+  submodules/nova \
+  core-xprojects/nova-engine/build \
+  third-party/widget-sandbox/packages/nova-engine
+```
+
+Package resolution stops until it is built ("local binary target 'NovaEngineFFI' … does
+not contain a binary artifact"), and the app never builds without it: Nova is the only
+JavaScript engine widgets have. On widget-sandbox's macOS branch the `WidgetSandbox`
+library the app links has no QuickJS; QuickJS is in `WidgetSandboxQuickJS`, which only
+widget-sandbox's tests and tools link to compare the engines. twidget's in-process
+`HTMLScript` runs on JavaScriptCore and is not linked by the app.
+
 ## 4. Build the app
 
 Open `Telegram-Mac.xcworkspace` in Xcode, not `Telegram.xcodeproj`. The workspace also
@@ -174,7 +206,7 @@ xcodebuild -workspace Telegram-Mac.xcworkspace -scheme Release -configuration Re
   'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STABLE' build
 ```
 
-The v13.2.0-283474 release targets macOS 12.0 or later. Swift packages are resolved
+The release targets macOS 12.0 or later. Swift packages are resolved
 from the local paths in the workspace; no network access is needed.
 
 ### Separate Apple Silicon and Intel packages
@@ -189,12 +221,18 @@ The script builds the architectures sequentially with four build jobs, retains t
 
 To package one existing build, use `--source-app /path/to/Regram.app --architecture arm64` (or `x86_64`). This works on a copy and preserves the source bundle. The previous 283368 release remains available as a Universal download.
 
-### Telegram-iOS compatibility
+### Generated Lean sync sources
 
 The Telegram-iOS submodule points to the official upstream commit. Framework
-preparation applies both the upstream macOS compatibility patch and the Regram
-core patch. If the frameworks are already built, run
-`bash scripts/prepare-regram-core.sh` before opening Xcode or resolving packages.
+preparation applies the Regram core patch and runs the Lean source generator before
+Xcode resolves packages. If the frameworks are already built, run
+`bash scripts/prepare-regram-core.sh` and `python3 scripts/prepare-lean-sync-core.py`
+before opening Xcode or resolving packages.
+
+Preparation uses Lean 4.34.1. It can use an existing pinned elan toolchain or a
+toolchain supplied in `LEAN_TOOLCHAIN`. On a machine without either, preparation
+downloads and checksums the pinned release and caches it under
+`~/Library/Caches/TelegramBuild/Lean`.
 
 ### Generated TelegramApi sources
 
@@ -333,7 +371,11 @@ GitLab retains `.ci-build-logs/<job-id>/` for seven days, including failed jobs:
 
 Archive builds disable compiler indexing. Optimization, both CPU architectures,
 channel conditions, signing, dSYMs and deployment serialization are preserved.
-No explicit DerivedData cleanup is added; Xcode continues to use its normal location.
+The runner checks for 40 GB of free disk space before building and after the job's
+build and deployment commands exit. Set `TELEGRAM_MIN_FREE_GB` to override that
+threshold. Under disk pressure it removes rebuildable caches from older inactive
+channels first, then from the active channel if needed. The build output and
+pending symbol uploads are retained.
 
 On a runner with compilation-cache support, set the CI variable
 `TELEGRAM_COMPILATION_CACHE=YES` to trial Xcode compilation caching with diagnostic
@@ -370,14 +412,26 @@ re-package and re-link the app.
 ## Localized strings
 
 `Telegram-Mac/en.lproj/Localizable.strings` is UTF-16; keep it that way when editing.
-After adding strings, regenerate the Swift accessors:
+Use target-local `L` accessors in Swift and `l10n("Key")` in Loom. After adding a
+key and its use, run:
 
 ```
-brew install swiftgen
-sh tools/swiftgen.sh
+tools/l10n gen
+tools/l10n lint
 ```
 
-which writes `packages/Localization/Sources/Localization/Localizable.swift`.
+The generator writes `Strings+<Target>.swift` under each target that uses
+localized keys. Pass a target or package name to `tools/l10n gen` to regenerate
+only those targets. `sh tools/swiftgen.sh` runs the same generator.
+
+To name the arguments of a new Swift accessor, add a catalog comment like
+`/* l10n-params: sender, amount */` above its English entry.
+
+CI uses `tools/l10n gen --check --check-translations` to validate generated
+accessors and bundled translations. Run the same check against your staged
+files with `git -c core.hooksPath=.githooks commit`.
+If this checkout already has `extensions.worktreeConfig` enabled, you can set
+`git config --worktree core.hooksPath .githooks` for future commits here.
 
 ## Running package tests
 
@@ -402,8 +456,13 @@ cd packages/TGUIKit && swift build
 - **`wallet_engineFFI.xcframework` not found**: Rust was not available when the frameworks
   were built. Install rustup, then rerun `configure_frameworks.sh` or the wallet engine
   build script above.
+- **`local binary target 'NovaEngineFFI' … does not contain a binary artifact`**: the Nova
+  widget engine was not built. Rerun `configure_frameworks.sh` or the Nova build above.
 - **`cargo` not found although Rust is installed**: the engine build script looks in
   `PATH` and `~/.cargo/bin`; export `CARGO=/path/to/cargo` if it lives elsewhere.
+- **`LiteHTMLParser.xcframework` is missing** (SwiftPM names it while resolving twidget): run
+  `sh core-xprojects/litehtml-parser/build.sh` or rerun `configure_frameworks.sh`. It builds litehtml's
+  html5ever parser from `third-party/twidget/litehtml/html5` with the engines' Rust toolchain.
 - **`library 'tlottie' not found`**: `core-xprojects/tlottie/build/libtlottie.a` is missing.
   Run `sh core-xprojects/tlottie/build.sh` or rerun `configure_frameworks.sh`.
 - **`duplicate symbol '_rust_eh_personality'`**: tlottie was built with a different Rust
@@ -443,3 +502,10 @@ Performance labs remain available in Debug builds. PerfLab implementation, Netwo
 Before deployment, `buildbox/verify-build.sh` runs `buildbox/verify-no-labs.py` against the built app. It rejects lab-named artifacts and lab symbols or launch markers in every Mach-O binary, including embedded frameworks and extensions. Debug metadata is removed from a temporary inspection copy so excluded source-file references do not cause false positives; the signed app is untouched. A failed check prevents deployment. Keep this check in place when changing lab code or build flags.
 
 Run its native fixture checks with `python3 -m unittest discover -s buildbox -p 'test_verify_no_labs.py' -v`. These exercise clean, contaminated, stripped and nested binaries. They do not replace verification of the actual CI archive.
+
+`buildbox/verify-build.sh` also runs `buildbox/verify-x86_64-loading.py`, because nobody can launch builds on macOS 10.13 or 10.14. It reads the x86_64 slice of every executable, library and framework in the app. It fails the build when one of them:
+- requires a macOS newer than 10.13;
+- loads a library from `/usr/lib/swift` without weak linking (that folder only exists from macOS 10.14.4);
+- needs an `@rpath` library that dyld on macOS 10.13 would not find in the app, including the libraries those load.
+
+`buildbox/thin-app.sh` runs the same check before and after it makes the x86_64-only app. Run its fixture checks with `python3 -m unittest discover -s buildbox -p 'test_verify_x86_64_loading.py' -v`.

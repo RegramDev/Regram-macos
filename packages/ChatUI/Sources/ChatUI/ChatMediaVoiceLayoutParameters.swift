@@ -23,7 +23,9 @@ public func canTranscribeMessage(_ message: Message, context: any AccountContext
     if message.autoclearTimeout != nil {
         return false
     }
-    let file = message.media.first! as! TelegramMediaFile
+    guard let file = message.media.first as? TelegramMediaFile else {
+        return false
+    }
     if regramCanTranscribe(message, settings: RegramPreferences.shared.settings(accountId: context.peerId.toInt64()), cachedData: cachedData) {
         return true
     }
@@ -55,13 +57,15 @@ public class ChatMediaVoiceLayoutParameters : ChatMediaLayoutParameters {
         public let isTranslateLoading: Bool
         public let fontColor: NSColor
         public let backgroundColor: NSColor
-        public init(state: TranscribeState, text: FoldingTextLayout?, isPending: Bool, isTranslateLoading: Bool = false, fontColor: NSColor, backgroundColor: NSColor) {
+        public let timedWords: [LocalVoiceTranscript.TimedWord]
+        public init(state: TranscribeState, text: FoldingTextLayout?, isPending: Bool, isTranslateLoading: Bool = false, fontColor: NSColor, backgroundColor: NSColor, timedWords: [LocalVoiceTranscript.TimedWord] = []) {
             self.state = state
             self.text = text
             self.isPending = isPending
             self.isTranslateLoading = isTranslateLoading
             self.fontColor = fontColor
             self.backgroundColor = backgroundColor
+            self.timedWords = timedWords
         }
 
         public let dotsSize: NSSize = NSMakeSize(18, 18)

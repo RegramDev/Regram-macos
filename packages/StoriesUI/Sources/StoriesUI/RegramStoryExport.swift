@@ -99,7 +99,7 @@ func regramSaveStoryMedia(context: any AccountContextProtocol, file: TelegramMed
             guard !cancelled.with({ $0 }), isCurrent() else { notifyFinished(); return }
             guard allowed else {
                 notifyFinished()
-                alert(for: context.window, info: strings().unknownError)
+                alert(for: context.window, info: L.unscoped.unknownError)
                 return
             }
             let panel = NSSavePanel()
@@ -113,7 +113,7 @@ func regramSaveStoryMedia(context: any AccountContextProtocol, file: TelegramMed
                     guard !cancelled.with({ $0 }) else { notifyFinished(); return }
                     guard allowed else {
                         notifyFinished()
-                        alert(for: context.window, info: strings().unknownError)
+                        alert(for: context.window, info: L.unscoped.unknownError)
                         return
                     }
                     let source = URL(fileURLWithPath: data.path).resolvingSymlinksInPath()
@@ -143,7 +143,7 @@ func regramSaveStoryMedia(context: any AccountContextProtocol, file: TelegramMed
     }, error: { _ in
         notifyFinished()
         guard !cancelled.with({ $0 }), isCurrent() else { return }
-        alert(for: context.window, info: strings().unknownError)
+        alert(for: context.window, info: L.unscoped.unknownError)
     }))
     return ActionDisposable {
         _ = cancelled.swap(true)

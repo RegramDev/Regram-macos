@@ -53,6 +53,7 @@ enum RGAdDisclosure {
         }
         let boundaries = rgAdBoundaries(input.text)
         let lines = RGAdFilter.paragraphRanges(input.text)
+        guard lines.count <= 1024 else { return [] }
         let blocks = RGAdFilter.contextRanges(input.text)
         let sentences = RGAdFilter.semanticRanges(input.text, entities: input.entities)
         func text(_ range: RGAdRange) -> String { source.substring(with: range.nsRange) }

@@ -1,6 +1,7 @@
 import Cocoa
 import AVFoundation
 import ImageIO
+import FoundationUtils
 import Postbox
 import TelegramCore
 import TelegramContext
@@ -12,6 +13,7 @@ import TGUIKit
 import FilePanels
 import Localization
 import RegramCore
+import RegramUI
 import SwiftSignalKit
 
 private func mediaDetailsTitle(_ key: String) -> String {

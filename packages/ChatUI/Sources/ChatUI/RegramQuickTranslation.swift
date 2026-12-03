@@ -26,38 +26,61 @@ private func quickTranslationSourceText(_ message: Message) -> String {
     return message.text
 }
 
-private func regramQuickTranslationIsActive(_ item: ChatRowItem, message: Message, settings: RegramAccountSettings) -> Bool {
+private func regramQuickTranslationIsActive(_ item: any ChatHistoryMessageRow, message: Message, settings: RegramAccountSettings) -> Bool {
     if regramQuickTranslationLanguage(message, settings: settings) != nil { return true }
     if case .complete = item.entry.additionalData.translate { return true }
     return false
 }
 
-private func regramQuickTranslationCanProcess(_ item: ChatRowItem) -> Bool {
-    guard let rawMessage = item.message, !rgAdTextWasFiltered(rawMessage) else { return false }
+private func regramQuickTranslationCanProcess(message rawMessage: Message?, interaction: ChatInteraction) -> Bool {
+    guard let rawMessage, !rgAdTextWasFiltered(rawMessage) else { return false }
     let message = rgAdOriginalMessage(rawMessage)
     guard message.id.namespace == Namespaces.Message.Cloud,
-          regramSupportsSelectedTranslationProvider(message, cachedData: item.chatInteraction.presentation.cachedData),
+          regramSupportsSelectedTranslationProvider(message, cachedData: interaction.presentation.cachedData),
           !quickTranslationSourceText(message).isEmpty,
           message.adAttribute == nil,
           !message.media.contains(where: { $0 is TelegramMediaAction }) else { return false }
     return true
 }
 
-func regramQuickTranslationIsAvailable(_ item: ChatRowItem) -> Bool {
-    guard let rawMessage = item.message, item.isIncoming, regramQuickTranslationCanProcess(item) else { return false }
+private func regramQuickTranslationCanProcess(_ item: any ChatHistoryMessageRow) -> Bool {
+    regramQuickTranslationCanProcess(message: item.message, interaction: item.chatInteraction)
+}
+
+func regramQuickTranslationIsAvailable(message rawMessage: Message?, isIncoming: Bool, interaction: ChatInteraction) -> Bool {
+    guard let rawMessage, isIncoming, regramQuickTranslationCanProcess(message: rawMessage, interaction: interaction) else { return false }
     let message = rgAdOriginalMessage(rawMessage)
-    let accountId = item.context.peerId.toInt64()
+    let context = interaction.interactionContext
+    let accountId = context.peerId.toInt64()
     let settings = RegramPreferences.shared.settings(accountId: accountId)
     if regramQuickTranslationLanguage(message, settings: settings) != nil || RegramQuickTranslationTasks.shared.task(accountId: accountId, messageId: quickTranslationKey(message)) != nil { return true }
     let source = quickTranslationSourceText(message)
     guard settings["quickTranslateButton"].bool, source.unicodeScalars.contains(where: CharacterSet.letters.contains) else { return false }
+    let excluded: [NSRange]
+    if regramRichTranslationPage(message) == nil {
+        excluded = (message.textEntitiesAttribute?.entities ?? []).compactMap { entity -> NSRange? in
+            switch entity.type {
+            case .Pre, .Code, .Url, .Email, .Mention, .Hashtag, .BotCommand:
+                return NSRange(location: entity.range.lowerBound, length: entity.range.count)
+            default: return nil
+            }
+        }
+    } else {
+        excluded = []
+    }
+    let recognitionSource = RegramChatLanguagePolicy.recognitionText(.init(text: source, incoming: true, excludedRanges: excluded))
+    guard !recognitionSource.isEmpty else { return false }
     let appearance = appAppearance
-    let language = Translate.detectLanguage(for: source)
+    let language = Translate.detectLanguage(for: recognitionSource)
     let interfaceLanguage = RegramChatLanguagePolicy.interfaceCode(primary: appearance.language.primaryLanguage.languageCode, base: appearance.languageCode)
-    return RegramChatLanguagePolicy.canTranslateMessage(source: language, interfaceLanguage: interfaceLanguage, configured: item.context.sharedContext.baseSettings.doNotTranslate)
+    return RegramChatLanguagePolicy.canTranslateMessage(source: language, interfaceLanguage: interfaceLanguage, configured: context.sharedContext.baseSettings.doNotTranslate)
 }
 
-func regramToggleQuickTranslation(_ item: ChatRowItem) {
+func regramQuickTranslationIsAvailable(_ item: any ChatHistoryMessageRow) -> Bool {
+    regramQuickTranslationIsAvailable(message: item.message, isIncoming: item.isIncoming, interaction: item.chatInteraction)
+}
+
+func regramToggleQuickTranslation(_ item: any ChatHistoryMessageRow) {
     guard let rawMessage = item.message else { return }
     let message = rgAdOriginalMessage(rawMessage)
     let interaction = item.chatInteraction
@@ -100,12 +123,7 @@ func regramToggleQuickTranslation(_ item: ChatRowItem) {
     let external = settings["translationBackend"].string != "default"
     func externalRequest(_ configuration: RegramAccountSettings) -> Signal<(String, [MessageTextEntity]), TranslateFetchError> {
         let ranges = entities.enumerated().map { RGTranslationLinkPlan.ProtectedRange(range: NSRange(location: $0.element.range.lowerBound, length: $0.element.range.count), id: $0.offset) }
-        let protected = Set(entities.enumerated().compactMap { index, entity -> Int? in
-            switch entity.type {
-            case .Code, .Pre, .TextUrl, .TextMention, .Mention, .CustomEmoji: return index
-            default: return nil
-            }
-        })
+        let protected = regramProtectedTranslationEntityIds(in: message.text, entities: entities)
         return context.account.postbox.transaction { transaction -> [String]? in
             guard let current = transaction.getMessage(message.id), current.stableVersion == message.stableVersion,
                   regramSupportsSelectedTranslationProvider(current, cachedData: transaction.getPeerCachedData(peerId: current.id.peerId)) else { return nil }
@@ -173,7 +191,7 @@ func regramToggleQuickTranslation(_ item: ChatRowItem) {
     }))
 }
 
-private func regramToggleRichQuickTranslation(_ item: ChatRowItem, message: Message, target: String, token: UUID, configuration: String, isCurrent: @escaping () -> Bool) {
+private func regramToggleRichQuickTranslation(_ item: any ChatHistoryMessageRow, message: Message, target: String, token: UUID, configuration: String, isCurrent: @escaping () -> Bool) {
     let interaction = item.chatInteraction
     let context = item.context
     let accountId = context.peerId.toInt64()
@@ -189,7 +207,7 @@ private func regramToggleRichQuickTranslation(_ item: ChatRowItem, message: Mess
     fallback["translationBackend"] = .string("google")
     let translated: Signal<InstantPage, TranslateFetchError>
     if settings["translationBackend"].string == "default" {
-        translated = context.engine.messages.translateRichMessage(messageId: message.id, toLang: RegramChatLanguagePolicy.targetCode(target), persist: false)
+        translated = context.engine.messages.translateRichMessage(messageId: message.id, toLang: RegramChatLanguagePolicy.targetCode(target), storeTranslation: false)
         |> mapError { _ in TranslateFetchError.network }
         |> `catch` { _ -> Signal<InstantPage?, TranslateFetchError> in .single(nil) }
         |> mapToSignal { page -> Signal<InstantPage, TranslateFetchError> in
@@ -247,19 +265,19 @@ final class RegramQuickTranslationButton: ImageButton {
         progress.isEventLess = true
         addSubview(progress)
         scaleOnClick = true
-        set(cornerRadius: .half, for: .Normal)
+        layer?.cornerRadius = frameRect.height / 2
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(_ item: ChatRowItem) {
+    func update(_ item: any ChatHistoryMessageRow) {
         guard let rawMessage = item.message else { return }
         let message = rgAdOriginalMessage(rawMessage)
         let accountId = item.context.peerId.toInt64()
         let loading = RegramQuickTranslationTasks.shared.task(accountId: accountId, messageId: quickTranslationKey(message)) != nil
         let active = regramQuickTranslationIsActive(item, message: message, settings: RegramPreferences.shared.settings(accountId: accountId))
         backgroundColor = item.presentation.colors.grayBackground
-        set(image: item.presentation.icons.chat_translate, for: .Normal)
+        set(image: item.presentation.icons.chat_header_translate, for: .Normal)
         imageView.isHidden = loading
         progress.isHidden = !loading
         progress.progressColor = item.presentation.colors.accent
@@ -272,6 +290,7 @@ final class RegramQuickTranslationButton: ImageButton {
 
     override func layout() {
         super.layout()
+        layer?.cornerRadius = frame.height / 2
         progress.center()
     }
 }

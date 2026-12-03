@@ -48,11 +48,18 @@ public final class RGAdSemanticClassifier {
     private let resourceDirectory: URL?
     private var loaded: Loaded?
     private var acceleratedModel: MLModel?
+    private var compiledTempModelURL: URL?
     private var retryAfter: TimeInterval = 0
     private var scores = RGAdBoundedCache<String, Score>(countLimit: 2048, costLimit: 1792 * 1024)
     private var windowScores = RGAdBoundedCache<[Int32], Score>(countLimit: 512, costLimit: 256 * 1024)
 
     public init(resourceDirectory: URL? = nil) { self.resourceDirectory = resourceDirectory }
+
+    deinit {
+        if let compiledTempModelURL {
+            try? FileManager.default.removeItem(at: compiledTempModelURL)
+        }
+    }
 
     private func resource(_ name: String, _ ext: String) -> URL? {
         if let resourceDirectory {
@@ -81,8 +88,12 @@ public final class RGAdSemanticClassifier {
         let modelURL: URL
         if let compiled = resource("ReSieve", "mlmodelc") {
             modelURL = compiled
+        } else if let cachedTemp = compiledTempModelURL, FileManager.default.fileExists(atPath: cachedTemp.path) {
+            modelURL = cachedTemp
         } else if let raw = resource("ReSieve", "mlmodel") {
-            modelURL = try MLModel.compileModel(at: raw)
+            let compiled = try MLModel.compileModel(at: raw)
+            compiledTempModelURL = compiled
+            modelURL = compiled
         } else {
             throw RGAdFilterError.invalidModel
         }
@@ -328,8 +339,14 @@ public final class RGAdSemanticClassifier {
                 var contextualLead = true
                 if range == substantive.first, substantive.count >= 3, let score, score >= value.threshold {
                     let leadUpper: Int
-                    if let firstBlockIndex = blocks.firstIndex(where: { $0.contains(range) }), firstBlockIndex + 1 < blocks.count {
-                        leadUpper = blocks[firstBlockIndex + 1].upper
+                    if let firstBlockIndex = blocks.firstIndex(where: { $0.contains(range) }) {
+                        if blocks[firstBlockIndex].upper > range.upper {
+                            leadUpper = blocks[firstBlockIndex].upper
+                        } else if firstBlockIndex + 1 < blocks.count {
+                            leadUpper = blocks[firstBlockIndex + 1].upper
+                        } else {
+                            leadUpper = substantive[1].upper
+                        }
                     } else {
                         leadUpper = substantive[1].upper
                     }

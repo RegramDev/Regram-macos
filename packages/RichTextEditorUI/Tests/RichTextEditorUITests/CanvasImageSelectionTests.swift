@@ -43,9 +43,9 @@ final class CanvasImageSelectionTests: AppKitTestCase {
         let img = try imageBox(in: v)
         v.setCaret(global: img.textStart + 2)
         let before = v.boxes.count
-        let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
+        let e = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0,
                                  windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
-                                 isARepeat: false, keyCode: 36)!
+                                 isARepeat: false, keyCode: 36))
         v.keyDown(with: e)
         XCTAssertEqual(v.boxes.count, before + 1, "Shift+Enter adds a paragraph after the image")
         XCTAssertTrue(v.boxes[2] is BlockBox, "the new block after the image is a paragraph")
@@ -55,11 +55,12 @@ final class CanvasImageSelectionTests: AppKitTestCase {
     func test_clickHostedImage_resolvesImageContext() throws {
         let v = canvas()
         let img = try imageBox(in: v)
-        let point = CGPoint(x: img.frame.midX, y: img.mediaOrigin.y + img.mediaAreaHeight / 2)
-        let context = try XCTUnwrap(v.mediaContext(atCanvasPoint: point))
+        let rect = img.mediaAreaFrame
+        let mid = CGPoint(x: rect.midX, y: rect.midY)
+        let context = try XCTUnwrap(v.mediaContext(atCanvasPoint: mid))
         XCTAssertEqual(context.blockID, img.id.rawValue)
         XCTAssertEqual(context.kind, "image")
-        XCTAssertNil(v.mediaContext(atCanvasPoint: CGPoint(x: img.frame.midX, y: img.textOrigin.y + 1)))
+        XCTAssertNil(v.mediaContext(atCanvasPoint: CGPoint(x: rect.midX, y: img.textOrigin.y + 1)))
     }
 
     func test_clickImage_selectsWithAccent_togglesOff_andDeletes() throws {
@@ -80,6 +81,7 @@ final class CanvasImageSelectionTests: AppKitTestCase {
         let imgBox = try imageBox(in: v)
         let caret = v.caretRect(forGlobal: imgBox.textStart)
         XCTAssertGreaterThanOrEqual(caret.minY, imgBox.mediaOrigin.y + imgBox.mediaAreaHeight)
+        XCTAssertGreaterThan(caret.minY, imgBox.mediaAreaFrame.minY)
     }
 
     func test_caretAtImageGap_isVerticalBarAtImageLeadingEdge() throws {

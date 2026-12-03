@@ -13,6 +13,6 @@ let package = Package(
     targets: [
         .target(name: "RegramCore", resources: [.process("Resources"), .process("ReSieve/ReSieveModel")]),
         .target(name: "RegramSignals", dependencies: ["RegramCore", .product(name: "SwiftSignalKit", package: "SSignalKit")]),
-        .testTarget(name: "RegramCoreTests", dependencies: ["RegramCore", "RegramSignals"])
+        .testTarget(name: "RegramCoreTests", dependencies: ["RegramCore", "RegramSignals", .product(name: "SwiftSignalKit", package: "SSignalKit")])
     ]
 )

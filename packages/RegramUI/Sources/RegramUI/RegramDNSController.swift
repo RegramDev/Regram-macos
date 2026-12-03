@@ -50,26 +50,41 @@ public func RegramDNSController(context: any AccountContextProtocol, policy: Reg
     }
     let signal = combineLatest(promise.get(), appearanceSignal) |> map { state, _ -> InputDataSignalValue in
         var page = RegramPageBuilder(page: "dnsDiagnostics")
+        page.section("Diagnostics.Connection.Title")
+        page.row("mode", title: regramString("NetworkPolicy.DNSMode"), type: .context(regramString(policy.dnsMode.titleKey)))
+        if policy.dnsMode == .custom {
+            page.row("endpoint", title: regramString("NetworkPolicy.Endpoint"), type: .context(policy.endpoint))
+        }
+        page.row("route", title: regramString("Diagnostics.Connection.Title"), type: .context(regramString(route)))
+        page.row("ipPolicy", title: regramString("NetworkPolicy.IP"), type: .context(regramString(policy.ipVersion.titleKey)))
         page.section()
-        page.text(regramString(policy.dnsMode.titleKey), header: true)
-        if policy.dnsMode == .custom { page.text(policy.endpoint) }
-        page.text(regramString(route))
-        page.text(regramString("NetworkPolicy.IP") + ": " + regramString(policy.ipVersion.titleKey))
-        if state.running { page.row("host", title: state.host, enabled: false) }
+        if state.running { page.row("host", title: regramString("DNSDiagnostics.Host"), type: .context(state.host), enabled: false) }
         else { page.input("host", value: state.host, title: regramString("DNSDiagnostics.Host"), limit: 253) }
         page.row("start", title: regramString(state.running ? "Common.Cancel" : "DNSDiagnostics.Start"), type: state.running ? .loading : .none, enabled: !state.host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (policy.dnsMode != .custom || RegramNetworkPolicy.validEndpoint(policy.endpoint)), action: { if value.with({ $0.running }) { cancel() } else { start() } })
         page.text(regramString("DNSDiagnostics.Notice"))
         if !state.running && !state.results.isEmpty {
             page.section("DNSDiagnostics.PolicyAddresses")
             let addresses = RegramDNSDiagnostics.orderedAddresses(state.results.flatMap(\.addresses), policy: policy.ipVersion)
-            if addresses.isEmpty { page.text(regramString("DNSDiagnostics.NoPolicyAddresses")) }
-            for address in addresses { page.text(address) }
+            if addresses.isEmpty {
+                page.row("policyEmpty", title: regramString("DNSDiagnostics.NoPolicyAddresses"), color: theme.colors.grayText)
+            } else {
+                for (index, address) in addresses.enumerated() {
+                    page.row("policy.\(index)", title: address, type: .context("#\(index + 1)"))
+                }
+            }
         }
         for result in state.results {
             page.section()
-            page.text(result.family == 4 ? "IPv4 · A" : "IPv6 · AAAA", header: true)
-            page.text(result.addresses.first ?? regramString("DNSDiagnostics.Failed"))
-            if let milliseconds = result.milliseconds { page.text(String(format: "%.0f ms", milliseconds)) }
+            let familyTitle = result.family == 4 ? "IPv4 · A" : "IPv6 · AAAA"
+            let latency = result.milliseconds.map { String(format: "%.0f ms", $0) } ?? ""
+            page.text(latency.isEmpty ? familyTitle : "\(familyTitle) · \(latency)", header: true)
+            if result.addresses.isEmpty {
+                page.row("family.\(result.family).failed", title: regramString("DNSDiagnostics.Failed"), color: theme.colors.redUI)
+            } else {
+                for (index, address) in result.addresses.enumerated() {
+                    page.row("family.\(result.family).\(index)", title: address, type: index == 0 && !latency.isEmpty ? .context(latency) : .none)
+                }
+            }
         }
         return InputDataSignalValue(entries: page.entries)
     }

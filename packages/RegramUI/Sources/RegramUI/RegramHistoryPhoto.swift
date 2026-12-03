@@ -1,6 +1,5 @@
 import Cocoa
 import TGUIKit
-import GeneralRows
 import TelegramTheme
 import InputDataUI
 import SwiftSignalKit
@@ -23,7 +22,7 @@ final class RegramHistoryPhotoRowItem: GeneralRowItem {
     override func viewClass() -> AnyClass { RegramHistoryPhotoRowView.self }
 }
 
-private final class RegramHistoryPhotoRowView: GeneralContainableRowView {
+private final class RegramHistoryPhotoRowView: RegramNativeRowView {
     private let scroll = NSScrollView()
     private let imageView = NSImageView()
     private let cover = NSVisualEffectView()
@@ -50,6 +49,11 @@ private final class RegramHistoryPhotoRowView: GeneralContainableRowView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override func updateColors() {
+        super.updateColors()
+        label.textColor = theme.colors.text
+    }
 
     override func set(item: TableRowItem, animated: Bool = false) {
         super.set(item: item, animated: animated)
@@ -87,11 +91,14 @@ private final class RegramHistoryPhotoRowView: GeneralContainableRowView {
 }
 
 func regramHistoryImageController(context: any AccountContextProtocol, image: NSImage) -> InputDataController {
-    let rows: [InputDataEntry] = [
-        .sectionId(0, type: .normal),
-        .custom(sectionId: 1, index: 0, value: .none, identifier: InputDataIdentifier("history_image_detail"), equatable: InputDataEquatable(image.size), comparable: nil, item: { size, stableId in
-            RegramHistoryPhotoRowItem(size, stableId: stableId, image: image, concealed: false, zoomable: true, action: {})
-        })
-    ]
-    return RegramFormController(dataSignal: .single(InputDataSignalValue(entries: rows)), title: regramString("EditHistory.ViewPhoto"), removeAfterDisappear: false, hasDone: false)
+    let signal = appearanceSignal |> map { _ -> InputDataSignalValue in
+        let rows: [InputDataEntry] = [
+            .sectionId(0, type: .normal),
+            .custom(sectionId: 1, index: 0, value: .none, identifier: InputDataIdentifier("history_image_detail"), equatable: InputDataEquatable(image.size), comparable: nil, item: { size, stableId in
+                RegramHistoryPhotoRowItem(size, stableId: stableId, image: image, concealed: false, zoomable: true, action: {})
+            })
+        ]
+        return InputDataSignalValue(entries: rows)
+    }
+    return RegramFormController(dataSignal: signal, title: regramString("EditHistory.ViewPhoto"), removeAfterDisappear: false, hasDone: false)
 }

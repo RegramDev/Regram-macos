@@ -22,6 +22,7 @@ final class RegramNicknameMentionInputResolver {
     private let context: any AccountContextProtocol
     private let disposable = MetaDisposable()
     private var generation: UInt64 = 0
+    private var negativeCache: [String: TimeInterval] = [:]
 
     init(context: any AccountContextProtocol) { self.context = context }
     deinit { disposable.dispose() }
@@ -44,8 +45,10 @@ final class RegramNicknameMentionInputResolver {
             }
         }
         let candidates = RegramNicknameMentionPolicy.candidates(text: input.inputText, mentionRanges: mentionRanges, excludedRanges: excluded, selection: input.selectionRange)
+        let now = ProcessInfo.processInfo.systemUptime
+        negativeCache = negativeCache.filter { now - $0.value < 60 }
         var names: [String] = []
-        for candidate in candidates where !names.contains(candidate.username) {
+        for candidate in candidates where !names.contains(candidate.username) && negativeCache[candidate.username] == nil {
             if names.count < RegramNicknameMentionPolicy.maximumResolvedUsernames { names.append(candidate.username) }
         }
         guard !names.isEmpty else { return }
@@ -60,11 +63,18 @@ final class RegramNicknameMentionInputResolver {
         }
         disposable.set((lookup |> deliverOnMainQueue).start(next: { [weak self] values in
             guard let self, self.generation == token, RegramPreferences.shared.settings(accountId: accountId)["mentionAsUserIdLink"].bool, canApply() else { return }
+            let resolvedAt = ProcessInfo.processInfo.systemUptime
             var peers: [String: Peer] = [:]
             for (name, peer) in values {
-                guard case let .user(user)? = peer else { continue }
+                guard case let .user(user)? = peer else {
+                    self.negativeCache[name] = resolvedAt
+                    continue
+                }
                 let aliases = user.usernames.map { $0.username.lowercased() } + [user.username?.lowercased()].compactMap { $0 }
-                guard aliases.contains(name) else { continue }
+                guard aliases.contains(name) else {
+                    self.negativeCache[name] = resolvedAt
+                    continue
+                }
                 peers[name] = user
             }
             let original = input.attributedString()

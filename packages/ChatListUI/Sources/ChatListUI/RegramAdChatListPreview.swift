@@ -173,16 +173,6 @@ final class RegramAdChatListPreview {
         }
         previewStamps = stamps
         let entries = presentation.entries.map { entry -> UIChatListEntry in
-            if let stamp = stamps[entry.stableId],
-                case .chat(
-                    let item, let activities, let addition, let filter, let hidden, let forum, let appear, let hideContent, let folders,
-                    let categories, let canPreview, let revision) = entry
-            {
-                return .chat(
-                    item, activities, addition, filter: filter, generalStatus: hidden, selectedForum: forum, appearMode: appear,
-                    hideContent: hideContent, folders: folders, communityCategories: categories, canPreviewChat: canPreview,
-                    regramRevision: revision &+ (stamp.revision << 32))
-            }
             if case .group(let index, let item, let animated, let hidden, let appear, let hideContent, let stories) = entry,
                 let message = item.topMessage?._asMessage()
             {

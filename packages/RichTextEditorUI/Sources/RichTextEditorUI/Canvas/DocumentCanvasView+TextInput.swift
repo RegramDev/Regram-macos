@@ -259,6 +259,7 @@ extension DocumentCanvasView: NSTextInputClient {
         head = composition.head
         pendingFormatToggles = composition.pendingFormat
         inputContext?.discardMarkedText()
+        postAccessibilityValueChanged()
         refreshInputComposition()
     }
 

@@ -15,7 +15,8 @@ func regramRepeatCopyMessages(_ messages: [Message], interaction: ChatInteractio
     for message in messages {
         guard message.id.namespace == Namespaces.Message.Cloud, !message.containsSecretMedia,
               !message.isCopyProtected(cachedData: interaction.presentation.cachedData),
-              !message.attributes.contains(where: { $0 is RichTextMessageAttribute }) else { return nil }
+              !message.media.contains(where: { $0 is TelegramMediaPaidContent || $0 is TelegramMediaExpiredContent }),
+              !message.attributes.contains(where: { $0 is RichTextMessageAttribute || $0 is AutoclearTimeoutMessageAttribute || $0 is AutoremoveTimeoutMessageAttribute }) else { return nil }
         var media: Media?
         for value in message.media {
             if value is TelegramMediaWebpage { continue }

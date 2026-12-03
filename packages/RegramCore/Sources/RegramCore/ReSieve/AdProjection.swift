@@ -82,7 +82,8 @@ public enum RGAdFilter {
                         && (isInlineCodeLabel(entity, source: source)
                             || (disclosedRanges.contains(range) && RGAdDisclosure.isTextLabel(entity, source: source))
                             || (!disclosedRanges.isEmpty && RGAdDisclosure.isProseBlock(entity, source: source)))
-                    return !wholeCard && !confirmedRanges.contains(where: { $0.contains(range) })
+                    let disclosedInlineCode = disclosedRanges.contains(range) && isInlineCodeLabel(entity, source: source)
+                    return !wholeCard && !disclosedInlineCode && !confirmedRanges.contains(where: { $0.contains(range) })
                 case .quote:
                     let wholeCard = entireMessageIsAd && range == RGAdRange(0, source.length)
                     let disclosedSection = disclosedRanges.contains(range) && range.contains(entity.range)
@@ -101,11 +102,14 @@ public enum RGAdFilter {
             guard suffix.count >= 3 else { continue }
             let suffixRange = (line as NSString).range(of: suffix, options: .backwards)
             let lower = paragraph.lower + suffixRange.location
+            let hasLeadingContent = !((line as NSString).substring(to: suffixRange.location)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             var next = index + 1
             while next < paragraphs.count
                 && source.substring(with: paragraphs[next].nsRange).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             { next += 1 }
-            let separatorBlock = RGAdRange(lower, next < paragraphs.count ? paragraphs[next].lower : paragraph.upper)
+            let defaultUpper = next < paragraphs.count ? paragraphs[next].lower : paragraph.upper
+            let upper = hasLeadingContent ? paragraph.lower + NSMaxRange(suffixRange) : defaultUpper
+            let separatorBlock = RGAdRange(lower, upper)
             if next < paragraphs.count && ranges.contains(where: { $0.contains(paragraphs[next]) }) {
                 let protected = input.entities.contains { entity in
                     guard entity.kind != .format, entity.range.intersects(separatorBlock) else { return false }

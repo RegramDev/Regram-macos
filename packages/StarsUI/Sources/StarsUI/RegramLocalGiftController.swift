@@ -1,6 +1,5 @@
 import Cocoa
 import TGUIKit
-import GeneralRows
 import InputDataUI
 import AlertsUI
 import TelegramCore
@@ -27,6 +26,10 @@ func regramGiftError(_ error: RGLocalGiftsError) -> String {
     case .storage: key = "LocalGifts.StorageError"
     }
     return regramGiftString(key)
+}
+
+func regramUnavailableLocalGift(context: any AccountContextProtocol, window: Window? = nil) {
+    alert(for: window ?? context.window, info: regramGiftString(regramLocalGiftsEnabled(context: context) ? "LocalGifts.StorageError" : "LocalGifts.Disabled"))
 }
 
 func regramPresentLocalGiftPurchase(context: any AccountContextProtocol, gift: StarGift, price: Int64, currency: RGLocalGiftCurrency = .stars, window: Window, completion: ((Bool) -> Void)? = nil) {
@@ -118,7 +121,7 @@ final class RegramLocalGiftDetails {
         guard isActive else { return }
         guard let current = current() else { unavailable(window: window); return }
         let token = generation
-        verifyAlert(for: window, header: strings().giftDeleteTitle, information: regramGiftString("LocalGifts.RemoveHint"), ok: strings().modalDelete, successHandler: { [weak self] _ in
+        verifyAlert(for: window, header: L.gift.deleteTitle, information: regramGiftString("LocalGifts.RemoveHint"), ok: L.modal.delete, successHandler: { [weak self] _ in
             guard let self, self.isActive, self.generation == token else { return }
             guard self.current()?.purchase == current.purchase else { self.unavailable(window: window); return }
             switch regramRemoveLocalGift(context: self.context, purchase: current.purchase, expectedGift: self.initialGift) {
@@ -136,7 +139,7 @@ final class RegramLocalGiftDetails {
         request.set(showModalProgress(signal: context.engine.payments.starGiftUpgradePreview(giftId: gift.id) |> deliverOnMainQueue, for: window).start(next: { [weak self] preview in
             guard let self, self.isActive, self.generation == token else { return }
             guard self.current()?.purchase == current.purchase, let preview, let peer = self.context.myPeer else { self.unavailable(window: window); return }
-            let controller = StarGift_Nft_Controller(context: self.context, gift: current.gift, source: .preview(EnginePeer(peer), preview), localUpgradePurchaseId: current.purchase.id, localUpgradeExpectedGift: current.purchase.gift)
+            guard let controller = StarGift_Nft_Controller(context: self.context, gift: current.gift, source: .preview(EnginePeer(peer), preview), localUpgradePurchaseId: current.purchase.id, localUpgradeExpectedGift: current.purchase.gift) else { return }
             guard self.isActive, self.generation == token else { return }
             guard self.current()?.purchase == current.purchase else { self.unavailable(window: window); return }
             completion()
@@ -151,19 +154,10 @@ func regramLocalGiftPurpose(gift: StarGift, purchase: RGLocalGiftPurchase) -> St
     .starGift(gift: gift, convertStars: nil, text: nil, entities: nil, nameHidden: false, savedToProfile: purchase.savedToProfile, converted: false, fromProfile: true, upgraded: false, prepaidUpgradeHash: nil, transferStars: nil, canExportDate: nil, reference: nil, sender: nil, saverId: nil, canTransferDate: nil, canResaleDate: nil, dropOriginalDetailsStars: nil, canUpgrade: gift.generic?.upgradeStars != nil, number: nil, isRefunded: false, canCraftAt: nil, craftChancePermille: nil, upgradeStars: nil)
 }
 
-func regramUnavailableLocalGiftController(context: any AccountContextProtocol) -> InputDataModalController {
-    let controller = InputDataController(dataSignal: .single(InputDataSignalValue(entries: [])), title: "", hasDone: false)
-    let modal = InputDataModalController(controller)
-    controller.didAppear = { [weak modal] _ in
-        modal?.modal?.close()
-        alert(for: context.window, info: regramGiftString(regramLocalGiftsEnabled(context: context) ? "LocalGifts.StorageError" : "LocalGifts.Disabled"))
-    }
-    return modal
-}
-
-func RegramLocalGiftController(context: any AccountContextProtocol, purchaseId: UUID?, profileGifts: ProfileGiftsContext? = nil) -> InputDataModalController {
+func RegramLocalGiftController(context: any AccountContextProtocol, purchaseId: UUID?, profileGifts: ProfileGiftsContext? = nil, window: Window? = nil) -> ModalViewController? {
     guard let details = RegramLocalGiftDetails(context: context, purchaseId: purchaseId), let current = details.current(), let me = context.myPeer else {
-        return regramUnavailableLocalGiftController(context: context)
+        regramUnavailableLocalGift(context: context, window: window)
+        return nil
     }
     let owner = regramLocalAppearancePeer(context: context, peer: EnginePeer(me))
     let transaction = StarsContext.State.Transaction(flags: [.isLocal, .isGift], id: "", count: .init(amount: .init(value: current.purchase.price, nanos: 0), currency: current.purchase.currency == .ton ? .ton : .stars), date: current.purchase.date, peer: .peer(owner), title: nil, description: nil, photo: nil, transactionDate: nil, transactionUrl: nil, paidMessageId: nil, giveawayMessageId: nil, media: [], subscriptionPeriod: nil, starGift: current.gift, floodskipNumber: nil, starrefCommissionPermille: nil, starrefPeerId: nil, starrefAmount: nil, paidMessageCount: nil, premiumGiftMonths: nil, adsProceedsFromDate: nil, adsProceedsToDate: nil)
@@ -181,11 +175,19 @@ public func regramPresentLocalGiftResale(context: any AccountContextProtocol, gi
     var refresh: ((ModalAlertData) -> Void)?
     func data() -> ModalAlertData {
         let price = amounts.first { $0.currency == currency }
-        return ModalAlertData(title: strings().starNftGiftConfirmTitle, info: regramGiftString("LocalGifts.Notice"), description: nil, ok: strings().starNftGiftConfirmOk(price?.fullyFormatted ?? ""), options: [], mode: .confirm(text: strings().modalCancel, isThird: false), header: .init(id: "header", value: { size, stableId, _ in
-            TransferUniqueGiftHeaderItem(size, stableId: stableId, gift: gift, toPeer: EnginePeer(peer), context: context, transferType: .buy(onlyTon: gift.resellForTonOnly), buyForSelected: currency, callback: { selected in currency = selected; refresh?(data()) })
-        }), footer: .init(id: "footer", value: { size, stableId, _, _ in
-            InputDataTableBasedItem(size, stableId: stableId, viewType: .singleItem, rows: getTransferAttributesRows(gift: gift), context: context)
-        }))
+        return ModalAlertData(
+            title: L.star.nftGiftConfirmTitle,
+            info: regramGiftString("LocalGifts.Notice"),
+            description: nil,
+            ok: L.star.nftGiftConfirmOk(price?.fullyFormatted ?? ""),
+            options: [],
+            mode: .confirm(text: L.modal.cancel, isThird: false),
+            header: TransferUniqueGiftHeader.header(gift: gift, toPeer: EnginePeer(peer), context: context, transferType: .buy(onlyTon: gift.resellForTonOnly), buyForSelected: currency, onBuyChanged: { selected in
+                currency = selected
+                refresh?(data())
+            }),
+            footer: StarGiftAttributesFooter.footer(gift: gift)
+        )
     }
     showModalAlert(for: window, data: data(), completion: { _ in
         guard let price = amounts.first(where: { $0.currency == currency }), price.amount.nanos == 0, price.amount.value > 0 else { alert(for: window, info: regramGiftString("LocalGifts.InvalidAmount")); return }

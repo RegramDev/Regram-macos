@@ -21,7 +21,7 @@ public enum RegramNicknameMentionPolicy {
         guard selection.isEmpty, selection.lowerBound >= 0, selection.upperBound <= string.length else { return [] }
         var seen = Set<Int>()
         return mentionRanges.compactMap { range in
-            guard range.count > 1, range.lowerBound >= 0, range.upperBound <= string.length,
+            guard range.count >= 5, range.lowerBound >= 0, range.upperBound <= string.length,
                   !excludedRanges.contains(where: { $0.overlaps(range) }),
                   !range.contains(selection.lowerBound) || selection.lowerBound == range.lowerBound,
                   seen.insert(range.lowerBound).inserted else { return nil }
