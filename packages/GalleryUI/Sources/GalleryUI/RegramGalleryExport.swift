@@ -48,7 +48,7 @@ func regramSaveGalleryFile(path: String, defaultName: String? = nil, window: Win
     window.level = .normal
     panel.begin { response in
         window.level = level
-        guard response == .OK, let destination = panel.url, source.standardizedFileURL != destination.standardizedFileURL else { return }
+        guard isCurrent(), response == .OK, let destination = panel.url, source.standardizedFileURL != destination.standardizedFileURL else { return }
         _ = (validate() |> deliverOnMainQueue).startStandalone(next: { allowed in
             guard allowed else { return }
             DispatchQueue.global(qos: .userInitiated).async {
@@ -57,7 +57,7 @@ func regramSaveGalleryFile(path: String, defaultName: String? = nil, window: Win
                     let replacementDir = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
                     defer { try? manager.removeItem(at: replacementDir) }
                     let temporary = replacementDir.appendingPathComponent(destination.lastPathComponent)
-                    try manager.copyItem(at: source, to: temporary)
+                    try MediaBoxContent.copyItem(atPath: source.path, toPath: temporary.path)
                     if (try? manager.attributesOfItem(atPath: destination.path)) != nil {
                         _ = try manager.replaceItemAt(destination, withItemAt: temporary)
                     } else {

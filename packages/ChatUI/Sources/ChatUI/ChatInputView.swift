@@ -449,7 +449,7 @@ public class ChatInputView: View {
     private func updateRegramInputPreferences() {
         let settings = RegramPreferences.shared.settings(accountId: chatInteraction.context.peerId.toInt64())
         updateAttachments(chatInteraction.presentation, false)
-        var state = ChatInputView.sendButtonState(from: chatInteraction.presentation)
+        var state = ChatInputView.sendButtonState(from: chatInteraction.presentation, hasRichDraft: chatInteraction.richTextDraft != nil || container.hasStagedFiles, canStopIncomingStreamingMessage: canStopIncomingStreamingMessage)
         if state.kind == .voice && settings["hideRecordingButton"].bool { state.kind = .send; state.isSendEnabled = false }
         updateSendButton(state, animated: false)
         updateLayout(size: frame.size, transition: .immediate)

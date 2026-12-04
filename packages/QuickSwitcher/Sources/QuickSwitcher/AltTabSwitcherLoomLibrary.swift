@@ -60,13 +60,13 @@ public final class AltTabSwitcher {
 }
 
 enum AltTabSwitcherLoomLibrary {
-    static func make(context: any AccountContextProtocol, peers: [Peer], switcher: AltTabSwitcher) -> (libraries: LoomLibraries, images: LoomPeerAvatars) {
+    static func make(context: any AccountContextProtocol, entries: [AltTabSwitcherEntry], switcher: AltTabSwitcher) -> (libraries: LoomLibraries, images: LoomPeerAvatars) {
         let libraries = LoomLibraries([LoomTelegramLibraries.altTab])
         let images = LoomPeerAvatars(account: context.account, fallback: (context as? LoomUIContextProviding)?.loomImages, placeholderFont: { _ in .avatar(22) })
         let accountPeerId = context.peerId
         libraries.implementSource("altTab.peers") { _, _, update in
-            images.update(peers)
-            update(record(peers, accountPeerId: accountPeerId))
+            images.update(entries.map(\.peer))
+            update(record(entries, accountPeerId: accountPeerId))
             return {}
         }
         libraries.implementSource("altTab.input") { _, _, update in
@@ -84,14 +84,15 @@ enum AltTabSwitcherLoomLibrary {
         return (libraries, images)
     }
 
-    static func record(_ peers: [Peer], accountPeerId: PeerId) -> Value {
+    static func record(_ entries: [AltTabSwitcherEntry], accountPeerId: PeerId) -> Value {
         .record([
             "ready": .bool(true),
-            "items": .list(peers.enumerated().map { index, peer in
-                let saved = peer.id == accountPeerId
+            "items": .list(entries.enumerated().map { index, entry in
+                let peer = entry.peer
+                let saved = entry.targetId == accountPeerId
                 return .record([
                     "index": .int(index),
-                    "id": .string(String(peer.id.toInt64())),
+                    "id": .string(String(entry.targetId.toInt64())),
                     "title": .string(saved ? L.peer.savedMessages : peer.compactDisplayTitle),
                     "avatar": .string(saved ? LoomPeerAvatars.savedLookName(peer.id, accountPeerId: accountPeerId) : LoomPeerAvatars.name(peer.id)),
                 ])
@@ -104,12 +105,28 @@ enum AltTabSwitcherLoomLibrary {
     }
 }
 
+public struct AltTabSwitcherEntry {
+    public let peer: Peer
+    public let targetId: PeerId
+
+    public init(peer: Peer, targetId: PeerId) {
+        self.peer = peer
+        self.targetId = targetId
+    }
+}
+
 public struct AltTabSwitcherData {
-    public let peers: [Peer]
+    public let entries: [AltTabSwitcherEntry]
+    public var peers: [Peer] { entries.map(\.peer) }
     public let isEmpty: Bool
 
+    public init(entries: [AltTabSwitcherEntry]) {
+        self.entries = entries
+        self.isEmpty = entries.isEmpty
+    }
+
     public init(peers: [Peer]) {
-        self.peers = peers
+        self.entries = peers.map { AltTabSwitcherEntry(peer: $0, targetId: $0.id) }
         self.isEmpty = peers.isEmpty
     }
 }
@@ -120,25 +137,29 @@ public func preloadAltTabSwitcherData(context: any AccountContextProtocol) -> Si
             let recentPeerIds = Array(peerIds.prefix(8))
 
             guard !recentPeerIds.isEmpty, let context = context else {
-                return .single(AltTabSwitcherData(peers: []))
+                return .single(AltTabSwitcherData(entries: []))
             }
 
             return context.account.postbox.multiplePeersView(recentPeerIds)
                 |> take(1)
-                |> map { view -> AltTabSwitcherData in
-                    var orderedPeers: [Peer] = []
-                    for peerId in recentPeerIds {
-                        if let peer = view.peers[peerId] {
+                |> mapToSignal { view -> Signal<AltTabSwitcherData, NoError> in
+                    let secretPartnerIds = recentPeerIds.compactMap { (view.peers[$0] as? TelegramSecretChat)?.associatedPeerId }
+                    let partners: Signal<[PeerId: Peer], NoError> = secretPartnerIds.isEmpty ? .single([:]) : context.account.postbox.multiplePeersView(secretPartnerIds) |> take(1) |> map { $0.peers }
+                    return partners |> map { partners in
+                        var orderedEntries: [AltTabSwitcherEntry] = []
+                        var seen = Set<PeerId>()
+                        for peerId in recentPeerIds {
+                            guard let peer = view.peers[peerId] else { continue }
                             if let secretChat = peer as? TelegramSecretChat {
-                                if let associatedPeerId = secretChat.associatedPeerId, let associatedPeer = view.peers[associatedPeerId] {
-                                    orderedPeers.append(associatedPeer)
+                                if let associatedPeerId = secretChat.associatedPeerId, let associatedPeer = partners[associatedPeerId] ?? view.peers[associatedPeerId], seen.insert(secretChat.id).inserted {
+                                    orderedEntries.append(AltTabSwitcherEntry(peer: associatedPeer, targetId: secretChat.id))
                                 }
-                            } else {
-                                orderedPeers.append(peer)
+                            } else if seen.insert(peer.id).inserted {
+                                orderedEntries.append(AltTabSwitcherEntry(peer: peer, targetId: peer.id))
                             }
                         }
+                        return AltTabSwitcherData(entries: orderedEntries)
                     }
-                    return AltTabSwitcherData(peers: orderedPeers)
                 }
         }
 }

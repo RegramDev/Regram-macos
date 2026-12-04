@@ -10,6 +10,8 @@ import LoomTelegram
 import LoomUI
 import Postbox
 import PremiumStatusUI
+import RegramCore
+import RegramSignals
 import ShortPeerRow
 import StoriesUI
 import SwiftSignalKit
@@ -27,6 +29,7 @@ enum PeerMediaGroupMembersLoomLibrary {
         let activities: [PeerId: PeerInputActivity]
         let editing: Bool
         let profileTheme: PeerInfoRowTheme?
+        let hideStories: Bool
     }
 
     private struct Member {
@@ -122,19 +125,22 @@ enum PeerMediaGroupMembersLoomLibrary {
                 }
             }
 
-            let peerView = origin.preservingPresentation(context.account.postbox.peerView(id: peerId))
-                |> mapToSignal { [context, origin] view -> Signal<(PeerView, [PeerId: PeerStoryStats]), NoError> in
+            let hideStories = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["hideStories", "features.disableChatAvatarStories"])
+                |> map { $0["hideStories"].bool || $0["features.disableChatAvatarStories"].bool }
+                |> distinctUntilChanged
+            let peerView = origin.preservingPresentation(combineLatest(context.account.postbox.peerView(id: peerId), hideStories))
+                |> mapToSignal { [context, origin] view, hideStories -> Signal<(PeerView, [PeerId: PeerStoryStats], Bool), NoError> in
                     if let peer = peerViewMainPeer(view), origin.restricting(peerId: peer.id).isExcluded {
                         origin.scope?.exclude()
                     }
                     let presentation = origin.beginPresentation()
                     defer { presentation.end() }
-                    guard let cached = view.cachedData as? CachedGroupData, let participants = cached.participants else {
-                        return .single((view, [:]))
+                    guard !hideStories, let cached = view.cachedData as? CachedGroupData, let participants = cached.participants else {
+                        return .single((view, [:], hideStories))
                     }
                     let key: PostboxViewKey = .peerStoryStats(peerIds: Set(participants.participants.map(\.peerId)))
                     return context.account.postbox.combinedView(keys: [key]) |> map {
-                        (view, ($0.views[key] as? PeerStoryStatsView)?.storyStats ?? [:])
+                        (view, ($0.views[key] as? PeerStoryStatsView)?.storyStats ?? [:], hideStories)
                     }
                 }
 
@@ -142,7 +148,7 @@ enum PeerMediaGroupMembersLoomLibrary {
                 |> map { Dictionary($0.map { ($0.0, $0.1) }, uniquingKeysWith: { _, latest in latest }) }
             return origin.preservingPresentation(combineLatest(queue: .mainQueue(), peerView, channelMembers, activity, editing, profileTheme))
                 |> map { peers, channel, activities, editing, profileTheme in
-                    Input(view: peers.0, stories: peers.1, channelMembers: channel, activities: activities, editing: editing, profileTheme: profileTheme)
+                    Input(view: peers.0, stories: peers.1, channelMembers: channel, activities: activities, editing: editing, profileTheme: profileTheme, hideStories: peers.2)
                 }
         }
 
@@ -249,7 +255,7 @@ enum PeerMediaGroupMembersLoomLibrary {
                 guard !peer.rawDisplayTitle.isEmpty else { return nil }
                 var member = Member(
                     peer: peer, presence: participant.presences[peer.id] as? TelegramUserPresence,
-                    activity: Self.memberActivity(for: peer, input.activities[peer.id]), story: input.channelMembers.peerStoryStats[peer.id],
+                    activity: Self.memberActivity(for: peer, input.activities[peer.id]), story: input.hideStories ? nil : input.channelMembers.peerStoryStats[peer.id],
                     channelParticipant: participant
                 )
                 member.canEditTag = (peer.id == accountId && channel.hasPermission(.editRank)) || channel.hasPermission(.manageRanks)
@@ -390,6 +396,8 @@ enum PeerMediaGroupMembersLoomLibrary {
             case "remove" where !removing.contains(id) && (member.canRemove || (editing && member.deletable)):
                 remove(id, origin: target)
             case "story" where member.story != nil:
+                let settings = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())
+                guard !settings["hideStories"].bool && !settings["features.disableChatAvatarStories"].bool else { break }
                 openStory(id)
             default:
                 break
@@ -436,6 +444,8 @@ enum PeerMediaGroupMembersLoomLibrary {
         }
 
         func refreshStories(_ value: Value) {
+            let settings = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())
+            guard !settings["hideStories"].bool && !settings["features.disableChatAvatarStories"].bool else { return }
             guard case let .list(rows) = value else { return }
             let ids = rows.compactMap { row -> PeerId? in
                 guard let rawId = Int64(row.text) else { return nil }

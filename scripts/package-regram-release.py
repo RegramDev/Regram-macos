@@ -57,8 +57,7 @@ def package_application(source, output, architecture, identity):
         app = contents / "Regram.app"
         subprocess.run(["ditto", str(source), str(app)], check=True)
         count = thin_application(app, architecture)
-        subprocess.run(["xcrun", "strip", "-S", "-x", str(app / "Contents/MacOS/Regram")], check=True)
-        subprocess.run(["python3", str(ROOT / "buildbox/verify-no-labs.py"), str(app)], check=True)
+        INSTALL.prepare_release_bundle(app)
         INSTALL.sign_application(app, identity)
         INSTALL.verify_signed_bundle(app)
         size = sum(path.stat().st_size for path in app.rglob("*") if path.is_file() and not path.is_symlink())

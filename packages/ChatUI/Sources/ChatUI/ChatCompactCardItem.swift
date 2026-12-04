@@ -469,9 +469,9 @@ final class ChatCompactCardItem: HostedRowItem, ChatHistoryMessageRow, ChatCompa
         case let .call(call):
             return ChatLoomDrawnCall.draw(call, size: geometry.contentSize, chrome: &chrome)
         case let .todo(todo):
-            return ChatLoomDrawnTodo.draw(todo.drawn(presentation: presentation), chrome: &chrome)
+            return ChatLoomDrawnTodo.draw(todo.drawn(presentation: presentation, isLeftAligned: isLeftAligned), chrome: &chrome)
         case let .poll(poll):
-            return ChatLoomDrawnPoll.draw(poll.drawn(presentation: presentation), chrome: &chrome, listScale: isBubbled ? nil : backingScale)
+            return ChatLoomDrawnPoll.draw(poll.drawn(presentation: presentation, isLeftAligned: isLeftAligned), chrome: &chrome, listScale: isBubbled ? nil : backingScale)
         case let .invoice(invoice):
             return ChatLoomDrawnInvoice.draw(invoice.drawn(), chrome: &chrome)
         case let .giveaway(giveaway):

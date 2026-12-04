@@ -50,7 +50,9 @@ public enum ChatListLoomLibrary {
             let view = combineLatest(chatListViewForLocation(chatListLocation: .savedMessagesChats(peerId: context.peerId), location: .Initial(0, nil), filter: nil, account: context.account), HiddenChatsContext.context(for: context.account).visibility) |> deliverOnPrepareQueue |> map { view, visibility -> ([Peer], Value) in
                 let items = Array(visibility.apply(to: view.list).items.reversed())
                 let records = items.map {
-                    savedRecord(peer: $0.renderedPeer.peer?._asPeer(), peerId: $0.renderedPeer.peerId, messages: $0.messages.map { $0._asMessage() }, renderedPeer: $0.renderedPeer, pinned: $0.chatListIndex.pinningIndex != nil, muted: $0.isMuted, context: context, canUnhide: visibility.isPrivate)
+                    let peerId = $0.renderedPeer.peerId
+                    let canUnhide = visibility.isPrivate && peerId != context.peerId && visibility.privatePeerIds?.contains(peerId) == true
+                    return savedRecord(peer: $0.renderedPeer.peer?._asPeer(), peerId: peerId, messages: $0.messages.map { $0._asMessage() }, renderedPeer: $0.renderedPeer, pinned: $0.chatListIndex.pinningIndex != nil, muted: $0.isMuted, context: context, canUnhide: canUnhide)
                 }
                 return (items.compactMap { $0.renderedPeer.peer?._asPeer() }, .record(["ready": .bool(true), "items": .list(records)]))
             } |> deliverOnMainQueue
@@ -125,7 +127,8 @@ public enum ChatListLoomLibrary {
             let visible = palette.isDark && palette.parent.isMonochrome ? palette.revealAction_neutral2_background : palette.revealAction_accent_background
             let color = name == ChatListLoomLibrary.archiveAvatar ? visible : palette.grayForeground
             let icon = theme.icons.chat_filter_archive_avatar
-            return .icon(colors: (color, color), icon: icon, iconSize: icon.backingSize.aspectFitted(NSMakeSize(size.width - 20, size.height - 20)), cornerRadius: nil)
+            let inset = (min(size.width, size.height) * 0.4).rounded()
+            return .icon(colors: (color, color), icon: icon, iconSize: icon.backingSize.aspectFitted(NSMakeSize(max(12, size.width - inset), max(12, size.height - inset))), cornerRadius: nil)
         }
 
         func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
@@ -138,9 +141,10 @@ public enum ChatListLoomLibrary {
             }
             let saved = name == ChatListLoomLibrary.savedAvatar
             let icon = saved ? theme.icons.searchSaved : theme.icons.chat_replies_avatar
-            let inset: CGFloat = saved ? 20 : 22
+            let ratio: CGFloat = saved ? 0.4 : 0.44
+            let inset = (min(size.width, size.height) * ratio).rounded()
             let isArchive = name == ChatListLoomLibrary.archiveAvatar || name == ChatListLoomLibrary.archiveHiddenAvatar
-            let type: EmptyAvatartType = isArchive ? archive(name, size: size) : .icon(colors: theme.colors.peerColors(5), icon: icon, iconSize: icon.backingSize.aspectFitted(NSMakeSize(size.width - inset, size.height - inset)), cornerRadius: nil)
+            let type: EmptyAvatartType = isArchive ? archive(name, size: size) : .icon(colors: theme.colors.peerColors(5), icon: icon, iconSize: icon.backingSize.aspectFitted(NSMakeSize(max(12, size.width - inset), max(12, size.height - inset))), cornerRadius: nil)
             let disposable = (generateEmptyPhoto(size, type: type, bubble: false) |> deliverOnMainQueue).start(next: { image in
                 update(image, false)
             })

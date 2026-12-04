@@ -6,6 +6,7 @@ import Localization
 import LoomCore
 import LoomUI
 import Postbox
+import RegramCore
 import ShortPeerRow
 import StoriesUI
 import SwiftSignalKit
@@ -168,8 +169,11 @@ final class ChatListStoriesStrip {
                 entries.append(Entry(story: accountStory, title: myStoryTitle, mine: true,
                                      opensComposer: item.showsAddStory && accountStory.storyCount == 0 && !accountStory.hasPending))
             }
+            let accountId = context.peerId.toInt64()
             entries += item.state.items.filter { $0.storyCount > 0 }.map {
-                Entry(story: $0, title: $0.peer._asPeer().compactDisplayTitle, mine: false, opensComposer: false)
+                let peer = $0.peer._asPeer()
+                let title = RGGroupRemarks.shared.name(accountId: accountId, peerId: peer.id.toInt64()) ?? peer.compactDisplayTitle
+                return Entry(story: $0, title: title, mine: false, opensComposer: false)
             }
             images.avatars.replacePeers(entries.map { $0.story.peer._asPeer() })
             if item.state.hasMoreToken != nil, CGFloat(entries.count) * 70 < self.size.width * 10 {
@@ -448,9 +452,15 @@ final class ChatListStoriesStrip {
         menuDisposable.set(item.storyMenuItems(peer: entry.story.peer).start(next: { [weak self] items in
             guard let self, self.progress == 1, self.entries.contains(where: { $0.id == entry.id }) else { return }
             let view = self.screen.view
-            let options = LoomMenuOptions(event: event, anchor: view.popoverAnchor(id: "story-card-" + entry.id))
-            self.menus.present(items, in: view, options: options) { records in
+            var options = LoomMenuOptions(event: event, anchor: view.popoverAnchor(id: "story-card-" + entry.id))
+            options.style = LoomMenuDocument.style(.current(theme.colors))
+            let presented = self.menus.present(items, in: view, options: options) { records in
                 _ = self.screen.handle("storyMenuItems", [records])
+            }
+            if !presented, !items.isEmpty, let event = event ?? NSApp.currentEvent {
+                let menu = ContextMenu()
+                for item in items { menu.addItem(item) }
+                AppMenu.show(menu: menu, event: event, for: view)
             }
         }))
     }

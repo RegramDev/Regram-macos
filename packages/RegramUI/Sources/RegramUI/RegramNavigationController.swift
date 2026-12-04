@@ -11,8 +11,8 @@ import RegramSignals
 
 public enum RegramNativeNavigation {
     public static func visibility(context: any AccountContextProtocol) -> Signal<(contacts: Bool, calls: Bool), NoError> {
-        combineLatest(baseAppSettings(accountManager: context.sharedContext.accountManager), regramPreferenceChanges(accountId: context.peerId.toInt64())) |> map { native, preferences in
-            (native.showContactsTab && RegramBottomBarSettings(settings: preferences).isVisible(.contacts), native.showCallsTab)
+        baseAppSettings(accountManager: context.sharedContext.accountManager) |> map { native in
+            (native.showContactsTab, native.showCallsTab)
         }
     }
 
@@ -40,7 +40,7 @@ public func RegramNavigationController(context: any AccountContextProtocol, focu
     let bottomBar = regramPreferenceChanges(accountId: accountId, keys: RegramBottomBarSettings.preferenceKeys) |> map { RegramBottomBarSettings(settings: $0) } |> distinctUntilChanged
     let nativeTabs = baseAppSettings(accountManager: context.sharedContext.accountManager) |> map { ($0.showContactsTab, $0.showCallsTab) } |> distinctUntilChanged(isEqual: ==)
     let signal = combineLatest(bottomBar, nativeTabs, appearanceSignal) |> map { configuration, nativeTabs, _ -> InputDataSignalValue in
-        let showContacts = nativeTabs.0 && configuration.isVisible(.contacts)
+        let showContacts = nativeTabs.0
         let showCalls = nativeTabs.1
         var page = RegramPageBuilder(page: "bottomBar")
         page.section("RG.BottomBarLayout.Visibility")

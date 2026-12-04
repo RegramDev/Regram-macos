@@ -1,6 +1,6 @@
 # Regram TelegramCore patch
 
-`regram-telegram-core.patch` applies after `scripts/telegram-ios-macos.patch` on the macOS repository's pinned `telegram-ios` revision `24638bc69bd083981b178dd1e7f921eebbf7fc46`.
+`regram-telegram-core.patch` applies directly on the macOS repository's pinned `telegram-ios` revision `b919624ae54abe93270a0b53074563f5f507295e`.
 
 Run `bash scripts/prepare-regram-core.sh` after initializing that submodule and before opening the workspace. `scripts/configure_frameworks.sh` also runs it. Repeating it is safe; a conflicting checkout produces an error without overwriting local changes.
 

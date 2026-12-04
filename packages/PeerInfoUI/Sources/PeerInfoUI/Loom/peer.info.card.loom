@@ -429,7 +429,7 @@ component RowBody(r, data) {
                     .id("next:" + r.id)
             }
             if r.permissionSwitch != null {
-                RowSwitch(on: r.permissionSwitch.on)
+                RowSwitch(on: r.permissionSwitch.on, enabled: r.permissionSwitch.enabled ?? true)
                     .margin(leading: r.permissionSwitch.x, top: r.permissionSwitch.y)
                     .id("permissionSwitch:" + r.id)
                     .accessibility(role: "none")

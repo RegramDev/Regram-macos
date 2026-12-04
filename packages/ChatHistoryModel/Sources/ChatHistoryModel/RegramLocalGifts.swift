@@ -166,6 +166,7 @@ private func regramStoreLocalGift(context: any AccountContextProtocol, gift: Sta
     do {
         try RGLocalGiftAssets.prepare(directory: directory)
         func snapshot(_ file: TelegramMediaFile) throws -> TelegramMediaFile {
+            let isLocalFile = file.resource is LocalFileReferenceMediaResource
             let path: String?
             if let resource = file.resource as? LocalFileReferenceMediaResource {
                 path = resource.localFilePath
@@ -173,11 +174,22 @@ private func regramStoreLocalGift(context: any AccountContextProtocol, gift: Sta
                 path = context.engine.resources.completedResourcePath(id: EngineMediaResource(file.resource).id)
             }
             guard let path else { throw RGLocalGiftsError.storage }
-            let attributes = try FileManager.default.attributesOfItem(atPath: path)
-            guard let size = attributes[.size] as? NSNumber, size.int64Value > 0, size.int64Value <= 8 * 1024 * 1024 else { throw RGLocalGiftsError.storage }
+            let size: Int64?
+            if isLocalFile {
+                size = ((try FileManager.default.attributesOfItem(atPath: path))[.size] as? NSNumber)?.int64Value
+            } else {
+                size = MediaBoxContent.contentSize(path: path) ?? ((try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? NSNumber)?.int64Value
+            }
+            guard let size, size > 0, size <= 8 * 1024 * 1024 else { throw RGLocalGiftsError.storage }
             guard let destination = RGLocalGiftAssets.asset(directory: directory, name: UUID().uuidString + ".asset") else { throw RGLocalGiftsError.storage }
             do {
-                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                let data: Data
+                if isLocalFile {
+                    data = try Data(contentsOf: URL(fileURLWithPath: path))
+                } else {
+                    guard let decrypted = MediaBoxContent.read(path: path) else { throw RGLocalGiftsError.storage }
+                    data = decrypted
+                }
                 guard !data.isEmpty, data.count <= 8 * 1024 * 1024 else { throw RGLocalGiftsError.storage }
                 try data.write(to: destination, options: .atomic)
             } catch {

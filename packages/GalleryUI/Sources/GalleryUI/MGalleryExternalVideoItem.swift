@@ -305,6 +305,7 @@ public class MGalleryExternalVideoItem: MGalleryItem {
         
     }
     private var isPausedGlobalPlayer: Bool = false
+    private weak var activeView: VideoPlayerView?
     
     public override func appear(for view: NSView?) {
         super.appear(for: view)
@@ -312,6 +313,9 @@ public class MGalleryExternalVideoItem: MGalleryItem {
         pausepip()
         
         isPausedGlobalPlayer = GalleryHooks.shared.pauseGlobalAudio(context)
+        if let playerView = view as? VideoPlayerView {
+            activeView = playerView
+        }
         
         if let view = view as? AVPlayerView {
             if let player = view.player {
@@ -332,11 +336,13 @@ public class MGalleryExternalVideoItem: MGalleryItem {
     public override func disappear(for view: NSView?) {
         super.disappear(for: view)
         if isPausedGlobalPlayer {
+            isPausedGlobalPlayer = false
             GalleryHooks.shared.resumeGlobalAudio(context)
         }
-        if let view = view as? VideoPlayerView, !view.isPip {
+        if let view = (view as? VideoPlayerView) ?? activeView, !view.isPip {
             view.player?.pause()
         }
+        activeView = nil
         playAfter = false
     }
     

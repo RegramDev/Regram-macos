@@ -2185,20 +2185,25 @@ func groupInfoEntries<Context: AccountContextProtocol>(view: PeerView, arguments
 
         applyBlock(destructBlock)
 
-        if mediaTabsData.loaded && !mediaTabsData.collections.isEmpty, let controller = arguments.mediaController() {
-            entries.append(.media(section: GroupInfoSection.media.rawValue, controller: PeerMediaControllerHandle(controller), isVisible: state.editingState == nil, viewType: .singleItem))
-        }
-        
         if exposeProfileSettings && state.editingState == nil {
             let settings = RegramPreferences.shared.settings(accountId: arguments.context.peerId.toInt64())
             if !settings["features.groupProfileSettingItems"].string.isEmpty {
                 let editing = groupInfoEntries(view: view, arguments: arguments, inputActivities: inputActivities, channelMembers: channelMembers, mediaTabsData: mediaTabsData, inviteLinksCount: inviteLinksCount, joinRequestsCount: joinRequestsCount, availableReactions: availableReactions, revenueState: revenueState, exposeProfileSettings: false, forceEditing: true, mutedByDefault: mutedByDefault)
                 var known = Set(entries.map { $0.stableId.hashValue })
+                var added = false
                 for item in editing.flatMap({ ($0 as? PeerInfoLoomRowsEntry)?.rows ?? [$0] }).compactMap({ $0 as? GroupInfoEntry<Context> }) {
                     guard let key = item.regramProfileSettingItem, key.isVisible(settings: settings), known.insert(item.stableId.hashValue).inserted else { continue }
                     entries.append(item)
+                    added = true
+                }
+                if added {
+                    entries.sort(by: { $0.isOrderedBefore($1) })
                 }
             }
+        }
+
+        if mediaTabsData.loaded && !mediaTabsData.collections.isEmpty, let controller = arguments.mediaController() {
+            entries.append(.media(section: GroupInfoSection.media.rawValue, controller: PeerMediaControllerHandle(controller), isVisible: state.editingState == nil, viewType: .singleItem))
         }
 
         var items:[GroupInfoEntry<Context>] = []

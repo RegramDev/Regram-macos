@@ -37,8 +37,10 @@ public final class ChatListRowLoomMenu {
         bridge.rejection
     }
 
-    func present(_ items: [ContextMenuItem], in view: LoomView, options: LoomMenuOptions, show: (Value) -> Void) {
-        guard !items.isEmpty, view.window != nil, !contextMenuOnScreen(), let records = records(items) else { return }
+    @discardableResult
+    func present(_ items: [ContextMenuItem], in view: LoomView, options: LoomMenuOptions, show: (Value) -> Void) -> Bool {
+        guard !items.isEmpty, view.window != nil, !contextMenuOnScreen() else { return true }
+        guard let records = records(items) else { return false }
         presentationRevision &+= 1
         let revision = presentationRevision
         var options = options
@@ -52,6 +54,7 @@ public final class ChatListRowLoomMenu {
         }
         view.withMenu(options) { show(records) }
         if !LoomMenuPresenter.isShown { _ = bridge.records([]) }
+        return true
     }
 
     public func pick(_ id: Value) {

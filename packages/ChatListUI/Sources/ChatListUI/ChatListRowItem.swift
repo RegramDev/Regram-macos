@@ -2053,13 +2053,19 @@ public class ChatListRowItem: ChatListRow {
                 secondGroup.append(item)
             }
 
-            if let peerId = peerId, peerId.namespace != Namespaces.Peer.SecretChat, !isAd, case .chat = mode, case let .filter(filterId, _, _, _) = filter {
-                secondGroup.append(ContextMenuItem(L.chatList.filterRemoveFromFolder, handler: {
+            if let peerId = peerId, peerId.namespace != Namespaces.Peer.SecretChat, !isAd, case .chat = mode, case let .filter(filterId, _, _, filterData) = filter {
+                let removeItem = ContextMenuItem(L.chatList.filterRemoveFromFolder, handler: {
                     let limit = context.isPremium ? context.premiumLimits.dialog_filters_chats_limit_premium : context.premiumLimits.dialog_filters_chats_limit_default
                     _ = context.engine.peers.updateChatListFiltersInteractively({ list in
                         var list = list
                         if let index = list.firstIndex(where: { $0.id == filterId }), var data = list[index].data {
                             if data.isShared || data.categories.isEmpty {
+                                if data.includePeers.peers.count <= 1 {
+                                    Queue.mainQueue().async {
+                                        alert(for: context.window, info: L.chatList.filterErrorEmpty)
+                                    }
+                                    return list
+                                }
                                 _ = data.includePeers.removePeer(peerId)
                             } else {
                                 if !data.excludePeers.contains(peerId), data.excludePeers.count >= limit {
@@ -2074,7 +2080,9 @@ public class ChatListRowItem: ChatListRow {
                         }
                         return list
                     }).start()
-                }, itemImage: MenuAnimation.menu_unarchive.value))
+                }, itemImage: MenuAnimation.menu_unarchive.value)
+                removeItem.isEnabled = !((filterData.isShared || filterData.categories.isEmpty) && filterData.includePeers.peers.count <= 1)
+                secondGroup.append(removeItem)
             }
             
             let blocks:[[ContextMenuItem]] = [headGroup, zeroGroup, firstGroup,
@@ -2144,7 +2152,7 @@ public class ChatListRowItem: ChatListRow {
     }
 
     public var regramCompact: Bool {
-        regramLayoutPreferences.compact && !shouldHideContent && !isGroup && !isTopic
+        regramLayoutPreferences.compact && !shouldHideContent && !isGroup && !isTopic && searchCaptions == nil
     }
 
     public var regramHideSeparator: Bool {
@@ -2166,7 +2174,7 @@ public class ChatListRowItem: ChatListRow {
         
         switch mode {
         case .chat, .savedMessages:
-            if isGroup || !regramLayoutPreferences.compact { return 70 }
+            if !regramCompact { return 70 }
             let titleHeight = Double(searchCaptions?.titleHeight ?? measuredTitleHeight ?? 17)
             let authorHeight = (!hasFolderTags && (authorCaption != nil || searchCaptions?.author != nil)) ? 17.0 : 0.0
             let bodyLines = authorHeight > 0 ? 1 : regramLayoutPreferences.messageLines

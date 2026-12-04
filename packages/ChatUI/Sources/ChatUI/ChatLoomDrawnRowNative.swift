@@ -97,13 +97,12 @@ struct ChatLoomDrawnRowTarget {
     }
 
     func allowsDoubleAction(at local: CGPoint, host: ChatLoomDrawnRowHost?) -> Bool {
-        let presentation = item.chatInteraction.presentation
-        guard presentation.canReplyInRestrictedMode, let message = item.message else { return false }
+        guard item.message != nil else { return false }
         if text(at: local) != nil { return false }
         if host?.drawnVisualRegion(key: key, local: local) != nil { return false }
         if let time, time.contains(local) { return false }
         if region(at: local) != nil { return false }
-        return canReplyMessage(message, peerId: item.chatInteraction.peerId, chatLocation: item.chatInteraction.chatLocation, mode: item.chatInteraction.mode)
+        return true
     }
 }
 
@@ -952,9 +951,11 @@ final class ChatLoomDrawnRowNative {
             return true
         }
         if event.clickCount == 2, target.allowsDoubleAction(at: local, host: host), item.message != nil {
-            _ = regramHandleMessageDoubleClick(item, showContextMenu: { [weak self] in
+            if regramHandleMessageDoubleClick(item, showContextMenu: { [weak self] in
                 self?.showMenu(target, local: local, event: event, root: root)
-            })
+            }) {
+                return true
+            }
         }
         let text = target.text(at: local)
         var linkRange: NSRange?

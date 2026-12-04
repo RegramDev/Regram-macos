@@ -17,8 +17,9 @@ state hovered = ""
 state countdown = ""
 state storyLoading = 0
 
-on searchMenuItems(items) { ui.menu("searchMenuPick", items) }
+on searchMenuItems(items) { ui.menu("searchMenuPick", items, "searchMenuHover") }
 on searchMenuPick(id) { emit("searchMenuSelection", id) }
+on searchMenuHover(id) { emit("searchMenuHover", id) }
 
 component Badge(text, muted, active) {
     HStack(spacing: 0) {

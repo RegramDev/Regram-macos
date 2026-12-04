@@ -308,9 +308,15 @@ public final class LeftSidebarController: SidebarViewController<LeftSidebarView>
         session.menuItems = { filter, unreadCount, allMuted in
             return filterContextMenuItems(filter, unreadCount: unreadCount, includeAllMuted: allMuted, context: context, environment: environment)
         }
-        session.move = { from, to in
+        session.move = { [weak session] from, to in
+            guard let entries = session?.entries, entries.indices.contains(from), entries.indices.contains(to), from != to else { return }
+            let fromId = entries[from].stableId
+            let toId = entries[to].stableId
             _ = context.engine.peers.updateChatListFiltersInteractively({ filters in
-                return sidebarReorderedFilters(filters, from: from, to: to, rangeLocation: 0, offset: 0)
+                guard let filterFrom = filters.firstIndex(where: { $0.sidebarId == fromId }),
+                      let filterTo = filters.firstIndex(where: { $0.sidebarId == toId }),
+                      filterFrom != filterTo else { return filters }
+                return sidebarReorderedFilters(filters, from: filterFrom, to: filterTo, rangeLocation: 0, offset: 0)
             }).start()
         }
 
@@ -331,7 +337,13 @@ public final class LeftSidebarController: SidebarViewController<LeftSidebarView>
             guard let `self` = self else {
                 return
             }
-            let range = sidebarResortRange(rowCount: entries.count, isPremium: context.isPremium)
+            let hasAllChats: Bool
+            if case let .folder(_, _, filter, _, _, _, _)? = entries.first {
+                hasAllChats = filter.isAllChats
+            } else {
+                hasAllChats = false
+            }
+            let range = sidebarResortRange(rowCount: entries.count, isPremium: context.isPremium || !hasAllChats)
             self.genericView.set(entries: entries, lo: range.location, context: context, animated: !first)
             first = false
             self.genericView.updateLocalizationAndTheme(theme: theme)

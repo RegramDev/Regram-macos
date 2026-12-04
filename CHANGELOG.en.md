@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) · **English**
 
+## 13.4.0 (283643) — 2026-12-04
+
+- Sync upstream commit `098396da` to restore code syntax highlighting in Release builds.
+- Fix broken channel comments/discussion entry: forward `admittedChrome.regions` in `ChatLoomDrawnAudio` so `.comments`, `.commentsOverlay`, share, and avatar hit regions work on audio, voice, file/document, round-video, and grouped-audio channel posts.
+- Fix Gallery and Stories playback: eliminate duplicate overlapping video audio on live postbox message updates, fix PiP-to-Gallery return and teardown cleanup, refresh Gallery quality menu state, stop external video audio leaks, pause PiP/global audio while viewing Stories, and restore story unmute volume.
+- Adapt Regram features to 13.4.0 MediaBox at-rest encryption: route Gallery export, Story export, original-image clipboard copy, Media Details inspection, and Local Gifts snapshots through `MediaBoxContent` / `ImageDecodeXPC` / `mediaBoxAsset`, and keep Gallery Save As panels above the viewer.
+- Fix chat list crashes, selection, and options: resolve the `ChatListLoomRows.link` (`EXC_BAD_ACCESS`) concurrency crash; fix custom-folder selection highlight drops, selected-row text contrast, pure keyboard navigation, and selection rollback on blocked chats; fix compact mode, 1/2-line previews, search avatars, archive/community rows, `.allChats` startup folder, `allChatsHidden` shortcuts/reordering/folder limits, bottom folder bar and connecting banner offset, Contacts tab sync, Forum sidebar (selection, menus, revoked filtering, separators, group remarks), `⌘Tab` Secret Chat entries, and manual folder non-empty guards.
+- Fix chat interactions, profile rows, privacy, and updater: preserve hidden channel bottom bar across updates, allow non-reply double-click actions in broadcast channels, remove duplicate unpin confirmation alerts, honor story-hiding on chat bubble avatars and group members, guard empty-composer send menus when recording button is hidden, preserve rich-draft/streaming send button state, honor `allowSavingProtectedContent` for welcome copy and selected-text translation, fix left-aligned Todo/Poll/Unsupported bubble insets, fix Group Info exposed-settings separators, disabled permission switches, folder-tags deep-link reveal, and `hideNames` forwarding (album/poll validation, paid Stars, delivery feedback); fix 64-bit local PeerId search, anti-revoke reset retention, Sparkle 2 `.dmg` / non-EdDSA update installation, missing file-limit action hooks, and restore missing files in `patches/regram-telegram-core.patch`.
+- Reduce Release app and DMG size by applying `swift-optimization.xcconfig` (`-Osize` and reflection metadata stripping), stripping debug/local symbols across all nested Mach-O binaries, removing raw `.loom` sources, and pruning the unused duplicate `ReSieve.mlmodelc` from `TelegramShare.appex`.
+
 ## 13.4.0 (283642) — 2026-12-03
 
 - Sync upstream Telegram for macOS to `13.4.0` (`c364d063`, Layer 235), adapting `Loom`, `SharedCore.framework`, `LeanSyncCore`, and sandboxed XPC helper services, and bump the build number to `283642`.

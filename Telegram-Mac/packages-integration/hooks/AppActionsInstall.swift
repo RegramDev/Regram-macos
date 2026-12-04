@@ -559,6 +559,12 @@ private func installFeatureNavigationAppActions() {
     AppActions.register(.featureUpdateAccountBirthday) { context, date in
         editAccountUpdateBirthday(date, context: context)
     }
+    AppActions.register(.featureFileSizeLimitExceed) { context, fileSize in
+        fileSizeLimitExceed(context: context, fileSize: fileSize)
+    }
+    AppActions.register(.featureShowFileLimit) { context, fileSize in
+        showFileLimit(context: context, fileSize: fileSize)
+    }
 }
 
 private func installChatListAppActions() {
@@ -1004,6 +1010,19 @@ private func installStoriesAppActions() {
     }
     AppActions.register(.storiesBlockedPeersContext) { context, _ in
         (context as! AccountContext).storiesBlockedPeersContext
+    }
+    AppActions.register(.storiesPauseExternalMedia) { context, _ in
+        pausepip()
+        if let context = context as? AccountContext, let paused = context.sharedContext.getAudioPlayer()?.pause() {
+            return paused
+        }
+        return false
+    }
+    AppActions.register(.storiesResumeExternalMedia) { context, resumeGlobalAudio in
+        if resumeGlobalAudio, let context = context as? AccountContext {
+            _ = context.sharedContext.getAudioPlayer()?.play()
+        }
+        playPipIfNeeded()
     }
 }
 

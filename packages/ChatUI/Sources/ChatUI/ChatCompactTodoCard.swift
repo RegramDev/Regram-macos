@@ -157,8 +157,8 @@ struct ChatCompactTodoCard {
         return nil
     }
 
-    func drawn(presentation: TelegramPresentationTheme) -> ChatLoomDrawnTodo.Card {
-        ChatLoomDrawnTodo.Card(presentation: presentation, isIncoming: source.isIncoming, isBubbled: source.isBubbled, title: title, type: type, total: total,
+    func drawn(presentation: TelegramPresentationTheme, isLeftAligned: Bool) -> ChatLoomDrawnTodo.Card {
+        ChatLoomDrawnTodo.Card(presentation: presentation, isIncoming: source.isIncoming, isLeftAligned: isLeftAligned, isBubbled: source.isBubbled, title: title, type: type, total: total,
                                options: options.map { ChatTodoLoomOption(nameText: $0.name, author: $0.author, isSelected: $0.isSelected, canFinish: source.canFinish,
                                                                           peer: $0.peer, contentSize: $0.contentSize, leftOptionInset: Self.leftOptionInset) },
                                contentSize: contentSize)

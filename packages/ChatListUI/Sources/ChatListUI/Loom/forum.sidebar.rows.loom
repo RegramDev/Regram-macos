@@ -8,6 +8,7 @@ state rows = []
 state selected = ""
 state contextMenuRow = ""
 state smoothText = false
+state hideSeparators = false
 
 on update(nextRows, nextSelected) {
     rows = nextRows
@@ -15,6 +16,7 @@ on update(nextRows, nextSelected) {
 }
 on select(id) { selected = id }
 on setSmoothText(v) { smoothText = v }
+on setHideSeparators(v) { hideSeparators = v }
 on setContextMenuRow(id) { contextMenuRow = id }
 on rowMenuItems(items) { ui.menu("rowMenuPick", items, "rowMenuHover") }
 on rowMenuPick(id) { emit("rowMenuPick", id) }
@@ -77,9 +79,10 @@ component ForumPreviewMessage(chat, active, lines) {
     let media = chat.mediaPreviews ?? []
     let mediaCount = min(3, count(media))
     let indent = (chat.storyReply ? 20 : 0) + (mediaCount > 0 ? mediaCount * 18 + 3 : 0)
+    let textSpans = active && chat.textActive != nil ? chat.textActive : chat.text
     ZStack(alignment: .topLeading) {
-        if count(chat.text) > 0 {
-            Text(spans: chat.text).font(size: 13).smoothFonts(smoothText).color(active ? "listSelectionGray" : "secondary")
+        if count(textSpans) > 0 {
+            Text(spans: textSpans).font(size: 13).smoothFonts(smoothText).color(active ? "listSelectionGray" : "secondary")
                 .firstLineIndent(indent).lineLimit(lines)
         }
         if indent > 0 {
@@ -195,7 +198,7 @@ component ForumSidebarRow(chat, active, edge = false) {
                 }
             }.frame(height: 32).fillWidth()
         }.padding(leading: chat.inset, top: 8, trailing: 7).fillWidth()
-        if !active && !menuLit && !edge {
+        if !hideSeparators && !active && !menuLit && !edge {
             VStack(spacing: 0) { Spacer(); Divider() }.padding(leading: chat.inset, trailing: 1).fillWidth().fillHeight().transition("none")
         }
     }.frame(height: 70).fillWidth()
@@ -203,10 +206,12 @@ component ForumSidebarRow(chat, active, edge = false) {
         .accessibility(chat.label, role: "button")
 }
 
+func forumOpenedRow(row, selected) = row.id == selected && row.withoutDraft != nil ? row.withoutDraft : row
+
 ScrollView {
     List(spacing: 0) {
         for row in rows key row.id {
-            ForumSidebarRow(chat: row, active: row.id == selected, edge: row.next != "" && (row.next == selected || row.next == contextMenuRow))
+            ForumSidebarRow(chat: forumOpenedRow(row, selected), active: row.id == selected, edge: row.next != "" && (row.next == selected || row.next == contextMenuRow))
         }
     }
 }.fillWidth().fillHeight().id("forum.sidebar.rows.list")

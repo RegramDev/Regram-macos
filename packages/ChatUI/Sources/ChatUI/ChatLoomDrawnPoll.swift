@@ -328,6 +328,7 @@ enum ChatLoomDrawnPoll {
         let poll: TelegramMediaPoll
         let presentation: TelegramPresentationTheme
         let isIncoming: Bool
+        let isLeftAligned: Bool
         let isBubbled: Bool
         let options: [ChatLoomPollOption]
         let optionMedia: [Media?]
@@ -360,7 +361,7 @@ enum ChatLoomDrawnPoll {
         let bubble = chrome.frame
         let additionInset: CGFloat = 6
         let inset: CGFloat = 11
-        let origin = CGPoint(x: card.isBubbled ? bubble.minX + (card.isIncoming ? additionInset : 0) : chrome.content.minX - inset,
+        let origin = CGPoint(x: card.isBubbled ? bubble.minX + (card.isLeftAligned ? additionInset : 0) : chrome.content.minX - inset,
                              y: chrome.content.minY)
         let viewWidth = card.isBubbled ? bubble.width - additionInset : chrome.content.width
         let spacing = ChatHistoryMetrics.defaultContentInnerInset

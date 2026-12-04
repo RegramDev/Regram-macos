@@ -87,7 +87,8 @@ enum ChatListChromeLoomLibrary {
         }
         text.retain(titles: titles, badges: badges)
         let movable = ChatListAgentsFolder.movableTabs(tabs)
-        let range = isPremium ? (lo: 0, hi: movable) : (lo: 1, hi: max(1, movable))
+        let lo = (!isPremium && tabs.first == .allChats) ? 1 : 0
+        let range = (lo: lo, hi: max(lo, movable))
         return Folders(tabs: .list(records), selected: selectedIndex, movable: range)
     }
 
@@ -506,10 +507,17 @@ enum ChatListChromeLoomLibrary {
             item.action?(item.tabs[index])
         }
         libraries.implementAction("chatListChrome.moveFolder") { [weak view] args, _ in
-            guard args.count == 2, let from = args[0].asInt, let to = args[1].asInt, from != to, let context = view?.item?.context else { return }
+            guard args.count == 2, let from = args[0].asInt, let to = args[1].asInt, from != to,
+                  let item = view?.item, let context = item.context,
+                  item.tabs.indices.contains(from), item.tabs.indices.contains(to) else { return }
+            let fromId = ChatListUIHooks.shared.chatListFilterId(item.tabs[from])
+            let toId = ChatListUIHooks.shared.chatListFilterId(item.tabs[to])
             _ = context.engine.peers.updateChatListFiltersInteractively({ state in
                 var state = state
-                state.move(at: from, to: to)
+                guard let stateFrom = state.firstIndex(where: { ChatListUIHooks.shared.chatListFilterId($0) == fromId }),
+                      let stateTo = state.firstIndex(where: { ChatListUIHooks.shared.chatListFilterId($0) == toId }),
+                      stateFrom != stateTo else { return state }
+                state.move(at: stateFrom, to: stateTo)
                 return state
             }).start()
         }

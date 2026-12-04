@@ -20,7 +20,9 @@ func regramHandleMessageDoubleClick(_ item: any ChatHistoryMessageRow, showConte
     case .showReactions:
         if item.canReact { showContextMenu() }
     case .reply:
-        _ = actions.reply()
+        if interaction.presentation.canReplyInRestrictedMode, canReplyMessage(message, peerId: interaction.peerId, chatLocation: interaction.chatLocation, mode: interaction.mode) {
+            _ = actions.reply()
+        }
     case .edit:
         _ = actions.edit()
     case .translate:

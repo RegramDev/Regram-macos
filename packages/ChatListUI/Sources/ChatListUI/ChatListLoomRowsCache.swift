@@ -3,6 +3,7 @@ import DateUtils
 import Localization
 import LoomCore
 import Postbox
+import RegramCore
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
@@ -181,6 +182,7 @@ extension ChatListLoomRows {
         var lastHideContent = false
         var lastAutohide: Autohide?
         var lastRefreshAt: Double = 0
+        var lastFilterId: Int32?
         let pinnedDirty = Atomic<Bool>(value: false)
         struct RegramPreviewSignature: Equatable {
             let id: MessageId
@@ -233,6 +235,7 @@ extension ChatListLoomRows {
             lastPinnedCount = 0
             lastRestSorted = false
             lastAutohide = nil
+            lastFilterId = nil
         }
 
         @discardableResult
@@ -280,8 +283,17 @@ extension ChatListLoomRows {
     static let rowHeight: CGFloat = 70
     static let deferThreshold = 8
 
-    static func pendingRecord(key: String) -> Value {
-        .record(LoomRecord(shape: stubRecordShape, values: [.double(Double(rowHeight)), .string(key), .string("pending")]))
+    static func pendingRecord(key: String, height: CGFloat = rowHeight) -> Value {
+        .record(LoomRecord(shape: stubRecordShape, values: [.double(Double(height)), .string(key), .string("pending")]))
+    }
+
+    private static func filterId(in entries: [AppearanceWrapperEntry<UIChatListEntry>]) -> Int32? {
+        for entry in entries {
+            if case let .chat(_, _, _, filter, _, _, _, _, _, _, _, _) = entry.entry {
+                return ChatListUIHooks.shared.chatListFilterId(filter)
+            }
+        }
+        return nil
     }
 
     static func deferrable(_ entries: [AppearanceWrapperEntry<UIChatListEntry>], cache: Cache, window: Int) -> Bool {
@@ -434,6 +446,8 @@ extension ChatListLoomRows {
         var hideContent = false
         var autohide: Autohide?
         var auctionTitle: NSAttributedString?
+        let regramLayout = RegramChatListLayoutPreferences(settings: RegramPreferences.shared.settings(accountId: context.peerId.toInt64()))
+        let defaultRowHeight: CGFloat = (!compact && regramLayout.compact) ? (regramLayout.messageLines == 1 ? 52 : 58) : rowHeight
         let hasPinned = entries.contains { $0.entry.index.pinningIndex != nil && !isAd($0.entry) && route($0.entry) == .chat }
         for (position, entry) in entries.enumerated() {
             let key = self.key(entry.entry.stableId)
@@ -472,7 +486,7 @@ extension ChatListLoomRows {
                         place(shown, key: key, pinnedChat: false)
                         nextStale[key] = shown
                     } else {
-                        place(pendingRecord(key: key), key: key, pinnedChat: false)
+                        place(pendingRecord(key: key, height: defaultRowHeight), key: key, pinnedChat: false)
                     }
                     pending = true
                     continue
@@ -576,6 +590,7 @@ extension ChatListLoomRows {
                 cache.lastHideContent = hideContent
                 cache.lastAutohide = autohide
                 cache.lastRefreshAt = refreshAt
+                cache.lastFilterId = filterId(in: entries)
                 cache.opsReady = true
             } else {
                 cache.clearOps()
@@ -687,8 +702,9 @@ extension ChatListLoomRows {
         let nowDate = Date()
         let now = nowDate.timeIntervalSince1970
         let dayStart = Calendar.current.startOfDay(for: nowDate).timeIntervalSince1970
+        let currentFilterId = filterId(in: entries)
         let pinnedWasDirty = cache.pinnedDirty.swap(false)
-        if !cache.opsReady || entries.isEmpty || cache.compact != compact || cache.width != width || pinnedWasDirty || (cache.dayStart != 0 && cache.dayStart != dayStart) || cache.invalidateExpired(now: now, dayStart: dayStart) > 0 {
+        if !cache.opsReady || entries.isEmpty || cache.compact != compact || cache.width != width || cache.lastFilterId != currentFilterId || pinnedWasDirty || (cache.dayStart != 0 && cache.dayStart != dayStart) || cache.invalidateExpired(now: now, dayStart: dayStart) > 0 {
             cache.clearOps()
             return prepare(entries, cache: cache, width: width, groupId: groupId, context: context, window: window, makeItem: makeItem, seedOps: true)
         }

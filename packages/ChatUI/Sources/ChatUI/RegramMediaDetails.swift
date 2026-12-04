@@ -1,11 +1,13 @@
 import Cocoa
 import AVFoundation
 import ImageIO
+import ImageDecodeXPC
 import FoundationUtils
 import Postbox
 import TelegramCore
 import TelegramContext
 import TelegramTheme
+import TelegramMedia
 import TelegramMediaUtils
 import TelegramUtils
 import InputDataUI
@@ -42,6 +44,9 @@ func regramMessageInspectableMedia(_ message: Message) -> [Media] {
 private struct RegramMediaDetailsRequest {
     var values: [RegramMediaDetail] = []
     var path: String?
+    var isImage = false
+    var pathExtension = ""
+    var mimeType: String?
 
     init(message: Message, context: any AccountContextProtocol) {
         let allMedia = regramMessageInspectableMedia(message)
@@ -50,6 +55,9 @@ private struct RegramMediaDetailsRequest {
             values.append(.init(field: "resolution", value: "\(representation.dimensions.width) × \(representation.dimensions.height)", source: "declared"))
             if let size = representation.resource.size { values.append(.init(field: "size", value: "\(size)", source: "declared")) }
             path = context.account.postbox.mediaBox.completedResourcePath(representation.resource)
+            isImage = true
+            pathExtension = "jpg"
+            mimeType = "image/jpeg"
         } else if let file = allMedia.compactMap({ $0 as? TelegramMediaFile }).first {
             values.append(.init(field: "format", value: file.mimeType, source: "declared"))
             if let size = file.size { values.append(.init(field: "size", value: "\(size)", source: "declared")) }
@@ -66,6 +74,9 @@ private struct RegramMediaDetailsRequest {
                 }
             }
             path = context.account.postbox.mediaBox.completedResourcePath(file.resource)
+            isImage = file.mimeType.hasPrefix("image/")
+            pathExtension = file.fileName?.nsstring.pathExtension ?? ""
+            mimeType = file.mimeType
         }
     }
 
@@ -79,17 +90,29 @@ private struct RegramMediaDetailsRequest {
             return result
         }
         result.append(.init(field: "cache", value: "downloaded", source: "status"))
-        let url = URL(fileURLWithPath: path)
-        if let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? NSNumber {
-            result.append(.init(field: "size", value: size.stringValue, source: "local"))
+        if let size = MediaBoxContent.contentSize(path: path) ?? ((try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? NSNumber)?.int64Value {
+            result.append(.init(field: "size", value: String(size), source: "local"))
         }
-        if let source = CGImageSourceCreateWithURL(url as CFURL, nil), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+        var inspectedImage = false
+        if isImage, let data = MediaBoxContent.read(path: path),
+           let source = remoteImageSourceCreateWithData(data as CFData, nil),
+           let properties = remoteImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            inspectedImage = true
             if let width = properties[kCGImagePropertyPixelWidth] as? NSNumber, let height = properties[kCGImagePropertyPixelHeight] as? NSNumber {
                 result.append(.init(field: "resolution", value: "\(width) × \(height)", source: "local"))
             }
-            if let type = CGImageSourceGetType(source) { result.append(.init(field: "format", value: type as String, source: "local")) }
-        } else {
-            let asset = AVURLAsset(url: url)
+            if let type = remoteImageSourceGetType(source) { result.append(.init(field: "format", value: type as String, source: "local")) }
+        }
+        if !inspectedImage {
+            let ext: String
+            if !pathExtension.isEmpty {
+                ext = pathExtension
+            } else if let mimeType, let value = mimeType.split(separator: "/").last.map(String.init), !value.isEmpty {
+                ext = value
+            } else {
+                ext = "mp4"
+            }
+            let asset = mediaBoxAsset(path: path, pathExtension: ext, mimeType: mimeType)
             let duration = CMTimeGetSeconds(asset.duration)
             if duration.isFinite, duration > 0 { result.append(.init(field: "duration", value: String(format: "%.3f", duration), source: "local")) }
             for track in asset.tracks {

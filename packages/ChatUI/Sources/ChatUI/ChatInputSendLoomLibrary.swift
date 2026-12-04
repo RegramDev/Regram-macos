@@ -45,7 +45,7 @@ enum ChatInputSendLoomLibrary {
             let provider = hit.provider
             switch hit.part {
             case .send:
-                guard provider.active == .send else { return }
+                guard provider.active == .send, provider.state.isSendEnabled else { return }
                 showSendMenu(provider, event: nil, atPointer: true)
             case .voice:
                 guard provider.active == .voice else { return }
@@ -61,6 +61,7 @@ enum ChatInputSendLoomLibrary {
             let provider = hit.provider
             switch hit.part {
             case .send:
+                guard provider.state.isSendEnabled else { return }
                 showSendMenu(provider, event: provider.screen.menuEvent, atPointer: false)
             case .voice:
                 guard let menu = provider.chatInteraction.voiceTranscription?.languageMenu(), let anchor = provider.actionAnchor(for: .voice), let event = ChatInputSendModel.menuEvent(provider.screen.menuEvent, anchor: anchor, atPointer: false) else { return }

@@ -12,6 +12,7 @@ import LoomCore
 import LoomTelegram
 import LoomUI
 import Postbox
+import RegramCore
 import ShortPeerRow
 import Strings
 import SwiftSignalKit
@@ -123,10 +124,11 @@ public enum CommunityListLoomLibrary {
                     session.searchMessages = result.messages
                     session.searchPage = page
                 }
+                let accountId = context.peerId.toInt64()
                 let visiblePeers = peers.filter { visibility.isVisible($0.id) }
-                let visibleMessages = result?.messages?.result.messages.filter { visibility.isVisible($0) } ?? []
+                let visibleMessages = result?.messages?.result.messages.filter { visibility.isVisible($0) && !$0.rgIsRevoked && !regramShouldHideMessage($0, accountId: accountId) } ?? []
                 images.update(visiblePeers.map { $0._asPeer() } + visibleMessages.compactMap { $0.peers[$0.id.peerId] })
-                let rows = visiblePeers.map(searchPeerRecord) + visibleMessages.map { searchMessageRecord($0, context: context) }
+                let rows = visiblePeers.map { searchPeerRecord($0, accountId: accountId) } + visibleMessages.map { searchMessageRecord($0, context: context) }
                 update(searchRecord(rows, loading: result?.loading == true, hasMore: result?.messages?.result.completed == false))
             })
             return { disposable.dispose() }
@@ -401,9 +403,11 @@ public enum CommunityListLoomLibrary {
                 guard !ids.isEmpty else { return .single([]) }
                 return context.engine.data.subscribe(EngineDataMap(ids.map { TelegramEngine.EngineData.Item.Peer.Peer(id: $0) }))
                     |> map { peers in
-                        ids.compactMap { peers[$0] ?? nil }.filter { peer in
-                            let title = peer._asPeer().displayTitle.lowercased()
-                            return query.isEmpty || terms.contains(where: { title.contains($0) })
+                        let accountId = context.peerId.toInt64()
+                        return ids.compactMap { peers[$0] ?? nil }.filter { peer in
+                            let rawTitle = peer._asPeer().displayTitle.lowercased()
+                            let remark = RGGroupRemarks.shared.name(accountId: accountId, peerId: peer.id.toInt64())?.lowercased()
+                            return query.isEmpty || terms.contains(where: { rawTitle.contains($0) || remark?.contains($0) == true })
                         }
                     }
             }
@@ -442,9 +446,10 @@ public enum CommunityListLoomLibrary {
         .record(["items": .list(items), "loading": .bool(loading), "hasMore": .bool(hasMore)])
     }
 
-    private static func searchPeerRecord(_ peer: EnginePeer) -> Value {
+    private static func searchPeerRecord(_ peer: EnginePeer, accountId: Int64) -> Value {
         let id = String(peer.id.toInt64())
-        return .record(["id": .string("peer-\(id)"), "peer": .string(id), "title": .string(peer._asPeer().displayTitle),
+        let title = RGGroupRemarks.shared.name(accountId: accountId, peerId: peer.id.toInt64()) ?? peer._asPeer().displayTitle
+        return .record(["id": .string("peer-\(id)"), "peer": .string(id), "title": .string(title),
                         "avatar": .string(LoomPeerAvatars.name(peer.id))])
     }
 

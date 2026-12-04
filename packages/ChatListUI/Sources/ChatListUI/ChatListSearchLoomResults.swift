@@ -171,6 +171,10 @@ final class ChatListSearchLoomResults {
                 self.menus.pick(id)
                 return
             }
+            if action == "searchMenuHover", let id = args.first {
+                self.menus.hover(id)
+                return
+            }
             guard let key = args.first?.asString, let token = args.dropFirst().first?.asInt else { return }
             if action == "miniAppMenu" {
                 guard self.current(key, token: token) != nil,
@@ -223,9 +227,15 @@ final class ChatListSearchLoomResults {
     func showMenu(_ items: [ContextMenuItem], event: NSEvent) {
         guard let screen, let context else { return }
         var options = LoomMenuOptions(event: event)
-        options.images = ChatListRowLoomMenu.emojiImages(context: context)
-        menus.present(items, in: screen.view, options: options) { records in
+        options.style = LoomMenuDocument.style(.current(theme.colors))
+        ChatListRowLoomMenu.configureMedia(in: &options, for: items, context: context)
+        let presented = menus.present(items, in: screen.view, options: options) { records in
             _ = screen.handle("searchMenuItems", [records])
+        }
+        if !presented, !items.isEmpty {
+            let menu = ContextMenu()
+            for item in items { menu.addItem(item) }
+            AppMenu.show(menu: menu, event: event, for: screen.view)
         }
     }
 
@@ -721,8 +731,9 @@ final class ChatListSearchLoomResults {
                     case let .muted(value): count = value; muted = true
                     case let .unmuted(value): count = value; muted = false
                     }
+                    let remark = RGGroupRemarks.shared.name(accountId: selfPeer.id.toInt64(), peerId: peer.id.toInt64())
                     return .record([
-                        "id": .string(String(peer.id.toInt64())), "title": .string(saved ? L.search.popularSavedMessages : peer.compactDisplayTitle),
+                        "id": .string(String(peer.id.toInt64())), "title": .string(saved ? L.search.popularSavedMessages : (remark ?? peer.compactDisplayTitle)),
                         "avatar": .string(saved ? ChatListLoomLibrary.savedAvatar : LoomPeerAvatars.name(peer.id)),
                         "online": .bool(!saved && online[peer.id] == true), "muted": .bool(muted), "badge": .string(count == 0 ? "" : String(count))
                     ])
