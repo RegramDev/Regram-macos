@@ -7,7 +7,7 @@
   <h1>Reza for macOS</h1>
   <p>An unofficial native Swift / AppKit macOS client based on Telegram for macOS, with on-device ad filtering, multi-engine translation, privacy tools, and appearance customization.</p>
   <p>
-    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.4.0-283642"><img src="https://img.shields.io/badge/Release-13.4.0%20(283642)-007AFF?style=flat-square" alt="Release 13.4.0 (283642)"></a>
+    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.4.0-283643"><img src="https://img.shields.io/badge/Release-13.4.0%20(283643)-007AFF?style=flat-square" alt="Release 13.4.0 (283643)"></a>
     <img src="https://img.shields.io/badge/macOS-12.0%2B-34C759?style=flat-square" alt="macOS 12.0+">
     <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%7C%20Intel-5856D6?style=flat-square" alt="Apple Silicon and Intel">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-orange?style=flat-square" alt="GPL-2.0 License"></a>
@@ -72,14 +72,14 @@
 
 ## Downloads and Installation
 
-Reza **13.4.0 (283642)** requires **macOS 12.0 or later** and provides separate architecture packages:
+Reza **13.4.0 (283643)** requires **macOS 12.0 or later** and provides separate architecture packages:
 
 | Mac Architecture | Package |
 | --- | --- |
-| Apple Silicon (M series) | [Regram-13.4.0-283642-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283642/Regram-13.4.0-283642-arm64.dmg) |
-| Intel | [Regram-13.4.0-283642-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283642/Regram-13.4.0-283642-x86_64.dmg) |
+| Apple Silicon (M series) | [Regram-13.4.0-283643-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-arm64.dmg) |
+| Intel | [Regram-13.4.0-283643-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-x86_64.dmg) |
 
-- SHA-256 checksums: [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283642/SHA256SUMS.txt)
+- SHA-256 checksums: [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/SHA256SUMS.txt)
 - Full release history: [Changelog](CHANGELOG.en.md) · [All Releases](https://github.com/RegramDev/Regram-macos/releases)
 
 Open the downloaded DMG, drag **Regram** to `Applications`, and launch it from there. Installer filenames, the install location (`/Applications/Regram.app`), and the automatic update feed retain the `Regram` prefix so existing installations upgrade seamlessly while preserving accounts, icons, and local data.

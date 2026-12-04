@@ -703,12 +703,15 @@ enum UpdateArchive {
         let tool: String
         let arguments: [String]
         let suffix: String
+        let isDMG: Bool
         if item.isDeltaUpdate {
-            (tool, arguments, suffix) = ("", [], ".delta")
+            (tool, arguments, suffix, isDMG) = ("", [], ".delta", false)
         } else if archivePath.hasSuffix(".tar.xz") {
-            (tool, arguments, suffix) = ("/usr/bin/tar", ["-x", "-f", "-", "-C", updateDirectory], ".tar.xz")
+            (tool, arguments, suffix, isDMG) = ("/usr/bin/tar", ["-x", "-f", "-", "-C", updateDirectory], ".tar.xz", false)
         } else if archivePath.hasSuffix(".zip") {
-            (tool, arguments, suffix) = ("/usr/bin/ditto", ["-x", "-k", "-", updateDirectory], ".zip")
+            (tool, arguments, suffix, isDMG) = ("/usr/bin/ditto", ["-x", "-k", "-", updateDirectory], ".zip", false)
+        } else if archivePath.hasSuffix(".dmg") {
+            (tool, arguments, suffix, isDMG) = ("/usr/bin/hdiutil", [], ".dmg", true)
         } else {
             return .failure(failure(.unarchivingError, "Unsupported update archive \((archivePath as NSString).lastPathComponent)"))
         }
@@ -750,19 +753,68 @@ enum UpdateArchive {
         guard let leftovers = try? fileManager.contentsOfDirectory(atPath: updateDirectory), leftovers.isEmpty, chmod(updateDirectory, 0o700) == 0 else {
             return .failure(failure(.unarchivingError, "The update folder is not empty or can't be made private"))
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
-        process.environment = [:]
-        process.standardInput = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
-        do {
-            try process.run()
-        } catch {
-            return .failure(failure(.unarchivingError, "Can't run \(tool): \(error.localizedDescription)"))
-        }
-        process.waitUntilExit()
-        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-            return .failure(failure(.unarchivingError, "Extracting the update failed with status \(process.terminationStatus)"))
+        if isDMG {
+            let mountDirectory = (privateDirectory as NSString).appendingPathComponent("mount")
+            do {
+                try fileManager.createDirectory(atPath: mountDirectory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            } catch {
+                return .failure(failure(.unarchivingError, "Can't create a mount folder for the update disk image: \(error.localizedDescription)"))
+            }
+            let attach = Process()
+            attach.executableURL = URL(fileURLWithPath: tool)
+            attach.arguments = ["attach", "-nobrowse", "-readonly", "-noverify", "-noautoopen", "-mountpoint", mountDirectory, privateArchive]
+            attach.environment = [:]
+            do {
+                try attach.run()
+            } catch {
+                return .failure(failure(.unarchivingError, "Can't run \(tool): \(error.localizedDescription)"))
+            }
+            attach.waitUntilExit()
+            guard attach.terminationReason == .exit, attach.terminationStatus == 0 else {
+                return .failure(failure(.unarchivingError, "Mounting the update disk image failed with status \(attach.terminationStatus)"))
+            }
+            defer {
+                let detach = Process()
+                detach.executableURL = URL(fileURLWithPath: tool)
+                detach.arguments = ["detach", "-force", mountDirectory]
+                detach.environment = [:]
+                try? detach.run()
+                detach.waitUntilExit()
+            }
+            let identifier = host.bundle.bundleIdentifier
+            guard let mountedEntries = try? fileManager.contentsOfDirectory(atPath: mountDirectory) else {
+                return .failure(failure(.unarchivingError, "Can't read the mounted update disk image"))
+            }
+            let matchingApps = mountedEntries.filter { entry in
+                guard (entry as NSString).pathExtension == "app" else { return false }
+                let candidate = (mountDirectory as NSString).appendingPathComponent(entry)
+                var status = stat()
+                guard lstat(candidate, &status) == 0, status.st_mode & S_IFMT == S_IFDIR else { return false }
+                return identifier == nil || Bundle(path: candidate)?.bundleIdentifier == identifier
+            }
+            guard matchingApps.count == 1, let appName = matchingApps.first else {
+                return .failure(failure(.unarchivingError, "The update disk image does not contain a matching app bundle"))
+            }
+            let mountedApp = (mountDirectory as NSString).appendingPathComponent(appName)
+            let extractedApp = (updateDirectory as NSString).appendingPathComponent(appName)
+            guard cloneBundle(mountedApp, to: extractedApp) else {
+                return .failure(failure(.unarchivingError, "Can't copy the update from the disk image"))
+            }
+        } else {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: tool)
+            process.arguments = arguments
+            process.environment = [:]
+            process.standardInput = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+            do {
+                try process.run()
+            } catch {
+                return .failure(failure(.unarchivingError, "Can't run \(tool): \(error.localizedDescription)"))
+            }
+            process.waitUntilExit()
+            guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+                return .failure(failure(.unarchivingError, "Extracting the update failed with status \(process.terminationStatus)"))
+            }
         }
         if let problem = verifyExtracted(updateDirectory: updateDirectory, host: host) {
             return .failure(failure(.signatureError, problem))
@@ -855,8 +907,10 @@ enum UpdateArchive {
     }
 
     private static func validatedValidator(for bytes: Data, item: SUAppcastItem, host: UpdateHost) -> NSObject? {
-        guard let key = host.bundle.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
-              let signature = (item.propertiesDictionary["enclosure"] as? [String: String])?["sparkle:edSignature"],
+        guard let key = host.bundle.object(forInfoDictionaryKey: "SUPublicEDKey") as? String, !key.isEmpty else {
+            return item.isDeltaUpdate ? nil : NSObject()
+        }
+        guard let signature = (item.propertiesDictionary["enclosure"] as? [String: String])?["sparkle:edSignature"],
               SignedUpdateFeed.verify(bytes, signature: signature, publicKey: key) else { return nil }
         return NSObject()
     }
@@ -1486,6 +1540,7 @@ private func updateArchiveMatchesSHA256(at path: String, expectedSHA256: String,
 private final class RegramArchiveDownload: NSObject, URLSessionDownloadDelegate {
     private let destination: URL
     private let progress: (Int64, Int64) -> Void
+    private let lock = NSLock()
     private var completion: ((Result<URL, Error>) -> Void)?
     private var session: URLSession?
     private var lastEmit: CFAbsoluteTime = 0
@@ -1504,14 +1559,18 @@ private final class RegramArchiveDownload: NSObject, URLSessionDownloadDelegate 
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
+        self.lock.lock()
         self.session = session
+        self.lock.unlock()
         session.downloadTask(with: request).resume()
     }
 
     func cancel() {
+        lock.lock()
         completion = nil
         let session = self.session
         self.session = nil
+        lock.unlock()
         session?.invalidateAndCancel()
     }
 
@@ -1548,10 +1607,12 @@ private final class RegramArchiveDownload: NSObject, URLSessionDownloadDelegate 
         } else {
             result = .failure(updateError(code: 5, key: "AppUpdate.NetworkError"))
         }
+        lock.lock()
         let completion = self.completion
         self.completion = nil
         let currentSession = self.session
         self.session = nil
+        lock.unlock()
         currentSession?.invalidateAndCancel()
         if let completion {
             DispatchQueue.main.async {

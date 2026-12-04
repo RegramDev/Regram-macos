@@ -308,6 +308,21 @@ final class ChatListLoomRowsTests: XCTestCase {
         XCTAssertNil(parsed.rich.runs[0].color)
         XCTAssertEqual(parsed.rich.runs[1].weight, "bold")
         XCTAssertNotNil(parsed.rich.runs[1].color)
+        guard case let .spans(stripped) = ChatListLoomRows.spans(attr, base: .gray, stripColors: true) else { return XCTFail("expected stripped spans") }
+        XCTAssertEqual(stripped.rich.string, "Hello bold")
+        XCTAssertEqual(stripped.rich.runs[1].weight, "bold")
+        XCTAssertNil(stripped.rich.runs[1].color)
+    }
+
+    func testCustomFolderChatIdsNormalizeToMatchingSelectionKey() {
+        let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(42))
+        let allChatsKey = ChatListLoomRows.key(.chatId(.chatList(peerId), peerId, -1))
+        let folderKey = ChatListLoomRows.key(.chatId(.chatList(peerId), peerId, 7))
+        XCTAssertEqual(folderKey, allChatsKey)
+
+        let forumAllChatsKey = ChatListLoomRows.key(.chatId(.forum(12), peerId, -1))
+        let forumFolderKey = ChatListLoomRows.key(.chatId(.forum(12), peerId, 3))
+        XCTAssertEqual(forumFolderKey, forumAllChatsKey)
     }
 }
 

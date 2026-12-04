@@ -702,7 +702,7 @@ public enum ForwardMessagesResult {
 
 public final class ForwardMessagesObject: ShareObject {
     let messages: [Message]
-    private let hideNames: Bool
+    let hideNames: Bool
     public let forwardingAnalyticsContext: AnalyticsContext
 
     public var messageIds: [MessageId] {
@@ -952,73 +952,125 @@ public final class ForwardMessagesObject: ShareObject {
                 }
         } else {
             let navigation = self.context.bindings.rootNavigation()
-
-            if let controller = navigation.controller as? ChatInterfaceController {
-                controller.chatInteraction.update({ $0.withoutSelectionState() })
-            }
-
             let context = self.context
-            let messageIds = self.messageIds
-            var signals: [Signal<ShareRecipientDelivery, NoError>] = []
+            let album = self.album
+            let initialMessageIds = self.messageIds
+            let messagesSignal: Signal<[Message], NoError>
+            if let getMessages = self.getMessages {
+                messagesSignal = getMessages(initialMessageIds, album)
+            } else {
+                messagesSignal = context.account.postbox.transaction { transaction in
+                    var list: [Message] = []
+                    for messageId in initialMessageIds {
+                        if let messages = transaction.getMessageGroup(messageId), album {
+                            list.append(contentsOf: messages)
+                        } else if let message = transaction.getMessage(messageId) {
+                            list.append(message)
+                        }
+                    }
+                    return list
+                }
+            }
+            let targetSignals: [Signal<(PeerId, Peer?, PeerId?), NoError>] = peerIds.map { peerId in
+                combineLatest(context.account.postbox.transaction { $0.getPeer(peerId) }, getCachedDataView(peerId: peerId, postbox: context.account.postbox))
+                |> take(1)
+                |> map { peer, cachedData in
+                    let sendAs = (cachedData as? CachedChannelData)?.sendAsPeerId
+                    return (peerId, peer, sendAs)
+                }
+            }
             let attrs: (PeerId) -> [MessageAttribute] = { [weak self] peerId in
                 return self?.attributes(peerId, sendPaidMessageStars: sendPaidMessageStars[peerId]) ?? []
             }
             let date = self.scheduleDate
             let withoutSound = self.withoutSound
-            for peerId in peerIds {
-                let viewSignal: Signal<(Peer, PeerId?), NoError> = combineLatest(context.account.postbox.loadedPeerWithId(peerId), getCachedDataView(peerId: peerId, postbox: context.account.postbox))
-                |> take(1)
-                |> map { peer, cachedData in
-                    if let cachedData = cachedData as? CachedChannelData {
-                        return (peer, cachedData.sendAsPeerId)
-                    } else {
-                        return (peer, nil)
+            let hideNames = self.hideNames
+            let threadIds = self.threadIds
+            return combineLatest(messagesSignal, combineLatest(targetSignals))
+            |> take(1)
+            |> deliverOnMainQueue
+            |> castError(String.self)
+            |> mapToSignal { messages, targets -> Signal<Never, String> in
+                var origin = analyticsContext
+                for message in messages {
+                    if message.containsSecretMedia { origin = Analytics.shared.unresolvedContext() }
+                    origin = origin.restricting(peerId: message.id.peerId)
+                }
+                for (_, peer, _) in targets {
+                    if let peer { origin = origin.restricting(peerId: peer.id) }
+                }
+                let resolvedIds = messages.map { $0.id }
+                guard !resolvedIds.isEmpty else {
+                    observedResult?(.sourceUnavailable)
+                    return .complete()
+                }
+                let loadedTargets: [(PeerId, Peer, PeerId?)] = targets.compactMap { peerId, peer, sendAs in
+                    guard let peer else { return nil }
+                    return (peerId, peer, sendAs)
+                }
+                guard !loadedTargets.isEmpty else {
+                    observedResult?(.targetUnavailable)
+                    return .complete()
+                }
+                let hasRichText = messages.contains(where: { $0.attributes.contains { $0 is RichTextMessageAttribute } })
+                let hasPublicPoll = messages.contains(where: { $0.isPublicPoll })
+                for (_, peer, _) in loadedTargets {
+                    if peer.isSecretChat && hasRichText {
+                        observedResult?(.restricted)
+                        return .complete()
+                    }
+                    if peer.isChannel && hasPublicPoll {
+                        observedResult?(.restricted)
+                        return .fail(L.poll.forwardError)
                     }
                 }
-                let threadId = threadIds[peerId] ?? threadId
-
-                signals.append(viewSignal |> mapToSignal { (peer, sendAs) in
-                    let origin = analyticsContext.restricting(peerId: peer.id)
-                    let presentation = origin.beginPresentation()
+                if let controller = navigation.controller as? ChatInterfaceController {
+                    controller.chatInteraction.update({ $0.withoutSelectionState() })
+                }
+                var signals: [Signal<ShareRecipientDelivery, NoError>] = []
+                for (peerId, peer, sendAs) in loadedTargets {
+                    let targetThreadId = threadIds[peerId] ?? threadId
+                    let peerOrigin = origin.restricting(peerId: peer.id)
+                    let presentation = peerOrigin.beginPresentation()
                     defer { presentation.end() }
-                    let forward: Signal<[MessageId?], NoError> = Sender.forwardMessages(messageIds: messageIds, context: context, peerId: peerId, replyId: nil, threadId: threadId, hideNames: self.hideNames, hideCaptions: false, silent: FastSettings.isChannelMessagesMuted(peerId) || withoutSound, atDate: date, sendAsPeerId: sendAs, sendPaidMessageStars: sendPaidMessageStars[peerId])
+                    let forward: Signal<[MessageId?], NoError> = Sender.forwardMessages(messageIds: resolvedIds, context: context, peerId: peerId, replyId: nil, threadId: targetThreadId, hideNames: hideNames, hideCaptions: false, silent: FastSettings.isChannelMessagesMuted(peerId) || withoutSound, atDate: date, sendAsPeerId: sendAs, sendPaidMessageStars: sendPaidMessageStars[peerId])
                     var caption: Signal<[MessageId?], NoError>?
                     if let comment = comment, !comment.inputText.isEmpty, peer.canSendMessage() {
-                        let parsingUrlType: ParsingType
-                        if peerId.namespace != Namespaces.Peer.SecretChat {
-                            parsingUrlType = [.Hashtags]
-                        } else {
-                            parsingUrlType = [.Links, .Hashtags]
-                        }
-
+                        let parsingUrlType: ParsingType = peerId.namespace != Namespaces.Peer.SecretChat ? [.Hashtags] : [.Links, .Hashtags]
                         var attributes: [MessageAttribute] = [TextEntitiesMessageAttribute(entities: comment.messageTextEntities(parsingUrlType))]
                         attributes += attrs(peerId)
                         if let sendAs = sendAs {
                             attributes.append(SendAsMessageAttribute(peerId: sendAs))
                         }
-
-                        caption = Sender.enqueue(message: EnqueueMessage.message(text: comment.inputText, attributes: attributes, inlineStickers: [:], mediaReference: nil, threadId: threadId, replyToMessageId: makeThreadReplySubject(peerId: peerId, threadId: threadId, isMonoforum: peer.isMonoForum), replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: []), context: context, peerId: peerId)
+                        caption = Sender.enqueue(message: EnqueueMessage.message(text: comment.inputText, attributes: attributes, inlineStickers: [:], mediaReference: nil, threadId: targetThreadId, replyToMessageId: makeThreadReplySubject(peerId: peerId, threadId: targetThreadId, isMonoforum: peer.isMonoForum), replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: []), context: context, peerId: peerId)
                     }
                     let expectedCommentCount = caption == nil ? 0 : 1
                     let commentResult: Signal<[MessageId?]?, NoError> = caption.map { shareFirstResult($0 |> map(Optional.some), or: nil) } ?? .single(nil)
-                    return origin.preservingPresentation(commentResult |> mapToSignal { commentIds in
+                    signals.append(peerOrigin.preservingPresentation(commentResult |> mapToSignal { commentIds in
                         shareFirstResult(forward |> map(Optional.some), or: nil) |> map { forwardedIds in
-                            ShareRecipientDelivery(peerId: peerId, comment: expectedCommentCount == 0 ? nil : ShareDeliveryPart(expectedCount: expectedCommentCount, result: commentIds), content: ShareDeliveryPart(expectedCount: messageIds.count, result: forwardedIds))
+                            ShareRecipientDelivery(peerId: peerId, comment: expectedCommentCount == 0 ? nil : ShareDeliveryPart(expectedCount: expectedCommentCount, result: commentIds), content: ShareDeliveryPart(expectedCount: resolvedIds.count, result: forwardedIds))
                         }
-                    })
-                })
-            }
-            return combineLatest(signals)
-            |> map { deliveries in
-                switch SharePickerResult(deliveries: deliveries) {
-                case .accepted: observedResult?(.accepted)
-                case .partiallyAccepted: observedResult?(.partiallyAccepted)
-                case .rejected: observedResult?(.rejected)
-                default: observedResult?(.acceptanceUnknown)
+                    }))
                 }
+                return origin.preservingPresentation(combineLatest(signals) |> deliverOnMainQueue)
+                |> map { deliveries in
+                    shareObserveDelivery(deliveries, context: context)
+                    switch SharePickerResult(deliveries: deliveries) {
+                    case .accepted:
+                        observedResult?(.accepted)
+                        delay(0.2, closure: {
+                            let presentation = origin.beginPresentation()
+                            defer { presentation.end() }
+                            _ = origin.preservingPresentation(showModalSuccess(for: context.window, icon: theme.icons.successModalProgress, delay: 1.0)).start()
+                        })
+                    case .partiallyAccepted: observedResult?(.partiallyAccepted)
+                    case .rejected: observedResult?(.rejected)
+                    default: observedResult?(.acceptanceUnknown)
+                    }
+                }
+                |> castError(String.self)
+                |> ignoreValues
             }
-            |> castError(String.self)
-            |> ignoreValues
         }
     }
 

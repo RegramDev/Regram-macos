@@ -9,7 +9,7 @@ package dependencies, so once the submodules are checked out the build is offlin
 
 ## Install a release build
 
-Download Reza 13.4.0 (283642) for [Apple Silicon](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283642/Regram-13.4.0-283642-arm64.dmg) or [Intel](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283642/Regram-13.4.0-283642-x86_64.dmg). This release requires macOS 12.0 or later. Verify the download against [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283642/SHA256SUMS.txt).
+Download Reza 13.4.0 (283643) for [Apple Silicon](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-arm64.dmg) or [Intel](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-x86_64.dmg). This release requires macOS 12.0 or later. Verify the download against [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/SHA256SUMS.txt).
 
 This release is signed with an Apple/Mac Development certificate and has not been notarized by Apple. Open the downloaded DMG, drag Regram to Applications, and launch it from that folder.
 

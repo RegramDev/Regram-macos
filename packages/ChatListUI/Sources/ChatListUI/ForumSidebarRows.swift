@@ -3,7 +3,10 @@ import TGUIKit
 import TelegramCore
 import TelegramContext
 import ChatUI
+import ChatHistoryModel
 import Postbox
+import RegramCore
+import RegramSignals
 import SwiftSignalKit
 import TelegramTheme
 import TelegramUtils
@@ -44,6 +47,7 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
     private let searchLoading = MetaDisposable()
     private let topicIcons = MetaDisposable()
     private let inputActivities = MetaDisposable()
+    private let regramPreferences = MetaDisposable()
     private var activities: [PeerActivitySpace: [PeerListState.InputActivities.Activity]] = [:]
     private var content: (items: [EngineChatList.Item], selectedThreadId: Int64?, kind: ChatSidebarKind, parentPeer: EngineRenderedPeer)?
 
@@ -60,17 +64,20 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
         let nativeEmoji = ChatListLoomBody.nativeEmoji
         if nativeEmoji {
             avatars.inlineEmoji = { id, size, tint in
-                LoomAnimatedEmoji.make(id, size: size, tint: tint, context: context)
+                let isStill = id.hasSuffix(":still")
+                let fileId = isStill ? String(id.dropLast(6)) : id
+                return LoomAnimatedEmoji.make(fileId, size: size, tint: tint, context: context, animated: !isStill)
             }
         }
         if let environment = provider?.loomUI {
             let smoothText = context.window.backingScaleFactor == 1
+            let hideSeparators = RegramChatListLayoutPreferences(settings: RegramPreferences.shared.settings(accountId: context.peerId.toInt64())).hideSeparators
             if let screen = LoomEmbeddedScreen(
                 .bundled(id: "forum.sidebar.rows", bundle: .module),
                 environment: environment,
                 account: context,
                 frame: .zero,
-                state: ["smoothText": .bool(smoothText)],
+                state: ["smoothText": .bool(smoothText), "hideSeparators": .bool(hideSeparators)],
                 images: avatars,
                 layers: { [weak self, weak avatars] element in
                     let name = element.style.image
@@ -109,6 +116,14 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
                 self.update(items: content.items, selectedThreadId: content.selectedThreadId, kind: content.kind, parentPeer: content.parentPeer)
             }
         }))
+        regramPreferences.set((combineLatest(regramContentPreferenceChanges(accountId: context.peerId.toInt64()), regramRemarkChanges(accountId: context.peerId.toInt64())) |> deliverOnMainQueue).start(next: { [weak self] _, _ in
+            guard let self else { return }
+            let hideSeparators = RegramChatListLayoutPreferences(settings: RegramPreferences.shared.settings(accountId: self.context.peerId.toInt64())).hideSeparators
+            _ = self.screen?.handle("setHideSeparators", [.bool(hideSeparators)])
+            if let content = self.content {
+                self.update(items: content.items, selectedThreadId: content.selectedThreadId, kind: content.kind, parentPeer: content.parentPeer)
+            }
+        }))
     }
 
     public func updateLocalizationAndTheme(theme: PresentationTheme) {
@@ -132,6 +147,7 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
         searchLoading.dispose()
         topicIcons.dispose()
         inputActivities.dispose()
+        regramPreferences.dispose()
     }
 
     public func selectSearchResult() {
@@ -260,7 +276,12 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
             guard let record = ChatListLoomRows.record(entry, key: rowKey, groupId: .root, savedMessages: kind == .savedMessages, context: context, width: rowWidth, dates: dateCache, topicsOverride: false) else {
                 continue
             }
-            let titleOverride = kind == .channelMessages ? item.renderedPeer.peer?._asPeer().displayTitle : nil
+            let titleOverride: String?
+            if kind == .channelMessages, let peer = item.renderedPeer.peer?._asPeer() {
+                titleOverride = RGGroupRemarks.shared.name(accountId: context.peerId.toInt64(), peerId: peer.id.toInt64()) ?? peer.displayTitle
+            } else {
+                titleOverride = nil
+            }
             built.append((rowKey, Self.patchRow(record, titleOverride: titleOverride)))
             nextRowsById[rowKey] = RowEntry(threadId: threadId, item: item, mode: mode)
             peers.append(contentsOf: ChatListLoomRows.avatarPeers(item))
@@ -358,18 +379,27 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
                 self.contextMenuRowId = nil
                 _ = self.screen?.handle("setContextMenuRow", [.string("")])
             }
-            self.rowMenu.present(items, in: screen.view, options: options) { records in
+            let presented = self.rowMenu.present(items, in: screen.view, options: options) { records in
                 _ = screen.handle("rowMenuItems", [records])
+            }
+            if !presented, !items.isEmpty {
+                let menu = ContextMenu()
+                for item in items { menu.addItem(item) }
+                AppMenu.show(menu: menu, event: event, for: screen.view)
             }
         }))
     }
 
     private func previewItem(for name: String) -> LoomMediaImages.Item? {
-        ChatListLoomRows.previewMediaItem(for: name, account: context.account) { rowKey in
+        let accountId = context.peerId.toInt64()
+        return ChatListLoomRows.previewMediaItem(for: name, account: context.account) { rowKey in
+            let source: [Message]?
             if rowKey == Self.rootKey {
-                return rootMessages.map { $0._asMessage() }
+                source = rootMessages.map { $0._asMessage() }
+            } else {
+                source = rowsById[rowKey]?.item.messages.map { $0._asMessage() }
             }
-            return rowsById[rowKey]?.item.messages.map { $0._asMessage() }
+            return source?.filter { !$0.rgIsRevoked && !regramShouldHideMessage($0, accountId: accountId) }
         }
     }
 

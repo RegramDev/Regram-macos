@@ -24,6 +24,7 @@ import LoomCore
 import LoomTelegram
 import LoomUI
 import InlineStickerLayer
+import ChatHistoryModel
 import RegramCore
 import RegramSignals
 
@@ -162,7 +163,9 @@ final class ChatListLoomBody {
     let preparation: Preparation
     private var cache: ChatListLoomRows.Cache { preparation.cache }
     private let context: any AccountContextProtocol
+    private let queue: Queue
     var makeItem: ((AppearanceWrapperEntry<UIChatListEntry>) -> ChatListRow)?
+    var regramPreviewMessages: ((UIChatListEntryId) -> [Message]?)?
     private var update: ((Value) -> Void)?
     private var hasPublishedChatRows = false
     private var current: Value = .record(["head": .list([]), "pinned": .list([]), "rest": .list([])])
@@ -207,7 +210,7 @@ final class ChatListLoomBody {
     private var spaceHeight: CGFloat = 0
     private var liveEnd: DispatchWorkItem?
 
-    init?(context: any AccountContextProtocol, groupId: EngineChatList.Group = .root, savedMessages: Bool = false, environment: LoomUIEnvironment? = nil) {
+    init?(context: any AccountContextProtocol, groupId: EngineChatList.Group = .root, savedMessages: Bool = false, environment: LoomUIEnvironment? = nil, queue: Queue = prepareQueue) {
         guard let baseEnvironment = environment ?? (context as? LoomUIContextProviding)?.loomUI else { return nil }
         let environment = baseEnvironment.derived {
             var context = baseEnvironment.refresh()
@@ -223,6 +226,7 @@ final class ChatListLoomBody {
         self.loadingCaption = ChatListStateCaptionPublisher(registry: hostText, key: "chatListLoading", style: .loading)
         self.emptyForumActions = ChatListEmptyForumActions(registry: hostText)
         self.context = context
+        self.queue = queue
         let rowImages = ChatListLoomRows.RowImages(account: context.account, fallback: (context as? LoomUIContextProviding)?.loomImages)
         let avatars = LoomPeerAvatars(account: context.account, fallback: rowImages, placeholderFont: ChatListLoomRows.avatarFont)
         rowImages.avatars = avatars
@@ -509,7 +513,7 @@ final class ChatListLoomBody {
                 let old = current
                 current = .null
                 _ = preparation.opsSynced.swap(true)
-                prepareQueue.async { _ = old }
+                queue.async { _ = old }
             } else {
                 _ = preparation.opsSynced.swap(false)
             }
@@ -552,7 +556,7 @@ final class ChatListLoomBody {
 
     private func prepareLatest(refresh: Bool = false, scrollToTop: Bool? = nil, makeItem: @escaping (AppearanceWrapperEntry<UIChatListEntry>) -> ChatListRow, done: @escaping () -> Void) {
         let preparation = self.preparation
-        prepareQueue.async { [weak preparation] in
+        queue.async { [weak preparation] in
             preparation?.prepareLatest(refresh: refresh, scrollToTop: scrollToTop, makeItem: makeItem)
             Queue.mainQueue().async(done)
         }
@@ -1296,7 +1300,9 @@ final class ChatListLoomBody {
     private func previewItem(for name: String) -> LoomMediaImages.Item? {
         ChatListLoomRows.previewMediaItem(for: name, account: context.account) { row in
             guard let entry = entries[row], case let .chat(item, _, _, _, _, _, _, _, _, _, _, _) = entry.entry else { return nil }
-            return item.messages.map { $0._asMessage() }
+            let original = item.messages.map { $0._asMessage() }
+            let source = regramPreviewMessages?(entry.entry.stableId) ?? original
+            return source.filter { !$0.rgIsRevoked && !regramShouldHideMessage($0, accountId: context.peerId.toInt64()) }
         }
     }
 
@@ -1322,7 +1328,8 @@ final class ChatListLoomBody {
 
         func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme _: LoomTheme) {
             layer.cornerRadius = min(size.width, size.height) / 2
-            art.frame = CGRect(x: ((size.width - Self.artSize.width) / 2).rounded(), y: ((size.height - Self.artSize.height) / 2).rounded(), width: Self.artSize.width, height: Self.artSize.height)
+            let artSide = max(16, (min(size.width, size.height) * 0.92).rounded())
+            art.frame = CGRect(x: ((size.width - artSide) / 2).rounded(), y: ((size.height - artSide) / 2).rounded(), width: artSide, height: artSide)
 
             let requested = element.style.value == 1
             let play = requested && !animationRequested

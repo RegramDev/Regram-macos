@@ -1339,7 +1339,7 @@ public class PeerListContainerView : Control {
                     current.layer?.animateAlpha(from: 0, to: 1, duration: 0.2)
                 }
             }
-            current.set(item: item, animated: animated)
+            current.set(item: item, atBottom: regramFoldersAtBottom, animated: animated)
         } else if let view = self.loomFoldersView {
             performSubviewRemoval(view, animated: animated)
             self.loomFoldersView = nil
@@ -1739,7 +1739,7 @@ public class PeerListContainerView : Control {
             let folderY = regramFoldersAtBottom ? size.height - contentBottomInset - controlSize.height : navigationHeight - controlSize.height
             let rect = CGRect(origin: NSMakePoint(0, folderY), size: controlSize)
             transition.updateFrame(view: view, frame: rect)
-            view.set(item: foldersItem, animated: transition.isAnimated)
+            view.set(item: foldersItem, atBottom: regramFoldersAtBottom, animated: transition.isAnimated)
         }
         transition.updateAlpha(view: self.backgroundView, alpha: 1 - progress)
 
@@ -1817,12 +1817,12 @@ public class PeerListContainerView : Control {
         return RegramBottomBarSettings(settings: RegramPreferences.shared.settings(accountId: context.peerId.toInt64())).topSearchVisible
     }
 
-    private var regramFoldersAtBottom: Bool {
+    var regramFoldersAtBottom: Bool {
         guard let state, state.splitState != .minimisize, state.mode.isPlain || state.mode.isCommunity, let context = arguments?.context else { return false }
         return RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["native.foldersAtBottom"].bool
     }
 
-    private var regramBottomFoldersHeight: CGFloat {
+    public var regramBottomFoldersHeight: CGFloat {
         regramFoldersAtBottom ? foldersItem?.height ?? 0 : 0
     }
     
@@ -2454,7 +2454,7 @@ open class PeersListController<Context: AccountContextProtocol>: TelegramGeneric
         genericView.folderSidebarWindowControlsInset = folderSidebarWindowControlsInset
         genericView.windowButtonsInset = windowButtonsInset
         updateContainerContentInsets(containerContentInsets, transition: .immediate)
-        actionsDisposable.add((regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["native.foldersAtBottom"]) |> deliverOnMainQueue).start(next: { [weak self] _ in
+        actionsDisposable.add((regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: Set(["native.foldersAtBottom"]).union(RegramBottomBarSettings.preferenceKeys)) |> deliverOnMainQueue).start(next: { [weak self] _ in
             guard let self else { return }
             self.genericView.updateLayout(self.genericView.frame.size, transition: .immediate)
             self.genericView.updateScrollerInset(animated: false)
@@ -3064,6 +3064,13 @@ open class PeersListController<Context: AccountContextProtocol>: TelegramGeneric
     }
 
     open func listChangeSelection(_ id: UIChatListEntryId?) {
+    }
+
+    public func resyncSelection() {
+        let (location, globalForumId) = self.previousLocation
+        self.previousLocation = (nil, nil)
+        self.previousAIChat = nil
+        changeSelection(location, globalForumId: globalForumId)
     }
 
     open func changeSelection(_ location: ChatLocation?, globalForumId: PeerId?) {
@@ -3727,7 +3734,7 @@ open class PeersListController<Context: AccountContextProtocol>: TelegramGeneric
                     }
                     var height: CGFloat = 90
                     if !state.filterData.isEmpty, state.splitState != .minimisize {
-                        if !state.filterData.sidebar {
+                        if !state.filterData.sidebar && self?.genericView.regramFoldersAtBottom != true {
                             if !parentIsArchive {
                                 height += 36
                             }

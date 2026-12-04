@@ -50,6 +50,10 @@ def prepare(output):
     installer = installer.replace('            self->_shouldRelaunch = (BOOL)relaunch;', '            self->_shouldRelaunch = (BOOL)relaunch;\n            self->_telegramInstallRequested = YES;\n            if (self->_targetTerminated && self->_performedStage1Installation) {\n                [self finishInstallationAfterHostTermination];\n                return;\n            }')
     installer = installer.replace('strongSelf->_activeConnection != nil && !strongSelf->_willCompleteInstallation', 'strongSelf->_activeConnection != nil && !strongSelf->_telegramInstallRequested')
     installer = installer.replace('    assert(self->_targetTerminated);', '    assert(self->_targetTerminated);\n    if (!_telegramInstallRequested) { return; }')
+    installer = installer.replace(
+        'BOOL needsPrevalidation = verifyBeforeExtraction || archiveTypeMustValidateBeforeExtraction || ![_installationType isEqualToString:SPUInstallationTypeApplication];',
+        'BOOL needsPrevalidation = (verifyBeforeExtraction || archiveTypeMustValidateBeforeExtraction || ![_installationType isEqualToString:SPUInstallationTypeApplication]) && [_host objectForInfoDictionaryKey:@"SUPublicEDKey" ofClass:[NSString class]] != nil;'
+    )
     installer = installer.replace(needle, '''    TGUpdateUnarchiver *unarchiver = [TGUpdateUnarchiver new];
     unarchiver.archive = archivePath;
     unarchiver.destination = _extractionDirectory;

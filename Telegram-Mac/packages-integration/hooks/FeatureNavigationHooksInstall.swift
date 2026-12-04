@@ -229,7 +229,7 @@ func installFeatureNavigationHooks() {
         case "media": controller = LoomScreens.controller("settings.data_storage", context: context)
         case "translation": controller = LoomScreens.controller("settings.language", context: context)
         case "appearance": controller = AppAppearanceViewController(context: context)
-        case "folderTags": controller = ChatListFiltersListController(context: context as! AccountContext)
+        case "folderTags": controller = ChatListFiltersListController(context: context as! AccountContext, focusOnTags: true)
         case "appIcon": controller = AppAppearanceViewController(context: context, focusOnItemTag: .dockIcon)
         case "privacy": controller = LoomScreens.controller("settings.privacy", context: context)
         case "tools": controller = LoomScreens.controller("settings.sessions", context: context)

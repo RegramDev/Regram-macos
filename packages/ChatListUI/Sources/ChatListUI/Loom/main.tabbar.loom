@@ -134,12 +134,13 @@ ZStack(alignment: .top) {
                                             .scale(i == shown() ? 0.8 : 1).animation(duration: 0.3, curve: "spring")
                                     }.frame(width: showLabels ? 22 : 30, height: showLabels ? 22 : 30).margin(leading: iconLeft(i, showLabels ? 22 : 30), top: iconTop(showLabels ? 22 : 30))
                                 } else {
-                                    Image(i == shown() ? tabs[i].selectedImage : tabs[i].image).frame(width: tabs[i].iconWidth, height: tabs[i].iconHeight)
-                                        .margin(leading: iconLeft(i, tabs[i].iconWidth), top: iconTop(tabs[i].iconHeight))
+                                    Image(i == shown() ? tabs[i].selectedImage : tabs[i].image)
+                                        .frame(width: showLabels ? min(tabs[i].iconWidth, 22) : tabs[i].iconWidth, height: showLabels ? min(tabs[i].iconHeight, 22) : tabs[i].iconHeight)
+                                        .margin(leading: iconLeft(i, showLabels ? min(tabs[i].iconWidth, 22) : tabs[i].iconWidth), top: iconTop(showLabels ? min(tabs[i].iconHeight, 22) : tabs[i].iconHeight))
                                 }
                                 if showLabels && tabs[i].title != "" {
                                     HStack(spacing: 0) {
-                                        Text(tabs[i].title).font(size: 9.5, weight: .medium).color(i == shown() ? "accentIcon" : "grayText").lineLimit(1)
+                                        Text(tabs[i].title).font(size: 9.5, weight: .medium).color(i == shown() ? "accentIcon" : "secondary").lineLimit(1)
                                     }.frame(width: max(0, itemWidth(i) - 4), height: 13).pixelCenter().margin(leading: 2, top: 26)
                                 }
                             }.frame(width: itemWidth(i), height: 40)

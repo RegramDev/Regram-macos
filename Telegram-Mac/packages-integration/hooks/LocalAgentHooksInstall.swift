@@ -73,6 +73,7 @@ func installLocalAgentHooks() {
     #if STABLE || APP_STORE
     DictatorInstaller.updatesSource = "dictator_release"
     #endif
+    LocalAgentClient.appGroup = ApiEnvironment.group
     LocalAgentClient.serverRequirement = "identifier \"org.telegram.agent-harness\" and anchor apple generic and certificate leaf[subject.OU] = \"6N38VWS5BX\""
     var hooks = LocalAgentHooks(
         folderPredicate: { filter in

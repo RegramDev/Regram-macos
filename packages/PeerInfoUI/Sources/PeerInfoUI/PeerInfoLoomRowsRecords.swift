@@ -689,6 +689,7 @@ extension PeerInfoLoomRowsItem {
             case let .switchable(on):
                 details["permissionSwitch"] = .record([
                     "on": .bool(on),
+                    "enabled": .bool(row.enabled),
                     "x": .double(Double(row.blockWidth - insets.right - SwitchView.preferredSize.width)),
                     "y": .double(Double(round((height - SwitchView.preferredSize.height) / 2) - 1)),
                 ])

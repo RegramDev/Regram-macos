@@ -35,6 +35,7 @@ enum ChatLoomDrawnTodo {
     struct Card {
         let presentation: TelegramPresentationTheme
         let isIncoming: Bool
+        let isLeftAligned: Bool
         let isBubbled: Bool
         let title: ChatDrawnSelectableText
         let type: ChatDrawnSelectableText
@@ -63,7 +64,7 @@ enum ChatLoomDrawnTodo {
         let additionInset: CGFloat = 6
         let inset: CGFloat = 11
         let node = card.isBubbled
-            ? CGRect(x: chrome.frame.minX + (card.isIncoming ? additionInset : 0), y: chrome.content.minY,
+            ? CGRect(x: chrome.frame.minX + (card.isLeftAligned ? additionInset : 0), y: chrome.content.minY,
                      width: chrome.frame.width - additionInset, height: card.contentSize.height)
             : chrome.content.offsetBy(dx: -inset, dy: 0)
         guard ChatLoomDrawnChrome.valid(node) else { return nil }

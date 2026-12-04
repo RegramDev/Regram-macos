@@ -211,24 +211,71 @@ def remove_build_bundles(apps):
             shutil.rmtree(app)
 
 
+def strip_release_binaries(app):
+    app = app.resolve()
+    for directory, directories, filenames in os.walk(app, followlinks=False):
+        directory = Path(directory)
+        directories[:] = [
+            name for name in directories
+            if not (directory / name).is_symlink() and name != "Sparkle.framework"
+        ]
+        for name in filenames:
+            path = directory / name
+            if not path.is_symlink() and path.is_file() and is_mach_o(path):
+                subprocess.run(["xcrun", "strip", "-S", "-x", str(path)], check=True)
+
+
+def prepare_release_bundle(app):
+    validate_release_bundle(app)
+    main_model = app / "Contents/Resources/RegramCore_RegramCore.bundle/Contents/Resources/ReSieve.mlmodelc"
+    if not main_model.is_dir():
+        raise ValueError(f"Missing ReSieve model in main application bundle: {main_model}")
+    share_model = app / "Contents/PlugIns/TelegramShare.appex/Contents/Resources/RegramCore_RegramCore.bundle/Contents/Resources/ReSieve.mlmodelc"
+    if share_model.exists():
+        shutil.rmtree(share_model)
+    subprocess.run(["python3", "-I", str(ROOT / "buildbox/loom-strip-sources.py"), str(app)], check=True)
+    subprocess.run(["python3", "-I", str(ROOT / "buildbox/loom-strip-sources.py"), "--check", str(app)], check=True)
+    strip_release_binaries(app)
+    subprocess.run(["python3", str(ROOT / "buildbox/verify-no-labs.py"), str(app)], check=True)
+
+
+def release_xcconfig(derived):
+    optimization = ROOT / "buildbox/swift-optimization.xcconfig"
+    lines = [
+        line for line in optimization.read_text().splitlines()
+        if not line.startswith(("LD =", "LD=", "LDPLUSPLUS =", "LDPLUSPLUS="))
+    ]
+    lines.extend(["", "MACOSX_DEPLOYMENT_TARGET = 12.0", "CODE_SIGNING_ALLOWED = NO", ""])
+    content = "\n".join(lines)
+    derived.mkdir(parents=True, exist_ok=True)
+    configuration = derived / "RegramRelease.xcconfig"
+    if not configuration.is_file() or configuration.read_text() != content:
+        configuration.write_text(content)
+    return configuration
+
+
 def build_release(derived, architecture, jobs=4):
     if architecture not in {"arm64", "x86_64"}:
         raise ValueError(f"Unsupported architecture: {architecture}")
+    stale_sparkle = derived / "Build/Products/Release/Sparkle.framework/Versions/A"
+    if stale_sparkle.is_symlink() or stale_sparkle.exists():
+        if stale_sparkle.is_symlink():
+            stale_sparkle.unlink()
+        else:
+            shutil.rmtree(stale_sparkle)
     app = derived / "Build/Products/Release/Regram.app"
     if not (app / "Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle").is_file():
         stamp = derived / "Build/Intermediates.noindex/Telegram.build/Release/Telegram.build/DerivedSources/embed-sparkle2.stamp"
         stamp.unlink(missing_ok=True)
-    with tempfile.TemporaryDirectory(prefix="regram-release-build-") as directory:
-        configuration = Path(directory) / "Release.xcconfig"
-        configuration.write_text("MACOSX_DEPLOYMENT_TARGET = 12.0\nCODE_SIGNING_ALLOWED = NO\n")
-        subprocess.run([
-            "xcodebuild", "build", "-workspace", str(ROOT / "Telegram-Mac.xcworkspace"),
-            "-scheme", "Release", "-configuration", "Release", "-destination", f"platform=macOS,arch={architecture}",
-            "-derivedDataPath", str(derived), "-xcconfig", str(configuration), "-skipPackagePluginValidation",
-            "CODE_SIGNING_ALLOWED=NO",
-            "ENABLE_DEBUG_DYLIB=NO", f"ARCHS={architecture}", "ONLY_ACTIVE_ARCH=YES",
-            "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STABLE", "-jobs", str(jobs)
-        ], cwd=ROOT, check=True)
+    configuration = release_xcconfig(derived)
+    subprocess.run([
+        "xcodebuild", "build", "-workspace", str(ROOT / "Telegram-Mac.xcworkspace"),
+        "-scheme", "Release", "-configuration", "Release", "-destination", f"platform=macOS,arch={architecture}",
+        "-derivedDataPath", str(derived), "-xcconfig", str(configuration), "-skipPackagePluginValidation",
+        "CODE_SIGNING_ALLOWED=NO",
+        "ENABLE_DEBUG_DYLIB=NO", f"ARCHS={architecture}", "ONLY_ACTIVE_ARCH=YES",
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STABLE", "-jobs", str(jobs)
+    ], cwd=ROOT, check=True)
 
 
 def main():
@@ -242,9 +289,7 @@ def main():
     app = derived / "Build/Products/Release/Regram.app"
     if not arguments.skip_build:
         build_release(derived, os.uname().machine)
-    validate_release_bundle(app)
-    subprocess.run(["xcrun", "strip", "-S", "-x", str(app / "Contents/MacOS/Regram")], check=True)
-    subprocess.run(["python3", str(ROOT / "buildbox/verify-no-labs.py"), str(app)], check=True)
+    prepare_release_bundle(app)
     sign_application(app, identity)
     verify_signed_bundle(app)
     stop_running_regram()

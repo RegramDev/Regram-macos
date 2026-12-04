@@ -628,7 +628,7 @@ struct ChatCompactPollCard {
         return nil
     }
 
-    func drawn(presentation: TelegramPresentationTheme) -> ChatLoomDrawnPoll.Card {
+    func drawn(presentation: TelegramPresentationTheme, isLeftAligned: Bool) -> ChatLoomDrawnPoll.Card {
         let poll = source.poll
         let anyOptionHasMedia = poll.options.contains(where: { $0.media != nil })
         let isIncoming = source.isIncoming
@@ -643,7 +643,7 @@ struct ChatCompactPollCard {
                                       percentImage: presentation.chat.pollPercentAnimatedIcon(isIncoming, source.isBubbled, value: Int(value.realPercent)),
                                       presentation: presentation)
         }
-        return ChatLoomDrawnPoll.Card(message: source.message, poll: poll, presentation: presentation, isIncoming: isIncoming, isBubbled: source.isBubbled,
+        return ChatLoomDrawnPoll.Card(message: source.message, poll: poll, presentation: presentation, isIncoming: isIncoming, isLeftAligned: isLeftAligned, isBubbled: source.isBubbled,
                                       options: options, optionMedia: options.map { $0.media }, title: title, description: description, type: type, total: total,
                                       actionText: source.actionText, actionEnabled: source.actionEnabled, canAddOption: source.canAddOption, showResultsIn: source.showResultsIn,
                                       isClosed: source.isClosed, solutionRevealed: explanation != nil, showsSolution: source.showsSolution,

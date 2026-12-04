@@ -102,11 +102,16 @@ public enum RegramClipboardImages {
         return Snapshot(urls: [url], containsImage: true)
     }
 
-    @discardableResult public static func copyOriginalImage(path: String, to pasteboard: NSPasteboard) -> Bool {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe), let bytes = imageBytes(data), let url = try? temporaryFile(bytes) else { return false }
+    @discardableResult public static func copyOriginalImage(data: Data, to pasteboard: NSPasteboard) -> Bool {
+        guard let bytes = imageBytes(data), let url = try? temporaryFile(bytes) else { return false }
         let item = NSPasteboardItem()
         guard item.setString(url.absoluteString, forType: .fileURL), item.setData(bytes.data, forType: .init(bytes.type)) else { return false }
         pasteboard.clearContents()
         return pasteboard.writeObjects([item])
+    }
+
+    @discardableResult public static func copyOriginalImage(path: String, to pasteboard: NSPasteboard) -> Bool {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else { return false }
+        return copyOriginalImage(data: data, to: pasteboard)
     }
 }

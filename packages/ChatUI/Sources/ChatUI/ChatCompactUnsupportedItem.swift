@@ -20,6 +20,7 @@ final class ChatCompactUnsupportedItem: HostedRowItem, ChatHistoryMessageRow {
     let firstMessage: Message?
     let historyChannelCommentButton: Bool?
     let isIncoming: Bool
+    let isLeftAligned: Bool
     let itemType: ChatItemType
     private var preparedLayout: ChatUnsupportedPapercutLayout?
 
@@ -54,7 +55,9 @@ final class ChatCompactUnsupportedItem: HostedRowItem, ChatHistoryMessageRow {
         self.firstMessage = message
         self.historyChannelCommentButton = channelCommentButton
         self.itemType = itemType
-        self.isIncoming = message.isIncoming(interaction.interactionContext.account, entry.renderType == .bubble)
+        let incoming = message.isIncoming(interaction.interactionContext.account, entry.renderType == .bubble)
+        self.isIncoming = incoming
+        self.isLeftAligned = ChatCompactChrome.isLeftAligned(isIncoming: incoming, isBubbled: entry.renderType == .bubble, accountId: interaction.interactionContext.peerId.toInt64())
         super.init(size, stableId: entry.stableId)
     }
 
@@ -84,7 +87,7 @@ final class ChatCompactUnsupportedItem: HostedRowItem, ChatHistoryMessageRow {
         let prepared = chatInteraction.compactWarningLayouts.layout(width: available, presentation: presentation, isBubbled: isBubbled)
         preparedLayout = prepared
         let size = prepared.size
-        let x = isBubbled && !isIncoming ? width - ChatCompactRowGeometry.rightInset - size.width : left
+        let x = isBubbled && !isLeftAligned ? width - ChatCompactRowGeometry.rightInset - size.width : left
         cardFrame = CGRect(origin: CGPoint(x: x, y: Self.verticalInset), size: size)
         return super.makeSize(width, oldWidth: oldWidth)
     }

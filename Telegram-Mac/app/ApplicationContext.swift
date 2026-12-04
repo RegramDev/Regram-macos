@@ -148,12 +148,21 @@ func navigateToChat(navigation: NavigationViewController?, context: AccountConte
     let disposable = signal.start(next: { [weak navigation] peer in
         guard let navigation, request.isCurrent(version), navigation.controller === expectedController else { return }
         
+        let rollbackSelection: () -> Void = {
+            context.bindings.mainViewController.chatList.resyncSelection()
+        }
         let checkNext: (Peer) -> Void = { _ in
             let showChat = { open(chatLocation, initialAction, mode) }
             if (navigation.controller as? ChatController)?.chatLocation.peerId == chatLocation.peerId {
                 showChat()
             } else {
-                confirmLockdownChat(context: context, peerId: chatLocation.peerId, open: showChat)
+                authorizeLockdownChat(context: context, peerId: chatLocation.peerId) { confirmed in
+                    if confirmed {
+                        showChat()
+                    } else {
+                        rollbackSelection()
+                    }
+                }
             }
         }
         
@@ -170,6 +179,7 @@ func navigateToChat(navigation: NavigationViewController?, context: AccountConte
                     let need_verification = context.appConfiguration.getBoolValue("need_age_video_verification", orElse: false)
                     
                     if need_verification {
+                        rollbackSelection()
                         guard let modal = LoomScreens.modal("account.verifyage", context: context, state: ["country": .string(context.appConfiguration.getStringValue("verify_age_country", orElse: ""))]) else { return }
                         let controller = chatNavigationChild(analyticsContext: analyticsContext) { modal }
                         showModal(with: controller, for: context.window)
@@ -182,16 +192,22 @@ func navigateToChat(navigation: NavigationViewController?, context: AccountConte
                     let consent = ChatNavigationConsent(analyticsContext: analyticsContext)
                     verifyAlert(for: context.window, header: L.chat.sensitiveContent, information: L.chat.sensitiveContentConfirm, ok: L.chat.sensitiveContentConfirmOk, option: context.contentConfig.canAdjustSensitiveContent ? L.chat.sensitiveContentConfirmThird : nil, optionIsSelected: false, successHandler: { result in
                         consent.resolve {
-                            guard request.isCurrent(version), navigation.controller === expectedController else { return }
+                            guard request.isCurrent(version), navigation.controller === expectedController else {
+                                rollbackSelection()
+                                return
+                            }
                             if result == .thrid {
                                 let _ = updateRemoteContentSettingsConfiguration(postbox: context.account.postbox, network: context.account.network, sensitiveContentEnabled: true).start()
                             }
                             checkNext(peer)
                         }
                     }, cancelHandler: {
-                        consent.resolve {}
+                        consent.resolve {
+                            rollbackSelection()
+                        }
                     }, onDeinit: {
                         consent.dismissed()
+                        rollbackSelection()
                     })
                 }
             } else {

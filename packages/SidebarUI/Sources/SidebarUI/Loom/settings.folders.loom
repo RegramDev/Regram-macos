@@ -11,10 +11,16 @@ import folders
 
 state data = ["ready": false, "premium": false, "limit": 0, "maxLimit": 0, "sidebar": false, "showTags": false, "filters": [], "suggested": [], "thumbTop": "", "thumbLeft": "", "thumbWidth": 0, "thumbHeight": 0] from folders.list()
 state removing = ""
+state focus = ""
 state viewportWidth = 360
 
 func moved(l, from, to) = from < to ? slice(l, 0, from) + slice(l, from + 1, to + 1) + [l[from]] + slice(l, to + 1, count(l)) : slice(l, 0, to) + [l[from]] + slice(l, to, from) + slice(l, from + 1, count(l))
 
+on appear() {
+    if focus != "" {
+        ui.reveal(focus)
+    }
+}
 on ignoreReturn() {}
 
 on open(id) {

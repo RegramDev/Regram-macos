@@ -51,6 +51,7 @@ private enum RegramProfilePrivacyEntry: PeerInfoEntry {
             return PeerInfoActionRowItem(initialSize, stableId: stableId.hashValue, name: string(title), type: .switchable(value), viewType: viewType, action: {
                 RegramPreferences.shared.update(accountId: arguments.context.peerId.toInt64()) { settings in
                     if key == "reSieveDisabledPeerIds" {
+                        guard settings["reSieveEnabled"].bool else { return }
                         settings.toggleReSieve(for: peerId.toInt64())
                         return
                     }

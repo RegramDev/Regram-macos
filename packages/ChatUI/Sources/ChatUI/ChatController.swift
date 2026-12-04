@@ -6838,11 +6838,12 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
             if let `self` = self {
                 
                 let pinnedUpdate: PinnedMessageUpdate = dismiss ? .clear(id: pinnedId) : .pin(id: pinnedId, silent: silent, forThisPeerOnlyIfPossible: forThisPeerOnlyIfPossible)
+                let confirmUnpin = dismiss && RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["features.confirmUnpin"].bool
                 let peerId = self.chatInteraction.peerId
                 if let peer = self.chatInteraction.peer as? TelegramChannel {
                     if peer.hasPermission(.pinMessages) || (peer.isChannel && peer.hasPermission(.editAllMessages)) {
                         
-                        let verify = dismiss ? verifyAlertSignal(for: context.window, header: L.chat.confirmUnpinHeader, information: L.chat.confirmUnpin, ok: L.chat.confirmUnpinOK) |> map { $0 == .basic } |> filter { $0 } : .single(true)
+                        let verify = confirmUnpin ? verifyAlertSignal(for: context.window, header: L.chat.confirmUnpinHeader, information: L.chat.confirmUnpin, ok: L.chat.confirmUnpinOK) |> map { $0 == .basic } |> filter { $0 } : .single(true)
                         
                         self.updatePinnedDisposable.set((verify |> mapToSignal { _ in return
                             showModalProgress(signal: context.engine.messages.requestUpdatePinnedMessage(peerId: peerId, update: pinnedUpdate) |> `catch` { _ in .complete() }, for: context.window)}).start())
@@ -6850,7 +6851,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                         self.chatInteraction.update({$0.updatedInterfaceState({$0.withAddedDismissedPinnedIds([pinnedId])})})
                     }
                 } else if self.chatInteraction.peerId.namespace == Namespaces.Peer.CloudUser {
-                    if dismiss {
+                    if confirmUnpin {
                         verifyAlert_button(for: context.window, header: L.chat.confirmUnpinHeader, information: L.chat.confirmUnpin, ok: L.chat.confirmUnpinOK, successHandler: { [weak self] _ in
                             self?.updatePinnedDisposable.set(showModalProgress(signal: context.engine.messages.requestUpdatePinnedMessage(peerId: peerId, update: pinnedUpdate), for: context.window).start())
                         })
@@ -6858,7 +6859,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                         self.updatePinnedDisposable.set(showModalProgress(signal: context.engine.messages.requestUpdatePinnedMessage(peerId: peerId, update: pinnedUpdate), for: context.window).start())
                     }
                 } else if let peer = self.chatInteraction.peer as? TelegramGroup, peer.canPinMessage {
-                    if dismiss {
+                    if confirmUnpin {
                         verifyAlert_button(for: context.window, header: L.chat.confirmUnpinHeader, information: L.chat.confirmUnpin, ok: L.chat.confirmUnpinOK, successHandler: {  [weak self]_ in
                             self?.updatePinnedDisposable.set(showModalProgress(signal: context.engine.messages.requestUpdatePinnedMessage(peerId: peerId, update: pinnedUpdate), for: context.window).start())
                         })
@@ -8088,7 +8089,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                     }.updatedMainPeer(peerView != nil ? peerViewMainPeer(peerView!) : nil).withUpdatedCachedData(peerView?.cachedData).withUpdatedThreadInfo(threadInfo)
                 })
             }
-            self.genericView.inputView.isHidden = !self.genericView.showsInput || (self.chatInteraction.presentation.isNotAccessible && !self.canJoinInaccessibleCommunityChat())
+            self.genericView.inputView.isHidden = !self.genericView.showsInput || self.genericView.inputView.regramHidesChannelBottomButton || (self.chatInteraction.presentation.isNotAccessible && !self.canJoinInaccessibleCommunityChat())
             self.genericView.syncScreenInputGlass(transition: .immediate)
             if !animated {
                 self.applyPresentation(self.chatInteraction.presentation, previous: ChatPresentationInterfaceState(chatLocation: self.chatLocation, chatMode: self.mode), animated: animated && self.didSetReady)

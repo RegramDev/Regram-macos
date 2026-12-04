@@ -3,6 +3,7 @@ import TGUIKit
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
+import TelegramTheme
 import InputDataUI
 import LoomCore
 import LoomUI
@@ -17,6 +18,7 @@ final class ChatListLoomFoldersView: View, HorizontalScrollConsuming {
     private let folderText = ChatListFolderStripText()
     private var screen: LoomScreenController?
     private var didLayout = false
+    private var atBottom = false
     private var lastFolders: ChatListChromeLoomLibrary.Folders?
     private var lastSelection: ChatListRevealItem.SelectedFolder?
 
@@ -29,14 +31,22 @@ final class ChatListLoomFoldersView: View, HorizontalScrollConsuming {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override var wantsDefaultClipping: Bool { false }
+    override var wantsDefaultClipping: Bool { atBottom }
 
-    func set(item: ChatListRevealItem, animated: Bool) {
-        guard self.item !== item || screen == nil else { return }
+    override func updateLocalizationAndTheme(theme: PresentationTheme) {
+        super.updateLocalizationAndTheme(theme: theme)
+        backgroundColor = atBottom ? (theme as? TelegramPresentationTheme)?.colors.background ?? .clear : .clear
+    }
+
+    func set(item: ChatListRevealItem, atBottom: Bool = false, animated: Bool) {
+        guard self.item !== item || self.atBottom != atBottom || screen == nil else { return }
         self.item = item
+        self.atBottom = atBottom
+        layer?.masksToBounds = atBottom
+        backgroundColor = atBottom ? item.presentation.colors.background : .clear
         guard let context = item.context else { return }
         if screen == nil {
-            let state: [String: Value] = ["smoothText": .bool((window ?? context.window).backingScaleFactor == 1)]
+            let state: [String: Value] = ["smoothText": .bool((window ?? context.window).backingScaleFactor == 1), "atBottom": .bool(atBottom)]
             let arguments = LoomScreenArguments(account: context, state: state, native: ["folders": self])
             guard let environment = (context as? LoomUIContextProviding)?.loomUI,
                   let entry = LoomScreenRegistry.entry("chatlist.folders", trust: .app),
@@ -56,6 +66,8 @@ final class ChatListLoomFoldersView: View, HorizontalScrollConsuming {
                 self?.refreshFolders(animated: false)
             }))
             needsLayout = true
+        } else {
+            screen?.set("atBottom", .bool(atBottom))
         }
         refreshFolders(animated: animated)
     }
@@ -77,9 +89,18 @@ final class ChatListLoomFoldersView: View, HorizontalScrollConsuming {
     func showMenu(_ items: [ContextMenuItem], tab: ChatListFilter, event: NSEvent?) {
         guard let screen, let view = screen.loomView else { return }
         let id = "folder." + String(ChatListUIHooks.shared.chatListFilterId(tab))
-        let options = LoomMenuOptions(event: event, anchor: view.popoverAnchor(id: id))
-        menus.present(items, in: view, options: options) { records in
+        var options = LoomMenuOptions(event: event, anchor: view.popoverAnchor(id: id))
+        options.style = LoomMenuDocument.style(.current(theme.colors))
+        if let context = item?.context {
+            ChatListRowLoomMenu.configureMedia(in: &options, for: items, context: context)
+        }
+        let presented = menus.present(items, in: view, options: options) { records in
             _ = screen.handle("folderMenuItems", [records])
+        }
+        if !presented, !items.isEmpty, let event = event ?? NSApp.currentEvent {
+            let menu = ContextMenu()
+            for item in items { menu.addItem(item) }
+            AppMenu.show(menu: menu, event: event, for: view)
         }
     }
 

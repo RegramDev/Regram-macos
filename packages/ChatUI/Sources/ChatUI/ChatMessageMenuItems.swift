@@ -338,8 +338,16 @@ private func copyImageToPasteboard(path: String, message: Message, interaction: 
     interaction.regramServiceDisposable.set((permission |> deliverOnMainQueue).start(next: { [weak interaction] allowed in
         guard let interaction, allowed, !context.isFrozen, interaction.peerId == message.id.peerId else { return }
         if RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["clipboardOriginalImages"].bool {
-            if RegramClipboardImages.copyOriginalImage(path: path, to: .general) {
-                showModalText(for: context.window, text: L.context.alertCopied)
+            let pasteboardChange = NSPasteboard.general.changeCount
+            ImageDecodeClient.synchronousQueue.async {
+                guard let data = MediaBoxContent.read(path: path) else { return }
+                DispatchQueue.main.async {
+                    let pasteboard = NSPasteboard.general
+                    guard pasteboard.changeCount == pasteboardChange else { return }
+                    if RegramClipboardImages.copyOriginalImage(data: data, to: pasteboard) {
+                        showModalText(for: context.window, text: L.context.alertCopied)
+                    }
+                }
             }
             return
         }
@@ -601,7 +609,7 @@ public func chatMenuItems(for message: Message, entry: ChatHistoryEntry?, textLa
         
         if mode.customChatContents?.kind == .welcomeMessages {
             var items: [ContextMenuItem] = []
-            if !protected, let textLayout = data.textLayout?.0 {
+            if canCopyText, let textLayout = data.textLayout?.0 {
                 items.append(ContextMenuItem(L.chat.contextCopyText, handler: { [weak textLayout] in
                     if let textLayout = textLayout {
                         if !LinkHooks.shared.globalLinkExecutor().copyAttributedString(textLayout.attributedString) {
@@ -1183,7 +1191,7 @@ public func chatMenuItems(for message: Message, entry: ChatHistoryEntry?, textLa
                         let language = Translate.detectLanguage(for: text)
                         
                         
-                        if !protected, RegramChatLanguagePolicy.canTranslateMessage(source: language, interfaceLanguage: translationTarget, configured: ignoredTranslationLanguages), !muteTranslate, !isService, canShowTranslation {
+                        if canCopyText, RegramChatLanguagePolicy.canTranslateMessage(source: language, interfaceLanguage: translationTarget, configured: ignoredTranslationLanguages), !muteTranslate, !isService, canShowTranslation {
                             _ = peer?.canSendMessage(data.chatMode.isThreadMode) == true
                             thirdBlock.append(ContextMenuItem(L.chat.contextTranslate, handler: {
                                 let translationContext = messageTranslationAnalyticsContext(data.message, chatInteraction: data.chatInteraction, inherited: translationOrigin)
@@ -1306,10 +1314,7 @@ public func chatMenuItems(for message: Message, entry: ChatHistoryEntry?, textLa
 
             let needUnpin = data.message.tags.contains(.pinned)
             let updatePinned: (Bool, Bool) -> Void = { notify, onlyForPeer in
-                let perform = { data.chatInteraction.updatePinned(data.message.id, needUnpin, notify, onlyForPeer) }
-                if needUnpin, RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["features.confirmUnpin"].bool {
-                    verifyAlert(for: context.window, header: L.chat.confirmUnpinHeader, information: L.chat.confirmUnpin, ok: L.chat.confirmUnpinOK, successHandler: { _ in perform() })
-                } else { perform() }
+                data.chatInteraction.updatePinned(data.message.id, needUnpin, notify, onlyForPeer)
             }
             let pinAndOld: Bool
             if let pinnedMessage = data.pinnedMessage, let last = pinnedMessage.others.last {

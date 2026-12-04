@@ -716,6 +716,7 @@ public final class FetchManagerImpl: FetchManager {
     
     private var categoryContexts: [FetchManagerCategory: FetchManagerCategoryContext] = [:]
     private var regramPriorityState = RegramMediaPriorityState()
+    private var regramPreferenceObserver: NSObjectProtocol?
 
     
     private let entriesSummaryValue = ValuePromise<[FetchManagerEntrySummary]>([], ignoreRepeated: true)
@@ -726,6 +727,20 @@ public final class FetchManagerImpl: FetchManager {
     public init(postbox: Postbox, storeManager: DownloadedMediaStoreManager?) {
         self.postbox = postbox
         self.storeManager = storeManager
+        self.regramPreferenceObserver = NotificationCenter.default.addObserver(forName: RegramPreferences.didChange, object: nil, queue: nil) { [weak self] notification in
+            if let keys = notification.userInfo?[RegramPreferences.changedKeysUserInfoKey] as? Set<String>, !keys.contains("mediaLoadingExperiment") {
+                return
+            }
+            self?.queue.async { [weak self] in
+                self?.regramRefreshMediaPriorities()
+            }
+        }
+    }
+
+    deinit {
+        if let observer = self.regramPreferenceObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     public func setRegramChatMediaPriority(owner: Int64, visibleResourceIds: [String], preloadResourceIds: [String]) {

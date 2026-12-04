@@ -1277,7 +1277,7 @@ private final class ShareModalSession {
                 guard let self, !self.pickerClosed else { return .single(.cancelled) }
                 return self.performShare(to: [peerId], threadId: threadId, comment: comment, sendPaidMessageStars: paid, analyticsContext: actionOrigin, activation: activation)
             }
-            guard self.share is ShareDeliveryProviding else { return perform([:]) }
+            guard self.share is ShareDeliveryProviding || (self.share as? ForwardMessagesObject)?.hideNames == true else { return perform([:]) }
             return combineLatest(queue: .mainQueue(), self.sharePaidMessageStars([peerId]), context.starsContext.state |> take(1))
             |> take(1)
             |> castError(String.self)

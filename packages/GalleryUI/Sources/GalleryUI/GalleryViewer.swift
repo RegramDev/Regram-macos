@@ -519,7 +519,7 @@ public class GalleryViewer: NSResponder {
     
     @objc open func windowDidResignKey() {
         let window = self.window
-        if NSApp.windows.contains(where: { $0 !== window && $0.isVisible && $0.level == .screenSaver && $0.canBecomeKey }) {
+        if NSApp.windows.contains(where: { $0 !== window && $0.isVisible && ($0.level == .screenSaver || $0 is NSSavePanel) && $0.canBecomeKey }) {
             return
         }
         window.makeKeyAndOrderFront(self)
@@ -1847,7 +1847,7 @@ public class GalleryViewer: NSResponder {
                 }
                 let prepared = validated |> deliverOn(Queue(queue: ImageDecodeClient.synchronousQueue)) |> map { path -> ((URL, Data, String)?, NSURL?, NSImage?) in
                     if originalImages {
-                        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe),
+                        guard let data = MediaBoxContent.read(path: path),
                               let bytes = RegramClipboardImages.imageBytes(data),
                               let url = try? RegramClipboardImages.temporaryFile(bytes) else {
                             return (nil, nil, nil)

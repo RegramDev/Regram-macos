@@ -136,7 +136,7 @@ public enum LocalAgentGroupEvent: Equatable {
 }
 
 public struct LocalAgentClient {
-    public static let appGroup = "6N38VWS5BX.ru.keepcoder.Telegram"
+    public static var appGroup = "6N38VWS5BX.ru.keepcoder.Telegram"
     public static let groupTurnEndedEarly = L.localAgent.clientTheGroupTurnEndedBeforeEveryAgentFinished
     public static let sandboxedSocketName = "agent-harness.sock"
     public static var serverRequirement: String?

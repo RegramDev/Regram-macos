@@ -108,8 +108,8 @@ private func loomUpdatesConfiguration() -> (configuration: LoomUpdateStore.Confi
     var build = info["CFBundleVersion"] as? String
     var key = info["SUPublicEDKey"] as? String
     var channel = loomUpdatesChannel
-    var folder = "Telegram Loom Updates"
-    var sourcesFolder = "Telegram Loom Sources"
+    var folder = "Regram Loom Updates"
+    var sourcesFolder = "Regram Loom Sources"
     #if DEBUG
     let environment = ProcessInfo.processInfo.environment
     guard environment["TG_LOOM_UPDATES"] == "1" else { return nil }

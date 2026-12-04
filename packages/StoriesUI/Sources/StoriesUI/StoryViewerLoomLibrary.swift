@@ -873,6 +873,7 @@ public enum StoryViewerLoomLibrary {
         private var overlayTimer: SwiftSignalKit.Timer?
         private var closed = false
         private var didCleanUp = false
+        private var pausedGlobalAudio = false
         private let imageCacheLease = StoryImageCacheLease()
         private var appearedOnce = false
         private var started = false
@@ -1299,6 +1300,7 @@ public enum StoryViewerLoomLibrary {
                 appearedOnce = true
                 acceptsStoryDeletion = true
                 acceptsStoryProfileChanges = true
+                pausedGlobalAudio = AppActions.perform(.storiesPauseExternalMedia, context) ?? false
             }
             if let window = (modal.window ?? modal.modal?.window ?? context.window) as Window? {
                 attachWindow(window, modal: modal)
@@ -1497,6 +1499,11 @@ public enum StoryViewerLoomLibrary {
         private func prepareClose() {
             guard !closed else { return }
             closed = true
+            if appearedOnce {
+                let resumeAudio = pausedGlobalAudio
+                pausedGlobalAudio = false
+                AppActions.perform(.storiesResumeExternalMedia, context, resumeAudio)
+            }
             acceptsStoryDeletion = false
             deleteStoryOperationId = nil
             acceptsStoryProfileChanges = false

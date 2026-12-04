@@ -242,7 +242,8 @@ class MainViewController: TelegramGenericViewController<MainController_View> {
 
     private func layoutConnectingStatusView() {
         guard let connectingChrome else { return }
-        let origin = NSMakePoint(20, bounds.height - MainConnectingStatusChrome.pillHeight - tabController.contentBottomInset - 12)
+        let bottomFolders: CGFloat = (tabController.current === self.chatList && chatList.isLoaded()) ? chatList.genericView.regramBottomFoldersHeight : 0
+        let origin = NSMakePoint(20, bounds.height - MainConnectingStatusChrome.pillHeight - tabController.contentBottomInset - bottomFolders - 12)
         connectingChrome.place(pillOrigin: origin)
     }
     
@@ -317,8 +318,7 @@ class MainViewController: TelegramGenericViewController<MainController_View> {
         }))
                 
         showsAIAssistantTab = AIAssistantService.shared.isAssistantTabVisible
-        let initialBottomBar = RegramBottomBarSettings(settings: RegramPreferences.shared.settings(accountId: context.peerId.toInt64()))
-        let showsContactsSlot = showsAIAssistantTab || (context.sharedContext.baseSettings.showContactsTab && initialBottomBar.isVisible(.contacts))
+        let showsContactsSlot = showsAIAssistantTab || context.sharedContext.baseSettings.showContactsTab
         tabController.didChangeTabs = { [weak self] in
             self?.updateTabAccessibility()
         }
@@ -499,11 +499,12 @@ class MainViewController: TelegramGenericViewController<MainController_View> {
 
         let settings = baseAppSettings(accountManager: context.sharedContext.accountManager)
         let assistantShown = AIAssistantService.shared.assistantTabVisibility
-        let bottomBar = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: RegramBottomBarSettings.preferenceKeys) |> map { RegramBottomBarSettings(settings: $0) } |> distinctUntilChanged
-        prefDisposable.set((combineLatest(settings, assistantShown, bottomBar) |> deliverOnMainQueue).start(next: { [weak self] settings, showAssistant, bottomBar in
+        let foldersAtBottom = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["native.foldersAtBottom"]) |> map { $0["native.foldersAtBottom"].bool } |> distinctUntilChanged
+        prefDisposable.set((combineLatest(settings, assistantShown, foldersAtBottom) |> deliverOnMainQueue).start(next: { [weak self] settings, showAssistant, _ in
             guard let self else { return }
-            self.updateContactsTab(showAssistant: showAssistant, showContacts: settings.showContactsTab && bottomBar.isVisible(.contacts))
+            self.updateContactsTab(showAssistant: showAssistant, showContacts: settings.showContactsTab)
             self.tabSlots.setVisible(.calls, settings.showCallsTab)
+            self.layoutConnectingStatusView()
         }))
 
         newsTabDisposable.set((newsFeedEnabled(context: context) |> deliverOnMainQueue).start(next: { [weak self] show in

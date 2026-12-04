@@ -638,6 +638,19 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
                     return nil
                 }
                 
+                let canReuseUpdatedItem: (MGalleryItem, MGalleryItem) -> Bool = { existing, incoming in
+                    guard type(of: existing) == type(of: incoming), existing.stableId == incoming.stableId else {
+                        return false
+                    }
+                    if existing is MGalleryVideoItem || existing is MGalleryGIFItem {
+                        return existing.entry.file?.fileId == incoming.entry.file?.fileId && existing.entry.file?.resource.id == incoming.entry.file?.resource.id
+                    }
+                    if existing is MGalleryExternalVideoItem {
+                        return existing.identifier == incoming.identifier
+                    }
+                    return false
+                }
+                
                 var removedItems: [MGalleryItem] = []
                 for rdx in transition.deleted.reversed() {
                     if items.count > rdx {
@@ -653,9 +666,25 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
                     identifiers[item.identifier] = item
                     items.insert(item, at: min(idx, items.count))
                 }
+                for removed in removedItems where !items.contains(where: { $0 === removed }) {
+                    removed.disappear(for: nil)
+                    removed.releaseResources()
+                    if startItem === removed {
+                        startItem = nil
+                    }
+                }
                 for (idx,item) in transition.updated {
                     if idx < items.count {
                         let oldItem = items[idx]
+                        if canReuseUpdatedItem(oldItem, item) {
+                            identifiers[oldItem.identifier] = oldItem
+                            continue
+                        }
+                        oldItem.disappear(for: nil)
+                        oldItem.releaseResources()
+                        if startItem === oldItem {
+                            startItem = nil
+                        }
                         if oldItem.identifier != item.identifier {
                             identifiers.removeValue(forKey: oldItem.identifier)
                             cache.removeObject(forKey: oldItem.identifier as AnyObject)
@@ -692,8 +721,13 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
                     }
                     if wasInited {
                         items[controller.selectedIndex].request(immediately: false)
-                        if previousSelected != self.selectedItem {
-                            self.selectedItem?.appear(for: controller.selectedViewController?.view)
+                        if previousSelected !== self.selectedItem {
+                            let contentView = (controller.selectedViewController?.view as? MagnifyView)?.contentView
+                            previousSelected?.disappear(for: contentView)
+                            if startItem === previousSelected {
+                                startItem = self.selectedItem
+                            }
+                            self.selectedItem?.appear(for: contentView)
                         }
                     }
                 }
@@ -1438,6 +1472,10 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
     }
     
     deinit {
+        startItem?.disappear(for: nil)
+        if let selected = selectedItem, selected !== startItem {
+            selected.disappear(for: nil)
+        }
         window.removeAllHandlers(for: self)
         ioDisposabe.dispose()
         autohideTextDisposable.dispose()

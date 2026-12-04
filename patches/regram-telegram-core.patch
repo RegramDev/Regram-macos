@@ -117,6 +117,194 @@ index 340d487401..285d336865 100644
          rustEngineLog("\(self.logPrefix) proxy changed")
      }
  }
+diff --git a/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkPolicyProxy.swift b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkPolicyProxy.swift
+new file mode 100644
+index 0000000000..0277f594f4
+--- /dev/null
++++ b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkPolicyProxy.swift
+@@ -0,0 +1,182 @@
++import Foundation
++import SwiftSignalKit
++import MtProtoKit
++
++final class RustNetworkPolicyProxy {
++    private struct Success {
++        let address: String
++        let expires: TimeInterval
++    }
++
++    private static let lock = NSLock()
++    private static var successes: [String: Success] = [:]
++    private let queue: Queue
++    private let update: (MTSocksProxySettings?, Bool) -> Void
++    private var lookup: MTDisposable?
++    private var timer: SwiftSignalKit.Timer?
++    private var environment: MTApiEnvironment?
++    private var addresses: [String] = []
++    private var index = 0
++    private var generation = 0
++    private var confirmed = false
++    private var active = false
++    private var key = ""
++    private var retryPending = false
++
++    init(queue: Queue, update: @escaping (MTSocksProxySettings?, Bool) -> Void) {
++        self.queue = queue
++        self.update = update
++    }
++
++    static func policyChanged(_ previous: MTApiEnvironment, _ next: MTApiEnvironment) -> Bool {
++        return previous.rgDoHEndpoint != next.rgDoHEndpoint || previous.rgUseSystemDNS != next.rgUseSystemDNS || previous.rgIPVersionPreference != next.rgIPVersionPreference || previous.rgDisableBackupAddressDiscovery != next.rgDisableBackupAddressDiscovery
++    }
++
++    static func requiresResolution(_ environment: MTApiEnvironment) -> Bool {
++        guard let proxy = environment.socksProxySettings else { return false }
++        if proxy.webProxy { return environment.rgIPVersionPreference == 1 || environment.rgIPVersionPreference == 2 }
++        return MTRGDNSDiagnostics.orderedAddresses([proxy.ip], policy: environment.rgIPVersionPreference).isEmpty
++    }
++
++    static func initialSettings(_ environment: MTApiEnvironment) -> MTSocksProxySettings? {
++        guard let proxy = environment.socksProxySettings, !proxy.webProxy, requiresResolution(environment) else { return environment.socksProxySettings }
++        return MTSocksProxySettings(ip: environment.rgIPVersionPreference == 2 ? "::" : "0.0.0.0", port: proxy.port, username: proxy.username, password: proxy.password, secret: proxy.secret)
++    }
++
++    static func restrictsTransport(_ environment: MTApiEnvironment) -> Bool {
++        return environment.rgIPVersionPreference != 0 || environment.rgDoHEndpoint != nil || environment.rgUseSystemDNS
++    }
++
++    func apply(_ environment: MTApiEnvironment) {
++        self.cancel()
++        self.environment = environment
++        self.confirmed = false
++        self.addresses = []
++        self.index = 0
++        guard let proxy = environment.socksProxySettings else {
++            self.update(nil, false)
++            return
++        }
++        if proxy.webProxy {
++            self.update(proxy, environment.rgIPVersionPreference == 1 || environment.rgIPVersionPreference == 2)
++            return
++        }
++        let literal = MTRGDNSDiagnostics.orderedAddresses([proxy.ip], policy: environment.rgIPVersionPreference)
++        if !literal.isEmpty {
++            self.update(proxy, false)
++            return
++        }
++        var bytes = [UInt8](repeating: 0, count: 16)
++        if proxy.ip.withCString({ inet_pton(AF_INET, $0, &bytes) }) == 1 || proxy.ip.withCString({ inet_pton(AF_INET6, $0, &bytes) }) == 1 {
++            self.update(Self.initialSettings(environment), true)
++            return
++        }
++        self.key = "\(proxy.ip)|\(proxy.port)|\(proxy.secret != nil)|\(environment.rgDoHEndpoint ?? (environment.rgUseSystemDNS ? "system" : "builtin"))|\(environment.rgIPVersionPreference)"
++        self.update(Self.initialSettings(environment), true)
++        let generation = self.generation
++        self.lookup = MTRGDNSDiagnostics.resolveHostname(proxy.ip, endpoint: environment.rgDoHEndpoint, policy: environment.rgIPVersionPreference, useSystemDNS: environment.rgUseSystemDNS).start(next: { [weak self] value in
++            self?.queue.async { [weak self] in
++                guard let self, self.generation == generation, let addresses = value as? [String], !addresses.isEmpty else { return }
++                self.addresses = addresses
++                Self.lock.lock()
++                let success = Self.successes[self.key]
++                Self.lock.unlock()
++                if let success, success.expires > ProcessInfo.processInfo.systemUptime, let index = self.addresses.firstIndex(of: success.address) {
++                    let ipv6 = success.address.contains(":")
++                    let first = environment.rgIPVersionPreference == 0 ? 0 : (self.addresses.firstIndex(where: { $0.contains(":") == ipv6 }) ?? index)
++                    self.addresses.remove(at: index)
++                    self.addresses.insert(success.address, at: first)
++                }
++                self.index = 0
++                self.attemptNext()
++            }
++        }, error: { [weak self] _ in
++            self?.queue.async { [weak self] in
++                guard let self, self.generation == generation else { return }
++                self.scheduleRetry()
++            }
++        }, completed: {})
++    }
++
++    func setActive(_ active: Bool) {
++        guard self.active != active else { return }
++        self.active = active
++        self.timer?.invalidate()
++        self.timer = nil
++        if active && retryPending { self.scheduleRetry() }
++        else if active && !confirmed && !addresses.isEmpty { self.scheduleAttemptTimeout() }
++    }
++
++    func noteServerActivity() {
++        guard !confirmed, index > 0, index <= addresses.count else { return }
++        confirmed = true
++        timer?.invalidate()
++        timer = nil
++        Self.lock.lock()
++        Self.successes = Self.successes.filter { $0.value.expires > ProcessInfo.processInfo.systemUptime }
++        if Self.successes.count >= 128 { Self.successes.removeAll() }
++        Self.successes[key] = Success(address: addresses[index - 1], expires: ProcessInfo.processInfo.systemUptime + 300)
++        Self.lock.unlock()
++    }
++
++    func connectionDropped() {
++        guard active, !addresses.isEmpty else { return }
++        if confirmed {
++            confirmed = false
++            scheduleAttemptTimeout()
++        } else if timer == nil {
++            scheduleAttemptTimeout()
++        }
++    }
++
++    private func attemptNext() {
++        timer?.invalidate()
++        timer = nil
++        guard let environment, let proxy = environment.socksProxySettings else { return }
++        guard index < addresses.count else {
++            update(Self.initialSettings(environment), true)
++            scheduleRetry()
++            return
++        }
++        let address = addresses[index]
++        index += 1
++        let settings = MTSocksProxySettings(ip: address, port: proxy.port, username: proxy.username, password: proxy.password, secret: proxy.secret)
++        update(settings, false)
++        if active { scheduleAttemptTimeout() }
++    }
++
++    private func scheduleAttemptTimeout() {
++        let generation = self.generation
++        timer = SwiftSignalKit.Timer(timeout: 4.0, repeat: false, completion: { [weak self] in
++            guard let self, self.generation == generation, !self.confirmed, self.active else { return }
++            self.attemptNext()
++        }, queue: queue)
++        timer?.start()
++    }
++
++    private func scheduleRetry() {
++        retryPending = true
++        guard active else { return }
++        let generation = self.generation
++        timer?.invalidate()
++        timer = SwiftSignalKit.Timer(timeout: 10.0, repeat: false, completion: { [weak self] in
++            guard let self, self.generation == generation, let environment = self.environment else { return }
++            self.apply(environment)
++        }, queue: queue)
++        timer?.start()
++    }
++
++    func cancel() {
++        generation &+= 1
++        retryPending = false
++        lookup?.dispose()
++        lookup = nil
++        timer?.invalidate()
++        timer = nil
++    }
++
++    deinit {
++        lookup?.dispose()
++        timer?.invalidate()
++    }
++}
 diff --git a/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift
 index eb4d939773..e29c6bb595 100644
 --- a/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift
@@ -387,6 +575,24 @@ index 46d6ddde4e..93029abb3e 100644
  @property (nonatomic) bool disableUpdates;
  @property (nonatomic) NSData * _Nullable tcpPayloadPrefix;
  @property (nonatomic) NSDictionary * _Nullable datacenterAddressOverrides;
+diff --git a/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTRGDNSDiagnostics.h b/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTRGDNSDiagnostics.h
+new file mode 100644
+index 0000000000..16aed3262b
+--- /dev/null
++++ b/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MTRGDNSDiagnostics.h
+@@ -0,0 +1,12 @@
++#import <Foundation/Foundation.h>
++#import <MtProtoKit/MTSignal.h>
++NS_ASSUME_NONNULL_BEGIN
++FOUNDATION_EXPORT NSNotificationName const MTRGDNSFailureChangedNotification;
++@interface MTRGDNSDiagnostics : NSObject
+++ (MTSignal *)queryHostname:(NSString *)hostname dohEndpoint:(nullable NSString *)endpoint family:(NSInteger)family;
+++ (MTSignal *)queryHostname:(NSString *)hostname dohEndpoint:(nullable NSString *)endpoint family:(NSInteger)family useSystemDNS:(bool)useSystemDNS;
+++ (MTSignal *)resolveHostname:(NSString *)hostname dohEndpoint:(nullable NSString *)endpoint policy:(NSInteger)policy useSystemDNS:(bool)useSystemDNS NS_SWIFT_NAME(resolveHostname(_:endpoint:policy:useSystemDNS:));
+++ (nullable NSString *)lastFailureForEndpoint:(NSString *)endpoint NS_SWIFT_NAME(lastFailure(endpoint:));
+++ (NSArray<NSString *> *)orderedAddresses:(NSArray<NSString *> *)addresses policy:(NSInteger)policy NS_SWIFT_NAME(orderedAddresses(_:policy:));
++@end
++NS_ASSUME_NONNULL_END
 diff --git a/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MtProtoKit.h b/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MtProtoKit.h
 index c60dc7142b..403a35a3e2 100644
 --- a/submodules/MtProtoKit/PublicHeaders/MtProtoKit/MtProtoKit.h
@@ -892,6 +1098,683 @@ index c13dbf1eb6..adf533ed4d 100644
          
          if ((_apiEnvironment.socksProxySettings != nil) != (previousSocksProxySettings != nil) || (previousSocksProxySettings != nil && ![_apiEnvironment.socksProxySettings isEqual:previousSocksProxySettings])) {
              resetConnection = true;
+diff --git a/submodules/MtProtoKit/Sources/MTRGDNSMessage.h b/submodules/MtProtoKit/Sources/MTRGDNSMessage.h
+new file mode 100644
+index 0000000000..df9efe44de
+--- /dev/null
++++ b/submodules/MtProtoKit/Sources/MTRGDNSMessage.h
+@@ -0,0 +1,8 @@
++#import <Foundation/Foundation.h>
++@interface MTRGDNSMessage : NSObject
+++ (NSData *)queryForHost:(NSString *)host type:(uint16_t)type;
+++ (NSDictionary *)addressesFromResponse:(NSData *)data host:(NSString *)host type:(uint16_t)type;
+++ (NSDictionary *)addressesFromJSONResponse:(NSData *)data host:(NSString *)host type:(uint16_t)type;
+++ (NSDictionary *)textRecordsFromJSONResponse:(NSData *)data host:(NSString *)host;
+++ (NSDictionary *)addressFromResponse:(NSData *)data host:(NSString *)host type:(uint16_t)type;
++@end
+diff --git a/submodules/MtProtoKit/Sources/MTRGDNSMessage.m b/submodules/MtProtoKit/Sources/MTRGDNSMessage.m
+new file mode 100644
+index 0000000000..2329d16bac
+--- /dev/null
++++ b/submodules/MtProtoKit/Sources/MTRGDNSMessage.m
+@@ -0,0 +1,160 @@
++#import "MTRGDNSMessage.h"
++#import <arpa/inet.h>
++
++static uint16_t rgRead16(const uint8_t *p) { return ((uint16_t)p[0] << 8) | p[1]; }
++static uint32_t rgRead32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
++static NSString *rgName(const uint8_t *b, NSUInteger length, NSUInteger *offset) {
++    NSUInteger p = *offset, end = 0, expanded = 0;
++    NSMutableArray *labels = [NSMutableArray array]; NSMutableSet *visited = [NSMutableSet set];
++    for (NSUInteger step = 0; step < 128; step++) {
++        if (p >= length || [visited containsObject:@(p)]) return nil;
++        [visited addObject:@(p)]; uint8_t n = b[p++];
++        if ((n & 0xc0) == 0xc0) { if (p >= length) return nil; if (!end) end = p + 1; p = ((NSUInteger)(n & 0x3f) << 8) | b[p]; continue; }
++        if (n & 0xc0) return nil;
++        if (!n) { *offset = end ?: p; return [[labels componentsJoinedByString:@"."] lowercaseString]; }
++        if (n > 63 || p + n > length || (expanded += n + 1) > 255) return nil;
++        NSString *label = [[NSString alloc] initWithBytes:b + p length:n encoding:NSASCIIStringEncoding]; if (!label) return nil;
++        [labels addObject:label]; p += n;
++    }
++    return nil;
++}
++@implementation MTRGDNSMessage
+++ (NSData *)queryForHost:(NSString *)host type:(uint16_t)type {
++    if (type != 1 && type != 16 && type != 28) return nil;
++    NSString *name = [[host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
++    NSData *ascii = [name dataUsingEncoding:NSASCIIStringEncoding]; if (!ascii || !ascii.length || ascii.length > 253) return nil;
++    uint8_t header[12] = {0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0}; NSMutableData *data = [NSMutableData dataWithBytes:header length:12];
++    for (NSString *part in [name componentsSeparatedByString:@"."]) {
++        NSData *label = [part dataUsingEncoding:NSASCIIStringEncoding]; if (!label.length || label.length > 63) return nil;
++        uint8_t size = (uint8_t)label.length; [data appendBytes:&size length:1]; [data appendData:label];
++    }
++    uint8_t tail[5] = {0, (uint8_t)(type >> 8), (uint8_t)type, 0, 1}; [data appendBytes:tail length:5]; return data;
++}
+++ (NSDictionary *)addressFromResponse:(NSData *)data host:(NSString *)host type:(uint16_t)type {
++    NSDictionary *result = [self addressesFromResponse:data host:host type:type];
++    NSString *first = [result[@"addresses"] firstObject];
++    return first ? @{@"address": first, @"ttl": result[@"ttl"]} : nil;
++}
+++ (NSDictionary *)addressesFromResponse:(NSData *)data host:(NSString *)host type:(uint16_t)type {
++    if (data.length < 12 || data.length > 65535 || (type != 1 && type != 16 && type != 28)) return nil;
++    const uint8_t *b = data.bytes;
++    uint8_t rcode = b[3] & 0x0f;
++    if (rgRead16(b) != 0 || (b[2] & 0x80) == 0 || (b[2] & 0x7a) != 0 || (rcode != 0 && rcode != 3) || rgRead16(b + 4) != 1) return nil;
++    NSString *name = [[host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
++    NSUInteger offset = 12; NSString *question = rgName(b, data.length, &offset);
++    if (![question isEqualToString:name] || offset + 4 > data.length || rgRead16(b + offset) != type || rgRead16(b + offset + 2) != 1) return nil;
++    offset += 4; NSMutableDictionary *aliases = [NSMutableDictionary dictionary]; NSMutableArray *answers = [NSMutableArray array];
++    uint16_t count = rgRead16(b + 6); if (count > 1024) return nil;
++    if (rcode == 3) return count == 0 ? @{type == 16 ? @"records" : @"addresses": @[], @"ttl": @0} : nil;
++    for (uint16_t i = 0; i < count; i++) {
++        NSString *owner = rgName(b, data.length, &offset); if (!owner || offset + 10 > data.length) return nil;
++        uint16_t kind = rgRead16(b + offset), cls = rgRead16(b + offset + 2), size = rgRead16(b + offset + 8); uint32_t ttl = rgRead32(b + offset + 4);
++        offset += 10; if (offset + size > data.length) return nil;
++        if (cls == 1 && kind == 5) { NSUInteger p = offset; NSString *target = rgName(b, data.length, &p); if (!target || p > offset + size) return nil; aliases[owner] = @{@"name": target, @"ttl": @(ttl)}; }
++        else if (cls == 1 && kind == type && ((type == 1 && size == 4) || (type == 28 && size == 16))) {
++            char ip[INET6_ADDRSTRLEN]; if (inet_ntop(type == 1 ? AF_INET : AF_INET6, b + offset, ip, sizeof(ip))) [answers addObject:@{@"owner": owner, @"address": [NSString stringWithUTF8String:ip], @"ttl": @(ttl)}];
++        }
++        else if (cls == 1 && kind == 16 && type == 16) {
++            NSUInteger position = offset;
++            NSMutableData *text = [NSMutableData data];
++            while (position < offset + size) {
++                uint8_t segment = b[position++];
++                if (position + segment > offset + size) return nil;
++                [text appendBytes:b + position length:segment];
++                position += segment;
++            }
++            NSString *value = [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding];
++            if (value) [answers addObject:@{@"owner": owner, @"address": value, @"ttl": @(ttl)}];
++        }
++        offset += size;
++    }
++    uint32_t ttl = UINT32_MAX; NSMutableSet *seen = [NSMutableSet set];
++    for (NSUInteger i = 0; i < 16 && ![seen containsObject:name]; i++) {
++        [seen addObject:name]; NSMutableOrderedSet *addresses = [NSMutableOrderedSet orderedSet];
++        for (NSDictionary *answer in answers) if ([answer[@"owner"] isEqualToString:name]) {
++            [addresses addObject:answer[@"address"]]; ttl = MIN(ttl, [answer[@"ttl"] unsignedIntValue]);
++        }
++        if (addresses.count) return @{type == 16 ? @"records" : @"addresses": addresses.array, @"ttl": @(ttl)};
++        NSDictionary *alias = aliases[name];
++        if (!alias) return @{type == 16 ? @"records" : @"addresses": @[], @"ttl": @0};
++        ttl = MIN(ttl, [alias[@"ttl"] unsignedIntValue]); name = alias[@"name"];
++    }
++    return nil;
++}
+++ (NSDictionary *)addressesFromJSONResponse:(NSData *)data host:(NSString *)host type:(uint16_t)type {
++    if (!data.length || data.length > 65535 || (type != 1 && type != 28)) return nil;
++    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
++    if (![object isKindOfClass:NSDictionary.class]) return nil;
++    NSDictionary *json = object;
++    if (![json[@"Status"] isKindOfClass:NSNumber.class]) return nil;
++    NSInteger status = [json[@"Status"] integerValue];
++    if (status != 0 && status != 3) return nil;
++    NSString *name = [[host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
++    if (json[@"Question"]) {
++        NSArray *questions = json[@"Question"];
++        if (![questions isKindOfClass:NSArray.class] || questions.count != 1 || ![questions[0] isKindOfClass:NSDictionary.class]) return nil;
++        id question = questions[0]; id questionName = question[@"name"];
++        if (![questionName isKindOfClass:NSString.class] || ![[[questionName lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]] isEqualToString:name] || ![question[@"type"] isKindOfClass:NSNumber.class] || [question[@"type"] unsignedIntValue] != type) return nil;
++    }
++    NSArray *records = json[@"Answer"] ?: @[];
++    if (![records isKindOfClass:NSArray.class] || records.count > 1024) return nil;
++    if (status == 3) return records.count ? nil : @{@"addresses": @[], @"ttl": @0};
++    NSMutableDictionary *aliases = [NSMutableDictionary dictionary]; NSMutableArray *answers = [NSMutableArray array];
++    for (id record in records) {
++        if (![record isKindOfClass:NSDictionary.class] || ![record[@"name"] isKindOfClass:NSString.class] || ![record[@"type"] isKindOfClass:NSNumber.class] || ![record[@"data"] isKindOfClass:NSString.class]) continue;
++        NSString *owner = [[record[@"name"] lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
++        uint32_t ttl = [record[@"TTL"] isKindOfClass:NSNumber.class] ? (uint32_t)MAX(0, MIN(UINT32_MAX, [record[@"TTL"] doubleValue])) : 0;
++        uint32_t kind = [record[@"type"] unsignedIntValue];
++        if (kind == 5) aliases[owner] = @{@"name": [[record[@"data"] lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]], @"ttl": @(ttl)};
++        else if (kind == type) {
++            uint8_t bytes[16]; int family = type == 1 ? AF_INET : AF_INET6;
++            if (inet_pton(family, [record[@"data"] UTF8String], bytes) == 1) {
++                char ip[INET6_ADDRSTRLEN]; inet_ntop(family, bytes, ip, sizeof(ip));
++                [answers addObject:@{@"owner": owner, @"address": [NSString stringWithUTF8String:ip], @"ttl": @(ttl)}];
++            }
++        }
++    }
++    uint32_t ttl = UINT32_MAX; NSMutableSet *seen = [NSMutableSet set];
++    for (NSUInteger i = 0; i < 16 && ![seen containsObject:name]; i++) {
++        [seen addObject:name]; NSMutableOrderedSet *addresses = [NSMutableOrderedSet orderedSet];
++        for (NSDictionary *answer in answers) if ([answer[@"owner"] isEqualToString:name]) { [addresses addObject:answer[@"address"]]; ttl = MIN(ttl, [answer[@"ttl"] unsignedIntValue]); }
++        if (addresses.count) return @{@"addresses": addresses.array, @"ttl": @(ttl)};
++        NSDictionary *alias = aliases[name]; if (!alias) return @{@"addresses": @[], @"ttl": @0};
++        ttl = MIN(ttl, [alias[@"ttl"] unsignedIntValue]); name = alias[@"name"];
++    }
++    return nil;
++}
++
+++ (NSDictionary *)textRecordsFromJSONResponse:(NSData *)data host:(NSString *)host {
++    if (!data.length || data.length > 65535) return nil;
++    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
++    if (![object isKindOfClass:NSDictionary.class] || ![object[@"Status"] isKindOfClass:NSNumber.class] || [object[@"Status"] integerValue] != 0) return nil;
++    NSString *name = [[host lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
++    NSArray *questions = object[@"Question"];
++    if (questions) {
++        if (![questions isKindOfClass:NSArray.class] || questions.count != 1 || ![questions[0] isKindOfClass:NSDictionary.class]) return nil;
++        id question = questions[0];
++        if (![question[@"name"] isKindOfClass:NSString.class] || ![[[question[@"name"] lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]] isEqualToString:name] || ![question[@"type"] isKindOfClass:NSNumber.class] || [question[@"type"] intValue] != 16) return nil;
++    }
++    NSArray *records = object[@"Answer"];
++    if (![records isKindOfClass:NSArray.class] || records.count > 1024) return nil;
++    NSMutableDictionary *aliases = [NSMutableDictionary dictionary]; NSMutableArray *answers = [NSMutableArray array];
++    for (id record in records) {
++        if (![record isKindOfClass:NSDictionary.class] || ![record[@"name"] isKindOfClass:NSString.class] || ![record[@"data"] isKindOfClass:NSString.class] || ![record[@"type"] isKindOfClass:NSNumber.class]) continue;
++        NSString *owner = [[record[@"name"] lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
++        uint32_t ttl = [record[@"TTL"] isKindOfClass:NSNumber.class] ? (uint32_t)MAX(0, MIN(UINT32_MAX, [record[@"TTL"] doubleValue])) : 0;
++        if ([record[@"type"] intValue] == 5) aliases[owner] = @{@"name": [[record[@"data"] lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]], @"ttl": @(ttl)};
++        else if ([record[@"type"] intValue] == 16) [answers addObject:@{@"owner": owner, @"value": record[@"data"], @"ttl": @(ttl)}];
++    }
++    uint32_t ttl = UINT32_MAX; NSMutableSet *seen = [NSMutableSet set];
++    for (NSUInteger i = 0; i < 16 && ![seen containsObject:name]; i++) {
++        [seen addObject:name]; NSMutableArray *values = [NSMutableArray array];
++        for (NSDictionary *answer in answers) if ([answer[@"owner"] isEqualToString:name]) { [values addObject:answer[@"value"]]; ttl = MIN(ttl, [answer[@"ttl"] unsignedIntValue]); }
++        if (values.count) return @{@"records": values, @"ttl": @(ttl)};
++        NSDictionary *alias = aliases[name]; if (!alias) return nil;
++        ttl = MIN(ttl, [alias[@"ttl"] unsignedIntValue]); name = alias[@"name"];
++    }
++    return nil;
++}
++
++@end
+diff --git a/submodules/MtProtoKit/Sources/MTRGDoHResolver.h b/submodules/MtProtoKit/Sources/MTRGDoHResolver.h
+new file mode 100644
+index 0000000000..1f71fcf971
+--- /dev/null
++++ b/submodules/MtProtoKit/Sources/MTRGDoHResolver.h
+@@ -0,0 +1,9 @@
++#import <Foundation/Foundation.h>
++#import <MtProtoKit/MTSignal.h>
++@interface MTRGDoHResolver : NSObject
+++ (MTSignal *)queryHostname:(NSString *)hostname type:(uint16_t)type endpoint:(NSString *)endpoint useCache:(bool)useCache;
+++ (MTSignal *)querySystemTXT:(NSString *)hostname;
+++ (NSMutableURLRequest *)jsonRequestForHostname:(NSString *)hostname type:(uint16_t)type endpoint:(NSString *)endpoint;
+++ (NSString *)normalizedEndpoint:(NSString *)endpoint;
+++ (NSString *)lastFailureForEndpoint:(NSString *)endpoint;
++@end
+diff --git a/submodules/MtProtoKit/Sources/MTRGDoHResolver.m b/submodules/MtProtoKit/Sources/MTRGDoHResolver.m
+new file mode 100644
+index 0000000000..648ec9a677
+--- /dev/null
++++ b/submodules/MtProtoKit/Sources/MTRGDoHResolver.m
+@@ -0,0 +1,217 @@
++#import "MTRGDoHResolver.h"
++#import "MTRGDNSMessage.h"
++#import <MtProtoKit/MTRGDNSDiagnostics.h>
++#import <MtProtoKit/MTQueue.h>
++#import <MtProtoKit/MTTimer.h>
++#import <MtProtoKit/MTAtomic.h>
++#import <resolv.h>
++
++NSNotificationName const MTRGDNSFailureChangedNotification = @"Regram.DNS.FailureChanged";
++@interface MTRGDoHLookup : NSObject
++@property NSString *key;
++@property NSString *cacheKey;
++@property NSString *host;
++@property NSString *endpoint;
++@property uint16_t type;
++@property bool useCache;
++@property NSArray<NSString *> *providers;
++@property NSMutableDictionary<NSUUID *, MTSubscriber *> *subscribers;
++@property NSMutableArray<NSURLSessionDataTask *> *tasks;
++@property MTTimer *timer;
++@property NSUInteger started;
++@property NSUInteger finished;
++@property NSString *failure;
++@end
++@implementation MTRGDoHLookup
++@end
++
++@interface MTRGDoHResolver () <NSURLSessionTaskDelegate>
++@property MTQueue *queue;
++@property NSURLSession *session;
++@property NSCache *cache;
++@property NSCache *failures;
++@property NSMutableDictionary<NSString *, MTRGDoHLookup *> *inflight;
++@end
++@implementation MTRGDoHResolver
+++ (instancetype)shared {
++    static MTRGDoHResolver *resolver; static dispatch_once_t once;
++    dispatch_once(&once, ^{
++        resolver = [[self alloc] init];
++        resolver.queue = [[MTQueue alloc] initWithName:"Regram.DoH"];
++        resolver.cache = [[NSCache alloc] init]; resolver.cache.countLimit = 128;
++        resolver.failures = [[NSCache alloc] init]; resolver.failures.countLimit = 128;
++        resolver.inflight = [NSMutableDictionary dictionary];
++        NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
++        config.URLCache = nil; config.HTTPCookieStorage = nil; config.URLCredentialStorage = nil;
++        config.connectionProxyDictionary = @{};
++        config.timeoutIntervalForRequest = 6; config.timeoutIntervalForResource = 8;
++        resolver.session = [NSURLSession sessionWithConfiguration:config delegate:resolver delegateQueue:nil];
++    });
++    return resolver;
++}
++- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completionHandler {
++    completionHandler(nil);
++}
+++ (NSString *)normalizedEndpoint:(NSString *)endpoint {
++    NSString *value = [endpoint stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
++    if (!value.length || value.length > 2048 || [value rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) return nil;
++    NSURLComponents *url = [NSURLComponents componentsWithString:value];
++    if (![url.scheme.lowercaseString isEqualToString:@"https"] || !url.host.length || url.user || url.password || url.query || url.fragment || (url.port && (url.port.integerValue < 1 || url.port.integerValue > 65535))) return nil;
++    if (!url.path.length || [url.path isEqualToString:@"/"]) url.path = @"/dns-query";
++    return url.URL.absoluteString;
++}
+++ (NSMutableURLRequest *)jsonRequestForHostname:(NSString *)hostname type:(uint16_t)type endpoint:(NSString *)endpoint {
++    if (type != 1 && type != 16 && type != 28) return nil;
++    NSString *normalized = [self normalizedEndpoint:endpoint];
++    if (!normalized || ![MTRGDNSMessage queryForHost:hostname type:type]) return nil;
++    NSURLComponents *url = [NSURLComponents componentsWithString:normalized];
++    static const char alphabet[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
++    NSMutableString *padding = [NSMutableString string];
++    for (uint32_t i = 0, n = 13 + arc4random_uniform(116); i < n; i++) [padding appendFormat:@"%c", alphabet[arc4random_uniform(62)]];
++    url.queryItems = @[[NSURLQueryItem queryItemWithName:@"name" value:hostname], [NSURLQueryItem queryItemWithName:@"type" value:[NSString stringWithFormat:@"%u", type]], [NSURLQueryItem queryItemWithName:@"random_padding" value:padding]];
++    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url.URL];
++    [request setValue:@"application/dns-json" forHTTPHeaderField:@"Accept"];
++    [request setValue:@"Regram DNS" forHTTPHeaderField:@"User-Agent"];
++    return request;
++}
+++ (NSString *)lastFailureForEndpoint:(NSString *)endpoint {
++    NSString *key = [self normalizedEndpoint:endpoint];
++    return key ? [[self shared].failures objectForKey:key] : nil;
++}
++- (void)setFailure:(NSString *)failure endpoint:(NSString *)endpoint {
++    if (!endpoint.length) return;
++    NSString *previous = [self.failures objectForKey:endpoint];
++    if (failure) [self.failures setObject:failure forKey:endpoint]; else [self.failures removeObjectForKey:endpoint];
++    if ((previous != nil) == (failure != nil) && [(previous ?: @"") isEqualToString:(failure ?: @"")]) return;
++    dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:MTRGDNSFailureChangedNotification object:endpoint]; });
++}
+++ (MTSignal *)queryHostname:(NSString *)hostname type:(uint16_t)type endpoint:(NSString *)endpoint useCache:(bool)useCache {
++    NSString *host = [[hostname lowercaseString] stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
++    if ((type != 1 && type != 16 && type != 28) || ![MTRGDNSMessage queryForHost:host type:type]) return [MTSignal fail:nil];
++    NSString *custom = endpoint.length ? [self normalizedEndpoint:endpoint] : nil;
++    if (endpoint.length && !custom) return [MTSignal fail:nil];
++    NSString *cacheKey = [NSString stringWithFormat:@"%@|%@|%u", custom ?: @"builtin", host, type];
++    MTRGDoHResolver *resolver = [self shared];
++    return [[MTSignal alloc] initWithGenerator:^id<MTDisposable>(MTSubscriber *subscriber) {
++        NSUUID *token = [NSUUID UUID]; MTAtomic *cancelled = [[MTAtomic alloc] initWithValue:@false];
++        NSString *key = useCache ? cacheKey : [cacheKey stringByAppendingString:token.UUIDString];
++        [resolver.queue dispatchOnQueue:^{
++            if ([[cancelled value] boolValue]) return;
++            NSDictionary *cached = useCache ? [resolver.cache objectForKey:cacheKey] : nil;
++            if ([cached[@"expires"] doubleValue] > NSProcessInfo.processInfo.systemUptime) {
++                if ([cached[@"negative"] boolValue]) { [subscriber putError:nil]; return; }
++                [subscriber putNext:cached[@"answer"]]; [subscriber putCompletion]; return;
++            }
++            MTRGDoHLookup *lookup = resolver.inflight[key];
++            if (lookup) { lookup.subscribers[token] = subscriber; return; }
++            if (resolver.inflight.count >= 128) { [subscriber putError:nil]; return; }
++            lookup = [[MTRGDoHLookup alloc] init]; lookup.key = key; lookup.cacheKey = cacheKey; lookup.host = host; lookup.type = type; lookup.endpoint = custom; lookup.useCache = useCache;
++            lookup.providers = custom ? @[custom] : @[@"https://dns.google/resolve", @"https://cloudflare-dns.com/dns-query"];
++            lookup.subscribers = [NSMutableDictionary dictionaryWithObject:subscriber forKey:token]; lookup.tasks = [NSMutableArray array]; lookup.failure = @"network";
++            resolver.inflight[key] = lookup;
++            if (lookup.providers.count > 1) {
++                __weak MTRGDoHLookup *weakLookup = lookup;
++                lookup.timer = [[MTTimer alloc] initWithTimeout:0.8 repeat:false completion:^{ MTRGDoHLookup *live = weakLookup; if (live && resolver.inflight[key] == live) [resolver startProvider:live]; } queue:resolver.queue.nativeQueue];
++                [lookup.timer start];
++            }
++            [resolver startProvider:lookup];
++        }];
++        return [[MTBlockDisposable alloc] initWithBlock:^{
++            [cancelled swap:@true];
++            [resolver.queue dispatchOnQueue:^{
++                MTRGDoHLookup *lookup = resolver.inflight[key];
++                [lookup.subscribers removeObjectForKey:token];
++                if (lookup && lookup.subscribers.count == 0) [resolver disposeLookup:lookup];
++            }];
++        }];
++    }];
++}
++ + (MTSignal *)querySystemTXT:(NSString *)hostname {
++    if (![MTRGDNSMessage queryForHost:hostname type:16]) return [MTSignal fail:nil];
++    MTSignal *query = [[MTSignal alloc] initWithGenerator:^id<MTDisposable>(MTSubscriber *subscriber) {
++        MTAtomic *cancelled = [[MTAtomic alloc] initWithValue:@false];
++        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
++            struct __res_state state = {0};
++            uint8_t response[65535];
++            NSDictionary *answer = nil;
++            if (res_ninit(&state) == 0) {
++                int length = res_nquery(&state, hostname.UTF8String, ns_c_in, ns_t_txt, response, sizeof(response));
++                res_ndestroy(&state);
++                if (length > 12 && length <= sizeof(response)) {
++                    response[0] = 0; response[1] = 0;
++                    answer = [MTRGDNSMessage addressesFromResponse:[NSData dataWithBytes:response length:length] host:hostname type:16];
++                }
++            }
++            if (![[cancelled value] boolValue]) {
++                if (answer) { [subscriber putNext:answer]; [subscriber putCompletion]; }
++                else [subscriber putError:nil];
++            }
++        });
++        return [[MTBlockDisposable alloc] initWithBlock:^{ [cancelled swap:@true]; }];
++    }];
++    return [query timeout:10.0 onQueue:[MTQueue concurrentDefaultQueue] orSignal:[MTSignal fail:nil]];
++}
++- (void)disposeLookup:(MTRGDoHLookup *)lookup {
++    if (self.inflight[lookup.key] != lookup) return;
++    [self.inflight removeObjectForKey:lookup.key];
++    [lookup.timer invalidate]; lookup.timer = nil;
++    NSArray *tasks = [lookup.tasks copy]; [lookup.tasks removeAllObjects];
++    for (NSURLSessionDataTask *task in tasks) [task cancel];
++    [lookup.subscribers removeAllObjects];
++}
++- (void)finishLookup:(MTRGDoHLookup *)lookup answer:(NSDictionary *)answer {
++    if (self.inflight[lookup.key] != lookup) return;
++    NSArray<MTSubscriber *> *subscribers = lookup.subscribers.allValues;
++    if (answer && lookup.useCache) {
++        double ttl = MAX(10, MIN(300, [answer[@"ttl"] doubleValue]));
++        [self.cache setObject:@{@"answer": answer, @"expires": @(NSProcessInfo.processInfo.systemUptime + ttl)} forKey:lookup.cacheKey];
++    } else if (!answer && lookup.useCache && [lookup.failure isEqualToString:@"noAddress"]) {
++        [self.cache setObject:@{@"negative": @YES, @"expires": @(NSProcessInfo.processInfo.systemUptime + 15.0)} forKey:lookup.cacheKey];
++    }
++    [self setFailure:answer || [lookup.failure isEqualToString:@"noAddress"] ? nil : lookup.failure endpoint:lookup.endpoint];
++    [self disposeLookup:lookup];
++    for (MTSubscriber *subscriber in subscribers) {
++        if (answer) { [subscriber putNext:answer]; [subscriber putCompletion]; } else [subscriber putError:nil];
++    }
++}
++- (void)startProvider:(MTRGDoHLookup *)lookup {
++    if (self.inflight[lookup.key] != lookup || lookup.started >= lookup.providers.count) return;
++    NSString *provider = lookup.providers[lookup.started++];
++    NSMutableURLRequest *request = [MTRGDoHResolver jsonRequestForHostname:lookup.host type:lookup.type endpoint:provider];
++    [self performRequest:request lookup:lookup provider:provider wire:false];
++}
++- (void)performRequest:(NSMutableURLRequest *)request lookup:(MTRGDoHLookup *)lookup provider:(NSString *)provider wire:(bool)wire {
++    NSURLSessionDataTask *task = [self.session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
++        [self.queue dispatchOnQueue:^{
++            if (self.inflight[lookup.key] != lookup) return;
++            NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)response : nil;
++            NSURLComponents *expected = [NSURLComponents componentsWithString:provider];
++            NSURLComponents *finalComponents = http.URL ? [NSURLComponents componentsWithURL:http.URL resolvingAgainstBaseURL:false] : nil;
++            NSString *expectedHost = expected.URL.host.lowercaseString ?: expected.host.lowercaseString;
++            bool sameEndpoint = [finalComponents.scheme.lowercaseString isEqualToString:@"https"] && [finalComponents.host.lowercaseString isEqualToString:expectedHost] && [finalComponents.path isEqualToString:expected.path] && (finalComponents.port ?: @443).integerValue == (expected.port ?: @443).integerValue;
++            NSDictionary *answer = !error && http.statusCode == 200 && sameEndpoint ? (wire ? [MTRGDNSMessage addressesFromResponse:data host:lookup.host type:lookup.type] : (lookup.type == 16 ? [MTRGDNSMessage textRecordsFromJSONResponse:data host:lookup.host] : [MTRGDNSMessage addressesFromJSONResponse:data host:lookup.host type:lookup.type])) : nil;
++            if ([answer[lookup.type == 16 ? @"records" : @"addresses"] count]) {
++                NSMutableDictionary *metadata = [answer mutableCopy];
++                metadata[@"headers"] = http.allHeaderFields ?: @{};
++                metadata[@"receivedUptime"] = @(NSProcessInfo.processInfo.systemUptime);
++                [self finishLookup:lookup answer:metadata]; return;
++            }
++            if (!wire && lookup.endpoint.length && !error && sameEndpoint && !answer) {
++                NSMutableURLRequest *fallback = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:provider]];
++                fallback.HTTPMethod = @"POST"; fallback.HTTPBody = [MTRGDNSMessage queryForHost:lookup.host type:lookup.type];
++                [fallback setValue:@"application/dns-message" forHTTPHeaderField:@"Content-Type"]; [fallback setValue:@"application/dns-message" forHTTPHeaderField:@"Accept"];
++                [self performRequest:fallback lookup:lookup provider:provider wire:true]; return;
++            }
++            lookup.failure = error ? @"network" : answer ? @"noAddress" : @"response";
++            lookup.finished++;
++            if (lookup.finished >= lookup.providers.count) {
++                [self finishLookup:lookup answer:nil];
++            } else if (lookup.started < lookup.providers.count) {
++                [lookup.timer invalidate]; lookup.timer = nil;
++                [self startProvider:lookup];
++            }
++        }];
++    }];
++    [lookup.tasks addObject:task]; [task resume];
++}
++@end
+diff --git a/submodules/MtProtoKit/Sources/MTRGIPPolicy.h b/submodules/MtProtoKit/Sources/MTRGIPPolicy.h
+new file mode 100644
+index 0000000000..8cd1f49dda
+--- /dev/null
++++ b/submodules/MtProtoKit/Sources/MTRGIPPolicy.h
+@@ -0,0 +1,11 @@
++#import <Foundation/Foundation.h>
++typedef NS_ENUM(NSInteger, MTRGIPPolicy) {
++    MTRGIPAutomatic = 0,
++    MTRGIPv4Only = 1,
++    MTRGIPv6Only = 2,
++    MTRGPreferIPv4 = 4,
++    MTRGPreferIPv6 = 6
++};
++bool MTRGIsNumericIP(NSString *address);
++bool MTRGAllowsIP(NSString *address, NSInteger policy);
++NSArray<NSString *> *MTRGOrderIPs(NSArray<NSString *> *addresses, NSInteger policy);
+diff --git a/submodules/MtProtoKit/Sources/MTRGIPPolicy.m b/submodules/MtProtoKit/Sources/MTRGIPPolicy.m
+new file mode 100644
+index 0000000000..80c6de3a13
+--- /dev/null
++++ b/submodules/MtProtoKit/Sources/MTRGIPPolicy.m
+@@ -0,0 +1,27 @@
++#import "MTRGIPPolicy.h"
++#import <arpa/inet.h>
++bool MTRGIsNumericIP(NSString *address) {
++    if (!address.length) return false;
++    struct in_addr a; struct in6_addr b;
++    return inet_pton(AF_INET, address.UTF8String, &a) == 1 || inet_pton(AF_INET6, address.UTF8String, &b) == 1;
++}
++bool MTRGAllowsIP(NSString *address, NSInteger policy) {
++    if (!address.length) return false;
++    struct in_addr a; struct in6_addr b;
++    bool v4 = inet_pton(AF_INET, address.UTF8String, &a) == 1;
++    bool v6 = inet_pton(AF_INET6, address.UTF8String, &b) == 1;
++    if (!v4 && !v6) return false;
++    return policy == MTRGIPv4Only ? v4 : policy == MTRGIPv6Only ? v6 : true;
++}
++NSArray<NSString *> *MTRGOrderIPs(NSArray<NSString *> *addresses, NSInteger policy) {
++    NSMutableOrderedSet *ordered = [NSMutableOrderedSet orderedSet], *v4 = [NSMutableOrderedSet orderedSet], *v6 = [NSMutableOrderedSet orderedSet];
++    for (id value in addresses) {
++        if (![value isKindOfClass:NSString.class] || !MTRGAllowsIP(value, policy)) continue;
++        NSMutableOrderedSet *family = [value containsString:@":"] ? v6 : v4;
++        if (family.count >= 8 && ![family containsObject:value]) continue;
++        [family addObject:value]; [ordered addObject:value];
++    }
++    if (policy == MTRGPreferIPv4) return [v4.array arrayByAddingObjectsFromArray:v6.array];
++    if (policy == MTRGPreferIPv6) return [v6.array arrayByAddingObjectsFromArray:v4.array];
++    return ordered.array;
++}
+diff --git a/submodules/MtProtoKit/Sources/MTRGProxyConnection.h b/submodules/MtProtoKit/Sources/MTRGProxyConnection.h
+new file mode 100644
+index 0000000000..13e0123502
+--- /dev/null
++++ b/submodules/MtProtoKit/Sources/MTRGProxyConnection.h
+@@ -0,0 +1,7 @@
++#import "MTTcpConnection.h"
++@class MTSocksProxySettings;
++@interface MTTcpConnection (RGProxyChild)
++- (instancetype)initRGWithContext:(MTContext *)context datacenterId:(NSInteger)datacenterId scheme:(MTTransportScheme *)scheme interface:(NSString *)interface usageCalculationInfo:(MTNetworkUsageCalculationInfo *)usage getLogPrefix:(NSString *(^)())prefix proxyOverride:(MTSocksProxySettings *)proxy;
++@end
++@interface MTRGProxyConnection : MTTcpConnection <MTTcpConnectionDelegate>
++@end
+diff --git a/submodules/MtProtoKit/Sources/MTRGProxyConnection.m b/submodules/MtProtoKit/Sources/MTRGProxyConnection.m
+new file mode 100644
+index 0000000000..7fea375cb9
+--- /dev/null
++++ b/submodules/MtProtoKit/Sources/MTRGProxyConnection.m
+@@ -0,0 +1,190 @@
++#import "MTRGProxyConnection.h"
++#import "MTDNS.h"
++#import <MtProtoKit/MTContext.h>
++#import <MtProtoKit/MTApiEnvironment.h>
++#import <MtProtoKit/MTQueue.h>
++#import <MtProtoKit/MTTimer.h>
++#import <MtProtoKit/MTSignal.h>
++#import <MtProtoKit/MTLogging.h>
++#import <arpa/inet.h>
++
++@interface MTRGProxyPacket : NSObject
++@property NSArray *data;
++@property (copy) void (^completion)(bool);
++@property bool acknowledged;
++@property bool quickAck;
++@property bool expectsResponse;
++@end
++@implementation MTRGProxyPacket
++@end
++
++@interface MTRGProxyConnection () {
++    __weak MTContext *_sourceContext;
++    NSInteger _dcId;
++    MTNetworkUsageCalculationInfo *_usage;
++    MTSocksProxySettings *_proxy;
++    NSString *_endpoint;
++    NSInteger _preference;
++    bool _systemDNS;
++    NSString *_successKey;
++    NSArray<NSString *> *_addresses;
++    NSUInteger _index;
++    MTTcpConnection *_child;
++    MTMetaDisposable *_lookup;
++    MTTimer *_attemptTimer;
++    NSMutableArray<MTRGProxyPacket *> *_replay;
++    NSUInteger _replayBytes;
++    bool _started, _finished, _opened, _confirmed;
++}
++@end
++
++@implementation MTRGProxyConnection
++
+++ (NSCache *)successes {
++    static NSCache *cache; static dispatch_once_t once;
++    dispatch_once(&once, ^{ cache = [[NSCache alloc] init]; cache.countLimit = 128; });
++    return cache;
++}
++
++- (instancetype)initWithContext:(MTContext *)context datacenterId:(NSInteger)dc scheme:(MTTransportScheme *)scheme interface:(NSString *)interface usageCalculationInfo:(MTNetworkUsageCalculationInfo *)usage getLogPrefix:(NSString *(^)())prefix {
++    self = [super initRGWithContext:context datacenterId:dc scheme:scheme interface:interface usageCalculationInfo:usage getLogPrefix:prefix proxyOverride:nil];
++    if (self) {
++        _sourceContext = context; _dcId = dc; _usage = usage;
++        _proxy = context.apiEnvironment.socksProxySettings;
++        _endpoint = context.apiEnvironment.rgDoHEndpoint; _preference = context.apiEnvironment.rgIPVersionPreference;
++        _systemDNS = context.apiEnvironment.rgUseSystemDNS;
++        _successKey = [NSString stringWithFormat:@"%@|%u|%d|%@|%ld", _proxy.ip, _proxy.port, _proxy.secret != nil, _endpoint ?: (_systemDNS ? @"system" : @"builtin"), (long)_preference];
++        _lookup = [[MTMetaDisposable alloc] init]; _replay = [NSMutableArray array];
++    }
++    return self;
++}
++
++- (void)dealloc {
++    [_lookup dispose]; [_attemptTimer invalidate];
++    _child.delegate = nil; [_child stop];
++}
++
++- (void)setUsageCalculationInfo:(MTNetworkUsageCalculationInfo *)usage {
++    [[MTTcpConnection tcpQueue] dispatchOnQueue:^{ self->_usage = usage; [self->_child setUsageCalculationInfo:usage]; }];
++}
++
++- (void)start {
++    [[MTTcpConnection tcpQueue] dispatchOnQueue:^{
++        if (self->_started || self->_finished) return;
++        self->_started = true;
++        __weak MTRGProxyConnection *weakSelf = self;
++        [self->_lookup setDisposable:[[[MTDNS resolveProxyHostname:self->_proxy.ip dohEndpoint:self->_endpoint preference:self->_preference useSystemDNS:self->_systemDNS] deliverOn:[MTTcpConnection tcpQueue]] startWithNext:^(NSArray *addresses) {
++            MTRGProxyConnection *strongSelf = weakSelf;
++            if (!strongSelf || strongSelf->_finished) return;
++            NSMutableArray *ordered = [addresses mutableCopy];
++            NSDictionary *good = [[MTRGProxyConnection successes] objectForKey:strongSelf->_successKey];
++            NSString *ip = good[@"ip"];
++            NSUInteger found = ip ? [ordered indexOfObject:ip] : NSNotFound;
++            if (found != NSNotFound && [good[@"expires"] doubleValue] > NSDate.date.timeIntervalSince1970) {
++                bool v6 = [ip containsString:@":"];
++                NSUInteger first = strongSelf->_preference == 0 ? 0 : [ordered indexOfObjectPassingTest:^BOOL(NSString *candidate, __unused NSUInteger idx, __unused BOOL *stop) { return [candidate containsString:@":"] == v6; }];
++                [ordered removeObjectAtIndex:found]; [ordered insertObject:ip atIndex:first];
++            }
++            strongSelf->_addresses = ordered; strongSelf->_index = 0;
++            [strongSelf nextAddress];
++        } error:^(__unused id error) { [weakSelf finish:true]; } completed:^{}]];
++    }];
++}
++
++- (void)nextAddress {
++    if (_finished || _confirmed) return;
++    [_attemptTimer invalidate]; _attemptTimer = nil;
++    MTTcpConnection *old = _child; _child = nil; old.delegate = nil; [old stop];
++    MTContext *context = _sourceContext;
++    if (!context || _index >= _addresses.count) { [self finish:true]; return; }
++    NSString *ip = _addresses[_index++];
++    MTSocksProxySettings *proxy = [[MTSocksProxySettings alloc] initWithIp:ip port:_proxy.port username:_proxy.username password:_proxy.password secret:_proxy.secret];
++    _child = [[MTTcpConnection alloc] initRGWithContext:context datacenterId:_dcId scheme:self.scheme interface:self.interface usageCalculationInfo:_usage getLogPrefix:self.getLogPrefix proxyOverride:proxy];
++    _child.delegate = self;
++    if (MTLogEnabled()) MTLog(@"[Regram proxy attempt %lu/%lu IPv%d]", (unsigned long)_index, (unsigned long)_addresses.count, [ip containsString:@":"] ? 6 : 4);
++    __weak MTRGProxyConnection *weakSelf = self;
++    __weak MTTcpConnection *attempt = _child;
++    _attemptTimer = [[MTTimer alloc] initWithTimeout:4.0 repeat:false completion:^{
++        MTRGProxyConnection *strongSelf = weakSelf;
++        if (strongSelf && !strongSelf->_confirmed && strongSelf->_child == attempt) [strongSelf nextAddress];
++    } queue:[MTTcpConnection tcpQueue].nativeQueue];
++    [_attemptTimer start];
++    NSArray *pendingPackets = [_replay copy];
++    MTTcpConnection *attemptedChild = _child;
++    [_child start];
++    for (MTRGProxyPacket *packet in pendingPackets) {
++        if (_finished || _child != attemptedChild) break;
++        [self sendPacket:packet];
++    }
++}
++
++- (void)sendPacket:(MTRGProxyPacket *)packet {
++    [_child sendDatas:packet.data completion:^(bool success) {
++        if (!packet.acknowledged && success) { packet.acknowledged = true; if (packet.completion) packet.completion(true); }
++    } requestQuickAck:packet.quickAck expectDataInResponse:packet.expectsResponse];
++}
++
++- (void)sendDatas:(NSArray *)data completion:(void (^)(bool))completion requestQuickAck:(bool)quickAck expectDataInResponse:(bool)expectsResponse {
++    [[MTTcpConnection tcpQueue] dispatchOnQueue:^{
++        if (self->_finished) { if (completion) completion(false); return; }
++        if (self->_confirmed) { [self->_child sendDatas:data completion:completion requestQuickAck:quickAck expectDataInResponse:expectsResponse]; return; }
++        MTRGProxyPacket *packet = [[MTRGProxyPacket alloc] init]; packet.data = [data copy]; packet.completion = completion; packet.quickAck = quickAck; packet.expectsResponse = expectsResponse;
++        for (NSData *bytes in data) self->_replayBytes += bytes.length;
++        [self->_replay addObject:packet];
++        [self sendPacket:packet];
++        if (self->_replayBytes > 8 * 1024 * 1024) [self finish:true];
++    }];
++}
++
++- (void)confirm {
++    if (_finished || _confirmed) return;
++    _confirmed = true; [_attemptTimer invalidate]; _attemptTimer = nil;
++    if (_index > 0 && _index <= _addresses.count) [[MTRGProxyConnection successes] setObject:@{@"ip": _addresses[_index - 1], @"expires": @(NSDate.date.timeIntervalSince1970 + 300)} forKey:_successKey];
++    [_replay removeAllObjects]; _replayBytes = 0;
++}
++
++- (void)stop { [[MTTcpConnection tcpQueue] dispatchOnQueue:^{ [self finish:false]; }]; }
++- (void)finish:(bool)error {
++    if (_finished) return;
++    _finished = true; [_lookup dispose]; [_attemptTimer invalidate]; _attemptTimer = nil;
++    MTTcpConnection *child = _child; _child = nil; child.delegate = nil; [child stop];
++    NSArray *pending = [_replay copy]; [_replay removeAllObjects]; _replayBytes = 0;
++    for (MTRGProxyPacket *packet in pending) if (!packet.acknowledged) { packet.acknowledged = true; if (packet.completion) packet.completion(false); }
++    if (self.connectionClosed) self.connectionClosed();
++    if ([self.delegate respondsToSelector:@selector(tcpConnectionClosed:error:)]) [self.delegate tcpConnectionClosed:self error:error];
++}
++
++- (void)tcpConnectionOpened:(MTTcpConnection *)connection {
++    if (_finished || connection != _child || _opened) return;
++    _opened = true;
++    if (self.connectionOpened) self.connectionOpened();
++    if ([self.delegate respondsToSelector:@selector(tcpConnectionOpened:)]) [self.delegate tcpConnectionOpened:self];
++}
++- (void)tcpConnectionClosed:(MTTcpConnection *)connection error:(bool)error {
++    if (_finished || connection != _child) return;
++    if (_confirmed) [self finish:error]; else [self nextAddress];
++}
++- (void)tcpConnectionReceivedData:(MTTcpConnection *)connection networkType:(int32_t)type data:(NSData *)data {
++    if (_finished || connection != _child) return;
++    [self confirm];
++    if (self.connectionReceivedData) self.connectionReceivedData(data);
++    if ([self.delegate respondsToSelector:@selector(tcpConnectionReceivedData:networkType:data:)]) [self.delegate tcpConnectionReceivedData:self networkType:type data:data];
++}
++- (void)tcpConnectionReceivedQuickAck:(MTTcpConnection *)connection quickAck:(int32_t)ack {
++    if (_finished || connection != _child) return;
++    [self confirm];
++    if ([self.delegate respondsToSelector:@selector(tcpConnectionReceivedQuickAck:quickAck:)]) [self.delegate tcpConnectionReceivedQuickAck:self quickAck:ack];
++}
++- (void)tcpConnectionDecodePacketProgressToken:(MTTcpConnection *)connection data:(NSData *)data token:(int64_t)token completion:(void (^)(int64_t, id))completion {
++    if (_finished || connection != _child) return;
++    if ([self.delegate respondsToSelector:@selector(tcpConnectionDecodePacketProgressToken:data:token:completion:)]) [self.delegate tcpConnectionDecodePacketProgressToken:self data:data token:token completion:completion];
++}
++- (void)tcpConnectionProgressUpdated:(MTTcpConnection *)connection packetProgressToken:(id)token packetLength:(NSUInteger)length progress:(float)progress {
++    if (_finished || connection != _child) return;
++    if ([self.delegate respondsToSelector:@selector(tcpConnectionProgressUpdated:packetProgressToken:packetLength:progress:)]) [self.delegate tcpConnectionProgressUpdated:self packetProgressToken:token packetLength:length progress:progress];
++}
++- (void)tcpConnectionDownloadActivityUpdated:(MTTcpConnection *)connection {
++    if (_finished || connection != _child) return;
++    if ([self.delegate respondsToSelector:@selector(tcpConnectionDownloadActivityUpdated:)]) [self.delegate tcpConnectionDownloadActivityUpdated:self];
++}
++@end
 diff --git a/submodules/MtProtoKit/Sources/MTTcpConnection.m b/submodules/MtProtoKit/Sources/MTTcpConnection.m
 index 6b9bc4d2ba..af2b771705 100644
 --- a/submodules/MtProtoKit/Sources/MTTcpConnection.m
@@ -1052,6 +1935,102 @@ index 6b9bc4d2ba..af2b771705 100644
      req.DestPort = _scheme.address.port;
      
      NSMutableData *reqData = [[NSMutableData alloc] init];
+diff --git a/submodules/MtProtoKit/Tests/MTRGDNSMessageTests.m b/submodules/MtProtoKit/Tests/MTRGDNSMessageTests.m
+new file mode 100644
+index 0000000000..aeb2cd3da3
+--- /dev/null
++++ b/submodules/MtProtoKit/Tests/MTRGDNSMessageTests.m
+@@ -0,0 +1,90 @@
++#import <Foundation/Foundation.h>
++#import "MTRGDNSMessage.h"
++#import "MTRGIPPolicy.h"
++static NSMutableData *response(NSString *host, uint16_t type, NSData *address) {
++    NSMutableData *data = [[MTRGDNSMessage queryForHost:host type:type] mutableCopy];
++    uint8_t *header = data.mutableBytes; header[2] = 0x81; header[3] = 0x80; header[7] = 1;
++    uint8_t record[] = {0xc0, 0x0c, (uint8_t)(type >> 8), (uint8_t)type, 0, 1, 0, 0, 0, 60, 0, (uint8_t)address.length};
++    [data appendBytes:record length:sizeof(record)]; [data appendData:address]; return data;
++}
++static int rgRunDNSTests(void) { @autoreleasepool {
++    NSString *host = @"proxy.example"; uint8_t ipv4[] = {192,0,2,7};
++    NSMutableData *answer = response(host, 1, [NSData dataWithBytes:ipv4 length:4]);
++    NSCAssert([[MTRGDNSMessage addressFromResponse:answer host:host type:1][@"address"] isEqualToString:@"192.0.2.7"], @"Compressed A answer");
++    NSMutableData *multiple = [answer mutableCopy];
++    ((uint8_t *)multiple.mutableBytes)[7] = 3;
++    uint8_t another[] = {0xc0,0x0c,0,1,0,1,0,0,0,30,0,4,192,0,2,8};
++    [multiple appendBytes:another length:sizeof(another)];
++    [multiple appendBytes:another length:sizeof(another)];
++    NSDictionary *list = [MTRGDNSMessage addressesFromResponse:multiple host:host type:1];
++    NSCAssert([list[@"addresses"] isEqual:(@[@"192.0.2.7", @"192.0.2.8"])], @"Ordered full address list, duplicates removed");
++    NSCAssert([list[@"ttl"] intValue] == 30, @"Minimum address TTL");
++    NSMutableData *cname = [[MTRGDNSMessage queryForHost:host type:1] mutableCopy];
++    ((uint8_t *)cname.mutableBytes)[2] = 0x81; ((uint8_t *)cname.mutableBytes)[3] = 0x80; ((uint8_t *)cname.mutableBytes)[7] = 2;
++    uint8_t alias[] = {0xc0,0x0c,0,5,0,1,0,0,0,10,0,8,5,'a','l','i','a','s',0xc0,0x12};
++    NSUInteger aliasOffset = cname.length + 12;
++    [cname appendBytes:alias length:sizeof(alias)];
++    uint8_t aliasAnswer[] = {(uint8_t)(0xc0 | (aliasOffset >> 8)),(uint8_t)aliasOffset,0,1,0,1,0,0,0,60,0,4,192,0,2,9};
++    [cname appendBytes:aliasAnswer length:sizeof(aliasAnswer)];
++    NSDictionary *aliasResult = [MTRGDNSMessage addressesFromResponse:cname host:host type:1];
++    NSCAssert([aliasResult[@"addresses"] isEqual:(@[@"192.0.2.9"])] && [aliasResult[@"ttl"] intValue] == 10, @"CNAME TTL bounds address cache");
++    NSCAssert([MTRGDNSMessage addressFromResponse:answer host:@"other.example" type:1] == nil, @"Question mismatch rejected");
++    NSCAssert([MTRGDNSMessage addressFromResponse:answer host:host type:28] == nil, @"Wrong query type rejected");
++    for (NSUInteger length=0;length<answer.length;length++) NSCAssert([MTRGDNSMessage addressFromResponse:[answer subdataWithRange:NSMakeRange(0,length)] host:host type:1] == nil, @"Truncation rejected");
++    uint8_t ipv6[16] = {0x20,0x01,0x0d,0xb8,0,0,0,0,0,0,0,0,0,0,0,1};
++    NSCAssert([[MTRGDNSMessage addressFromResponse:response(host,28,[NSData dataWithBytes:ipv6 length:16]) host:host type:28][@"address"] isEqualToString:@"2001:db8::1"], @"AAAA answer");
++    uint8_t *b=answer.mutableBytes; b[3]=0x83; NSCAssert([MTRGDNSMessage addressFromResponse:answer host:host type:1] == nil,@"NXDOMAIN rejected");
++    NSDictionary *wireNXDomain = [MTRGDNSMessage addressesFromResponse:answer host:host type:1];
++    NSCAssert(wireNXDomain != nil && [wireNXDomain[@"addresses"] count] == 0, @"Wire NXDOMAIN yields empty address list");
++    b[3]=0x80;
++    NSMutableData *wireNoData = [[MTRGDNSMessage queryForHost:host type:28] mutableCopy];
++    ((uint8_t *)wireNoData.mutableBytes)[2] = 0x81; ((uint8_t *)wireNoData.mutableBytes)[3] = 0x80; ((uint8_t *)wireNoData.mutableBytes)[7] = 0;
++    NSDictionary *wireNoDataResult = [MTRGDNSMessage addressesFromResponse:wireNoData host:host type:28];
++    NSCAssert(wireNoDataResult != nil && [wireNoDataResult[@"addresses"] count] == 0, @"Wire NODATA yields empty address list");
++    NSCAssert([MTRGDNSMessage addressFromResponse:wireNoData host:host type:28] == nil, @"Wire NODATA single address stays nil");
++    b[2] |= 2; NSCAssert([MTRGDNSMessage addressFromResponse:answer host:host type:1] == nil,@"Truncated flag rejected");b[2]&=~2;
++    NSData *query=[MTRGDNSMessage queryForHost:host type:1]; NSUInteger offset=query.length; b=answer.mutableBytes; b[offset]=0xc0;b[offset+1]=(uint8_t)offset;
++    NSCAssert([MTRGDNSMessage addressFromResponse:answer host:host type:1] == nil,@"Pointer cycle rejected");
++    NSCAssert([MTRGDNSMessage queryForHost:@"bad..host" type:1] == nil,@"Empty label rejected");
++    NSCAssert([MTRGDNSMessage queryForHost:[@"a" stringByPaddingToLength:64 withString:@"a" startingAtIndex:0] type:1] == nil,@"Long label rejected");
++    NSDictionary *json = @{@"Status": @0, @"Question": @[@{@"name": @"proxy.example.", @"type": @1}], @"Answer": @[@{@"name": @"proxy.example.", @"type": @5, @"TTL": @20, @"data": @"alias.example."}, @{@"name": @"alias.example.", @"type": @1, @"TTL": @60, @"data": @"192.0.2.9"}, @{@"name": @"unrelated.example.", @"type": @1, @"TTL": @1, @"data": @"192.0.2.1"}]};
++    NSData *(^encode)(id) = ^NSData *(id value) { return [NSJSONSerialization dataWithJSONObject:value options:NSJSONWritingFragmentsAllowed error:nil]; };
++    NSDictionary *jsonResult = [MTRGDNSMessage addressesFromJSONResponse:encode(json) host:host type:1];
++    NSCAssert([jsonResult[@"addresses"] isEqual:(@[@"192.0.2.9"])] && [jsonResult[@"ttl"] intValue] == 20, @"JSON follows CNAME TTL and excludes unrelated records");
++    NSCAssert([MTRGDNSMessage addressesFromJSONResponse:encode(json) host:@"other.example" type:1] == nil, @"JSON validates question owner");
++    NSCAssert([MTRGDNSMessage addressesFromJSONResponse:encode(json) host:host type:28] == nil, @"JSON validates question family");
++    for (id malformed in @[@[], @5, NSNull.null, @{@"Status": @2}, @{@"Status": @0, @"Question": @[@7]}, @{@"Status": @0, @"Answer": @7}]) {
++        NSCAssert([MTRGDNSMessage addressesFromJSONResponse:encode(malformed) host:host type:1] == nil, @"Malformed JSON never raises or becomes an address");
++    }
++    NSCAssert([[MTRGDNSMessage addressesFromJSONResponse:encode(@{@"Status": @3}) host:host type:1][@"addresses"] count] == 0, @"Valid NXDOMAIN stays empty");
++    NSDictionary *cycle = @{@"Status": @0, @"Answer": @[@{@"name": host, @"type": @5, @"data": @"alias.example"}, @{@"name": @"alias.example", @"type": @5, @"data": host}]};
++    NSCAssert([MTRGDNSMessage addressesFromJSONResponse:encode(cycle) host:host type:1] == nil, @"CNAME cycles are bounded");
++    NSDictionary *txt = @{@"Status": @0, @"Question": @[@{@"name": @"apv3.stel.com.", @"type": @16}], @"Answer": @[@{@"name": @"apv3.stel.com.", @"type": @16, @"TTL": @60, @"data": @"\"signedpayload\""}, @{@"name": @"unrelated.example.", @"type": @16, @"TTL": @1, @"data": @"ignored"}]};
++    NSCAssert([[MTRGDNSMessage textRecordsFromJSONResponse:encode(txt) host:@"apv3.stel.com"][@"records"] count] == 1, @"TXT bootstrap accepts only records owned by the signed-config domain");
++    NSCAssert([MTRGDNSMessage textRecordsFromJSONResponse:encode(txt) host:host] == nil, @"TXT question mismatch fails closed");
++    uint8_t txtBytes[] = {6,'s','i','g','n','e','d',7,'p','a','y','l','o','a','d'};
++    NSMutableData *wireTXT = response(@"apv3.stel.com", 16, [NSData dataWithBytes:txtBytes length:sizeof(txtBytes)]);
++    NSCAssert([[MTRGDNSMessage addressesFromResponse:wireTXT host:@"apv3.stel.com" type:16][@"records"] isEqual:@[@"signedpayload"]], @"TXT wire concatenates character strings");
++    for (NSUInteger length = 0; length < wireTXT.length; length++) NSCAssert([MTRGDNSMessage addressesFromResponse:[wireTXT subdataWithRange:NSMakeRange(0, length)] host:@"apv3.stel.com" type:16] == nil, @"TXT truncation rejected");
++    ((uint8_t *)wireTXT.mutableBytes)[wireTXT.length - sizeof(txtBytes)] = 255;
++    NSCAssert([MTRGDNSMessage addressesFromResponse:wireTXT host:@"apv3.stel.com" type:16] == nil, @"TXT segment length is bounded");
++    NSCAssert([MTRGOrderIPs(@[@"2001:db8::1", @"192.0.2.1", @"192.0.2.1", @"bad"], MTRGIPv4Only) isEqual:@[@"192.0.2.1"]], @"IPv4-only filters literals and malformed addresses");
++    NSCAssert([MTRGOrderIPs(@[@"192.0.2.1", @"2001:db8::1"], MTRGIPv6Only) isEqual:@[@"2001:db8::1"]], @"IPv6-only excludes numeric IPv4");
++    NSArray *v6Preferred = @[@"2001:db8::1", @"192.0.2.1"];
++    NSCAssert([MTRGOrderIPs(@[@"192.0.2.1", @"2001:db8::1"], MTRGPreferIPv6) isEqual:v6Preferred], @"Family preference keeps allowed fallback ordered");
++    NSMutableArray *many = [NSMutableArray array];
++    for (int index = 1; index <= 20; index++) [many addObject:[NSString stringWithFormat:@"192.0.2.%d", index]];
++    NSCAssert(MTRGOrderIPs(many, MTRGIPAutomatic).count == 8, @"Per-family candidate count is bounded");
++    puts("DNS wire and JSON codec: A/AAAA/TXT, owner/CNAME validation, malformed JSON, compressed names, TTL, question/type validation, truncation, NXDOMAIN and pointer cycles passed.");
++} return 0; }
++
++#if RG_STANDALONE_TESTS
++int main(void) { return rgRunDNSTests(); }
++#else
++#import <XCTest/XCTest.h>
++@interface MTRGDNSMessageTests : XCTestCase
++@end
++@implementation MTRGDNSMessageTests
++- (void)testWireResponses { XCTAssertEqual(rgRunDNSTests(), 0); }
++@end
++#endif
 diff --git a/submodules/Postbox/Sources/MediaBox.swift b/submodules/Postbox/Sources/MediaBox.swift
 index 409b507448..098bde64a7 100644
 --- a/submodules/Postbox/Sources/MediaBox.swift
@@ -1181,10 +2160,10 @@ index bf03070633..146a4a770e 100644
                      updatedStatus = .Fetching(isActive: true, progress: progress)
                  } else {
 diff --git a/submodules/Postbox/Sources/Postbox.swift b/submodules/Postbox/Sources/Postbox.swift
-index f16f009289..5943bb18f1 100644
+index f16f009289..d19a7666fe 100644
 --- a/submodules/Postbox/Sources/Postbox.swift
 +++ b/submodules/Postbox/Sources/Postbox.swift
-@@ -4739,6 +4739,47 @@ final class PostboxImpl {
+@@ -4739,6 +4739,46 @@ final class PostboxImpl {
          } |> switchToLatest
      }
      
@@ -1194,19 +2173,19 @@ index f16f009289..5943bb18f1 100644
 +        let minus100Prefix = "-100"
 +        let hasChannelPrefix = trimmed.hasPrefix(minus100Prefix)
 +        let normalizedQuery = hasChannelPrefix ? String(trimmed.dropFirst(minus100Prefix.count)) : trimmed
-+        guard let queryInt64 = Int64(normalizedQuery) else { return nil }
++        guard let queryInt64 = Int64(normalizedQuery), queryInt64 != Int64.min else { return nil }
++        let rawId = abs(queryInt64)
++        guard rawId > 0 && rawId <= 0x00ffffffffffffff else { return nil }
 +
 +        var candidates: [PeerId] = []
 +        if hasChannelPrefix && queryInt64 > 0 {
-+            candidates.append(PeerId(namespace: PeerId.Namespace._internalFromInt32Value(2), id: PeerId.Id._internalFromInt64Value(queryInt64)))
++            candidates.append(PeerId(namespace: PeerId.Namespace._internalFromInt32Value(2), id: PeerId.Id._internalFromInt64Value(rawId)))
 +        } else if queryInt64 < 0 {
-+            let positive = -queryInt64
-+            candidates.append(PeerId(namespace: PeerId.Namespace._internalFromInt32Value(1), id: PeerId.Id._internalFromInt64Value(positive)))
-+            candidates.append(PeerId(queryInt64))
++            candidates.append(PeerId(namespace: PeerId.Namespace._internalFromInt32Value(1), id: PeerId.Id._internalFromInt64Value(rawId)))
 +        } else {
-+            candidates.append(PeerId(queryInt64))
-+            candidates.append(PeerId(namespace: PeerId.Namespace._internalFromInt32Value(2), id: PeerId.Id._internalFromInt64Value(queryInt64)))
-+            candidates.append(PeerId(namespace: PeerId.Namespace._internalFromInt32Value(1), id: PeerId.Id._internalFromInt64Value(queryInt64)))
++            candidates.append(PeerId(namespace: PeerId.Namespace._internalFromInt32Value(0), id: PeerId.Id._internalFromInt64Value(rawId)))
++            candidates.append(PeerId(namespace: PeerId.Namespace._internalFromInt32Value(2), id: PeerId.Id._internalFromInt64Value(rawId)))
++            candidates.append(PeerId(namespace: PeerId.Namespace._internalFromInt32Value(1), id: PeerId.Id._internalFromInt64Value(rawId)))
 +        }
 +        for candidate in candidates {
 +            if self.peerTable.get(candidate) != nil || self.cachedPeerDataTable.get(candidate) != nil {
@@ -1216,11 +2195,10 @@ index f16f009289..5943bb18f1 100644
 +        if normalizedQuery.count < 5 {
 +            return nil
 +        }
-+        let targetId = abs(queryInt64)
 +        var result: PeerId?
 +        self.valueBox.scanInt64(self.chatListIndexTable.table, keys: { key in
 +            let peerId = PeerId(key)
-+            if targetId == peerId.id._internalGetInt64Value() {
++            if rawId == peerId.id._internalGetInt64Value() {
 +                result = peerId
 +                return false
 +            }
@@ -1232,7 +2210,7 @@ index f16f009289..5943bb18f1 100644
      fileprivate func searchPeers(transaction: Transaction, query: String, predicate: ChatListFilterPredicate?) -> [RenderedPeer] {
          var peerIds = Set<PeerId>()
          var chatPeers: [RenderedPeer] = []
-@@ -4755,6 +4796,9 @@ final class PostboxImpl {
+@@ -4755,6 +4795,9 @@ final class PostboxImpl {
              }
          }
          chatPeerIds.append(contentsOf: additionalChatPeerIds)
@@ -1323,6 +2301,86 @@ index 6e92795fe5..b92e25b0b0 100644
      declareEncodable(TranslationMessageAttribute.Additional.self, f: { TranslationMessageAttribute.Additional(decoder: $0) })
      declareEncodable(SynchronizeAutosaveItemOperation.self, f: { SynchronizeAutosaveItemOperation(decoder: $0) })
      declareEncodable(TelegramMediaStory.self, f: { TelegramMediaStory(decoder: $0) })
+diff --git a/submodules/TelegramCore/Sources/MacOS/RegramConditionalRead.swift b/submodules/TelegramCore/Sources/MacOS/RegramConditionalRead.swift
+new file mode 100644
+index 0000000000..0c2f3c4a15
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/MacOS/RegramConditionalRead.swift
+@@ -0,0 +1,15 @@
++import Postbox
++import SwiftSignalKit
++
++public func regramApplyMaxReadIndexInteractively(account: Account, index: MessageIndex, when validate: @escaping (Transaction, () -> Void) -> Void) -> Signal<Bool, NoError> {
++    account.postbox.transaction { transaction -> Bool in
++        guard index.id.peerId.namespace != Namespaces.Peer.SecretChat, peerKeepsReadState(transaction.getPeer(index.id.peerId)) else { return false }
++        var applied = false
++        validate(transaction, {
++            guard !applied else { return }
++            applied = true
++            _internal_applyMaxReadIndexInteractively(transaction: transaction, stateManager: account.stateManager, index: index)
++        })
++        return applied
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/MacOS/RegramMessageHistory.swift b/submodules/TelegramCore/Sources/MacOS/RegramMessageHistory.swift
+new file mode 100644
+index 0000000000..1f8a5bf8ab
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/MacOS/RegramMessageHistory.swift
+@@ -0,0 +1,53 @@
++import Postbox
++import SwiftSignalKit
++internal import TelegramApi
++
++public enum RegramMessageHistoryError {
++    case unavailable
++}
++
++public struct RegramMessageHistoryPage {
++    public let messages: [Message]
++    public let nextOffsetId: Int32?
++}
++
++public func regramMessageHistoryPage(account: Account, peerId: PeerId, threadId: Int64?, offsetId: Int32, offsetDate: Int32, limit: Int32 = 100) -> Signal<RegramMessageHistoryPage, RegramMessageHistoryError> {
++    account.postbox.transaction { transaction -> (Peer, Api.InputPeer, Api.InputPeer?)? in
++        guard peerId.namespace != Namespaces.Peer.SecretChat, let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) else { return nil }
++        let savedPeer = threadId.flatMap { transaction.getPeer(PeerId($0)) }.flatMap(apiInputPeer)
++        return (peer, inputPeer, savedPeer)
++    }
++    |> castError(RegramMessageHistoryError.self)
++    |> mapToSignal { value -> Signal<RegramMessageHistoryPage, RegramMessageHistoryError> in
++        guard let (peer, inputPeer, savedPeer) = value else { return .fail(.unavailable) }
++        let request: Signal<Api.messages.Messages, RegramMessageHistoryError>
++        if threadId != nil, peerId == account.peerId || peer.isMonoForum {
++            guard let savedPeer else { return .fail(.unavailable) }
++            request = account.network.request(Api.functions.messages.getSavedHistory(flags: peerId == account.peerId ? 0 : 1, parentPeer: peerId == account.peerId ? nil : inputPeer, peer: savedPeer, offsetId: offsetId, offsetDate: offsetDate, addOffset: 0, limit: limit, maxId: 0, minId: 0, hash: 0), automaticFloodWait: false) |> mapError { _ in .unavailable }
++        } else if let threadId {
++            guard let messageId = Int32(exactly: threadId) else { return .fail(.unavailable) }
++            request = account.network.request(Api.functions.messages.getReplies(peer: inputPeer, msgId: messageId, offsetId: offsetId, offsetDate: offsetDate, addOffset: 0, limit: limit, maxId: 0, minId: 0, hash: 0), automaticFloodWait: false) |> mapError { _ in .unavailable }
++        } else {
++            request = account.network.request(Api.functions.messages.getHistory(peer: inputPeer, offsetId: offsetId, offsetDate: offsetDate, addOffset: 0, limit: limit, maxId: 0, minId: 0, hash: 0), automaticFloodWait: false) |> mapError { _ in .unavailable }
++        }
++        return request |> mapToSignal { result in
++            account.postbox.transaction { transaction -> RegramMessageHistoryPage in
++                let messages: [Api.Message]
++                let chats: [Api.Chat]
++                let users: [Api.User]
++                switch result {
++                case let .messages(data): (messages, chats, users) = (data.messages, data.chats, data.users)
++                case let .messagesSlice(data): (messages, chats, users) = (data.messages, data.chats, data.users)
++                case let .channelMessages(data): (messages, chats, users) = (data.messages, data.chats, data.users)
++                case .messagesNotModified: (messages, chats, users) = ([], [], [])
++                }
++                let peers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
++                updatePeers(transaction: transaction, accountPeerId: account.peerId, peers: peers)
++                let stored = messages.compactMap { StoreMessage(apiMessage: $0, accountPeerId: account.peerId, peerIsForum: peer.isForumOrMonoForum) }
++                _ = transaction.addMessages(stored, location: .Random)
++                let ids: [MessageId] = stored.compactMap { if case let .Id(id) = $0.id { return id }; return nil }
++                return RegramMessageHistoryPage(messages: ids.compactMap(transaction.getMessage), nextOffsetId: ids.map(\.id).min())
++            } |> castError(RegramMessageHistoryError.self)
++        }
++    }
++}
 diff --git a/submodules/TelegramCore/Sources/Network/FetchV2.swift b/submodules/TelegramCore/Sources/Network/FetchV2.swift
 index c916f267d9..94a62860fa 100644
 --- a/submodules/TelegramCore/Sources/Network/FetchV2.swift
@@ -1676,6 +2734,118 @@ index 1072269cd0..e5dc0de2a2 100644
      public let datacenterId: Int
      public let context: MTContext
      private var networkHelper: NetworkHelper?
+diff --git a/submodules/TelegramCore/Sources/Network/RegramDatacenterDiagnostics.swift b/submodules/TelegramCore/Sources/Network/RegramDatacenterDiagnostics.swift
+new file mode 100644
+index 0000000000..f1a27665c8
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/Network/RegramDatacenterDiagnostics.swift
+@@ -0,0 +1,60 @@
++#if os(macOS)
++import Foundation
++import SwiftSignalKit
++internal import TelegramApi
++import MtProtoKit
++
++public struct RegramDatacenterProbeSample {
++    public let datacenterId: Int
++    public let index: Int
++    public let milliseconds: Double?
++    public let timedOut: Bool
++}
++
++public extension Network {
++    func regramTestDatacenter(_ datacenterId: Int) -> Signal<RegramDatacenterProbeSample, NoError> {
++        guard (1...5).contains(datacenterId) else { return .complete() }
++        return self.download(datacenterId: datacenterId, isMedia: false, tag: nil)
++        |> map { Optional($0) }
++        |> timeout(8, queue: .mainQueue(), alternate: .single(nil))
++        |> take(1)
++        |> deliverOnMainQueue
++        |> mapToSignal { worker -> Signal<RegramDatacenterProbeSample, NoError> in
++            guard let worker else { return .single(RegramDatacenterProbeSample(datacenterId: datacenterId, index: 0, milliseconds: nil, timedOut: true)) }
++            return Signal { subscriber in
++                let request = MetaDisposable()
++                let cancelled = Atomic(value: false)
++                var index = 0
++                func next() {
++                    guard !cancelled.with({ $0 }) else { return }
++                    let started = ProcessInfo.processInfo.systemUptime
++                    let currentIndex = index
++                    let holder = MetaDisposable()
++                    request.set(holder)
++                    let signal = worker.request(Api.functions.help.getNearestDc(), automaticFloodWait: false)
++                    |> timeout(8, queue: .mainQueue(), alternate: .fail(MTRpcError(errorCode: 408, errorDescription: "REGRAM_PROBE_TIMEOUT")))
++                    |> deliverOnMainQueue
++                    holder.set(signal.start(next: { value in
++                        guard !cancelled.with({ $0 }) else { return }
++                        let matches: Bool
++                        switch value { case let .nearestDc(details): matches = details.thisDc == Int32(datacenterId) }
++                        subscriber.putNext(RegramDatacenterProbeSample(datacenterId: datacenterId, index: currentIndex, milliseconds: matches ? (ProcessInfo.processInfo.systemUptime - started) * 1000 : nil, timedOut: false))
++                        advance()
++                    }, error: { error in
++                        guard !cancelled.with({ $0 }) else { return }
++                        subscriber.putNext(RegramDatacenterProbeSample(datacenterId: datacenterId, index: currentIndex, milliseconds: nil, timedOut: error.errorCode == 408))
++                        advance()
++                    }))
++                }
++                func advance() {
++                    index += 1
++                    if index == 4 { subscriber.putCompletion() }
++                    else { Queue.mainQueue().after(0.15) { next() } }
++                }
++                next()
++                return ActionDisposable { _ = cancelled.swap(true); request.dispose() }
++            }
++        }
++    }
++}
++#endif
+diff --git a/submodules/TelegramCore/Sources/Network/RegramNetworkPolicyBinding.swift b/submodules/TelegramCore/Sources/Network/RegramNetworkPolicyBinding.swift
+new file mode 100644
+index 0000000000..9248f51cd5
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/Network/RegramNetworkPolicyBinding.swift
+@@ -0,0 +1,40 @@
++#if os(macOS)
++import Foundation
++import MtProtoKit
++import RegramCore
++
++final class RegramNetworkPolicyBinding {
++    private var observer: NSObjectProtocol?
++    private var policy: RegramNetworkPolicy?
++    private let context: MTContext
++    private let accountId: Int64
++
++    init(context: MTContext, accountId: Int64) {
++        self.context = context
++        self.accountId = accountId
++        self.apply()
++        self.observer = NotificationCenter.default.addObserver(forName: RegramPreferences.didChange, object: nil, queue: .main) { [weak self] notification in
++            guard let self, RegramPreferences.applies(notification, to: self.accountId) else { return }
++            self.apply()
++        }
++    }
++
++    private func apply() {
++        let policy = RegramNetworkPolicy(settings: RegramPreferences.shared.settings(accountId: accountId))
++        guard self.policy != policy else { return }
++        self.policy = policy
++        context.updateApiEnvironment { current in
++            guard let result = current?.copy() as? MTApiEnvironment else { return current }
++            result.rgDoHEndpoint = policy.effectiveEndpoint
++            result.rgUseSystemDNS = policy.dnsMode == .system
++            result.rgIPVersionPreference = Int(policy.ipVersion.rawValue)
++            result.rgDisableBackupAddressDiscovery = policy.disableBackupAddresses
++            return result
++        }
++    }
++
++    deinit {
++        if let observer { NotificationCenter.default.removeObserver(observer) }
++    }
++}
++#endif
 diff --git a/submodules/TelegramCore/Sources/PendingMessages/PendingMessageUploadedContent.swift b/submodules/TelegramCore/Sources/PendingMessages/PendingMessageUploadedContent.swift
 index c7536bed2a..6215288ced 100644
 --- a/submodules/TelegramCore/Sources/PendingMessages/PendingMessageUploadedContent.swift
@@ -2677,8 +3847,255 @@ index ad9e443fef..2d7bb484c5 100644
                                  case let .markMessagesContentAsConsumed(globallyUniqueIds):
                                      var messageIds: [MessageId] = []
                                      for id in globallyUniqueIds {
+diff --git a/submodules/TelegramCore/Sources/State/RegramChatListPlacement.swift b/submodules/TelegramCore/Sources/State/RegramChatListPlacement.swift
+new file mode 100644
+index 0000000000..7ff5a3f1d8
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/State/RegramChatListPlacement.swift
+@@ -0,0 +1,125 @@
++import Postbox
++
++private let regramChatListPlacementKey = ValueBoxKey("regram.chatListPlacement")
++
++struct RegramChatListPlacement: Codable {
++    private struct Entry: Codable {
++        let peerId: Int64
++        var groupId: Int32
++        var revision: Int64
++        var pending: Bool
++        var hiddenGroupId: Int32?
++    }
++
++    private var entries: [Entry] = []
++    private(set) var revision: Int64 = 0
++
++    static func read(_ transaction: Transaction) -> Self {
++        transaction.getPreferencesEntry(key: regramChatListPlacementKey)?.get(Self.self) ?? Self()
++    }
++
++    func store(_ transaction: Transaction) {
++        transaction.updatePreferencesEntry(key: regramChatListPlacementKey, { _ in PreferencesEntry(self) })
++    }
++
++    mutating func record(peerId: PeerId, groupId: PeerGroupId) -> Int64 {
++        revision += 1
++        let key = peerId.toInt64()
++        let entry = Entry(peerId: key, groupId: groupId.rawValue, revision: revision, pending: true)
++        if let index = entries.firstIndex(where: { $0.peerId == key }) {
++            entries[index] = entry
++        } else {
++            entries.append(entry)
++        }
++        prune()
++        return revision
++    }
++
++    func shouldSend(peerId: PeerId, groupId: PeerGroupId, revision: Int64?) -> Bool {
++        let entry = entries.first { $0.peerId == peerId.toInt64() }
++        guard let revision else { return entry?.pending != true }
++        return entry?.pending == true && entry?.revision == revision && entry?.groupId == groupId.rawValue
++    }
++
++    mutating func finish(peerId: PeerId, groupId: PeerGroupId, revision: Int64) -> Bool {
++        guard let index = entries.firstIndex(where: {
++            $0.peerId == peerId.toInt64() && $0.pending && $0.revision == revision && $0.groupId == groupId.rawValue
++        }) else { return false }
++        self.revision += 1
++        entries[index].revision = self.revision
++        entries[index].pending = false
++        prune()
++        return true
++    }
++
++    func protectedGroup(peerId: PeerId, currentGroup: PeerGroupId?, since revision: Int64? = nil) -> PeerGroupId? {
++        guard let entry = entries.first(where: { $0.peerId == peerId.toInt64() }) else { return nil }
++        if entry.pending {
++            return PeerGroupId(rawValue: entry.groupId)
++        }
++        guard let revision, entry.revision > revision else { return nil }
++        return currentGroup ?? PeerGroupId(rawValue: entry.hiddenGroupId ?? entry.groupId)
++    }
++
++    mutating func rememberHidden(peerId: PeerId, groupId: PeerGroupId) -> Bool {
++        let key = peerId.toInt64()
++        if let index = entries.firstIndex(where: { $0.peerId == key }) {
++            guard entries[index].hiddenGroupId != groupId.rawValue else { return false }
++            entries[index].hiddenGroupId = groupId.rawValue
++        } else {
++            guard groupId != .root else { return false }
++            entries.append(Entry(peerId: key, groupId: groupId.rawValue, revision: 0, pending: false, hiddenGroupId: groupId.rawValue))
++        }
++        return true
++    }
++
++    mutating func clearHidden(peerId: PeerId) -> Bool {
++        let key = peerId.toInt64()
++        guard let index = entries.firstIndex(where: { $0.peerId == key }), entries[index].hiddenGroupId != nil else { return false }
++        if !entries[index].pending && entries[index].revision == 0 {
++            entries.remove(at: index)
++        } else {
++            entries[index].hiddenGroupId = nil
++        }
++        return true
++    }
++
++    private mutating func prune() {
++        guard entries.count > 256 else { return }
++        let cutoff = revision - 128
++        entries.removeAll { !$0.pending && $0.hiddenGroupId == nil && $0.revision < cutoff }
++    }
++
++    func restoredGroup(peerId: PeerId) -> PeerGroupId {
++        if let entry = entries.first(where: { $0.peerId == peerId.toInt64() }),
++           let groupId = entry.pending ? entry.groupId : entry.hiddenGroupId {
++            return PeerGroupId(rawValue: groupId)
++        }
++        return .root
++    }
++}
++
++func rgRememberHiddenChatListGroup(transaction: Transaction, peerId: PeerId, groupId: PeerGroupId? = nil) {
++    guard let groupId = groupId ?? transaction.getPeerChatListInclusion(peerId).groupId else { return }
++    var placement = RegramChatListPlacement.read(transaction)
++    if placement.rememberHidden(peerId: peerId, groupId: groupId) {
++        placement.store(transaction)
++    }
++}
++
++func rgRestoreChatListGroup(transaction: Transaction, peerId: PeerId) -> PeerGroupId {
++    var placement = RegramChatListPlacement.read(transaction)
++    let groupId = placement.restoredGroup(peerId: peerId)
++    if placement.clearHidden(peerId: peerId) {
++        placement.store(transaction)
++    }
++    return groupId
++}
++
++func rgFilterPinnedChatPlacements(transaction: Transaction, placement: RegramChatListPlacement, groupId: PeerGroupId, itemIds: [PinnedItemId], since revision: Int64? = nil) -> [PinnedItemId] {
++    itemIds.filter { item in
++        guard case let .peer(peerId) = item,
++              let protectedGroup = placement.protectedGroup(peerId: peerId, currentGroup: transaction.getPeerChatListInclusion(peerId).groupId, since: revision) else { return true }
++        return protectedGroup == groupId
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/State/RegramMessageRetention.swift b/submodules/TelegramCore/Sources/State/RegramMessageRetention.swift
+new file mode 100644
+index 0000000000..abbf2d9b2a
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/State/RegramMessageRetention.swift
+@@ -0,0 +1,91 @@
++#if os(macOS)
++import Foundation
++import Postbox
++import RegramCore
++
++func rgShouldRetainRevokedMessage(accountId: Int64, transaction: Transaction, id: MessageId) -> Bool {
++    let settings = RegramPreferences.shared.settings(accountId: accountId)
++    return settings.shouldRetainRevokedMessage(peerId: id.peerId.toInt64(), authorIsBot: (transaction.getMessage(id)?.author as? TelegramUser)?.botInfo != nil)
++}
++
++func rgRetainDeletedMessageRange(accountId: Int64, transaction: Transaction, peerId: PeerId, namespace: MessageId.Namespace, maxId: Int32, deleteExcluded: (([MessageId]) -> Void)? = nil) -> Bool {
++    let settings = RegramPreferences.shared.settings(accountId: accountId)
++    guard settings["antiRevoke"].bool || settings["antiRevokePeerIds"].strings.contains(String(peerId.toInt64())) else { return false }
++    guard maxId >= 1 else { return true }
++    let ids = transaction.messageIdsInRange(peerId: peerId, namespace: namespace, range: 1 ... maxId, limit: Int.max)
++    guard settings["antiRevokeSkipBots"].bool else {
++        for id in ids {
++            rgMarkMessageRevoked(transaction: transaction, id: id)
++        }
++        return true
++    }
++    var retained: [MessageId] = []
++    var excluded: [MessageId] = []
++    for id in ids {
++        if rgShouldRetainRevokedMessage(accountId: accountId, transaction: transaction, id: id) {
++            retained.append(id)
++        } else {
++            excluded.append(id)
++        }
++    }
++    if retained.isEmpty {
++        if !excluded.isEmpty {
++            return false
++        }
++        if peerId.namespace == Namespaces.Peer.CloudUser,
++           let user = transaction.getPeer(peerId) as? TelegramUser,
++           user.botInfo != nil {
++            return false
++        }
++        return true
++    }
++    for id in retained {
++        rgMarkMessageRevoked(transaction: transaction, id: id)
++    }
++    if !excluded.isEmpty {
++        deleteExcluded?(excluded)
++    }
++    return true
++}
++
++func rgRevokedMessageAttributes(message: Message, clearTimers: Bool, date: Int32) -> [MessageAttribute] {
++    let previous = message.attributes.compactMap { $0 as? RGRevokedMessageAttribute }.first
++    let wasSecretMedia: Bool?
++    if let previous {
++        wasSecretMedia = previous.wasSecretMedia.map { $0 || message.containsSecretMedia }
++    } else {
++        wasSecretMedia = message.containsSecretMedia
++    }
++    var attributes = message.attributes.filter { !($0 is RGRevokedMessageAttribute) }
++    if clearTimers { attributes.removeAll { $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute } }
++    attributes.append(RGRevokedMessageAttribute(date: previous?.date ?? date, wasSecretMedia: wasSecretMedia))
++    return attributes
++}
++
++func rgMarkMessageRevoked(transaction: Transaction, id: MessageId, clearTimers: Bool = false) {
++    transaction.updateMessage(id, update: { message in
++        guard !message.rgIsRevoked || clearTimers else { return .skip }
++        let attributes = rgRevokedMessageAttributes(message: message, clearTimers: clearTimers, date: Int32(clamping: Int64(Date().timeIntervalSince1970)))
++        return .update(StoreMessage(id: message.id, customStableId: nil, globallyUniqueId: message.globallyUniqueId, groupingKey: message.groupingKey, threadId: message.threadId, timestamp: message.timestamp, flags: StoreMessageFlags(message.flags), tags: message.tags, globalTags: message.globalTags, localTags: message.localTags, forwardInfo: message.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: message.author?.id, text: message.text, attributes: attributes, media: message.media))
++    })
++}
++
++func rgIgnoreMessageExpiry(transaction: Transaction, id: MessageId, tag: UInt16) {
++    transaction.updateMessage(id, update: { message in
++        var changed = false
++        let attributes: [MessageAttribute] = message.attributes.map { attribute in
++            if tag == 0, let timeout = attribute as? AutoremoveTimeoutMessageAttribute, !timeout.rgCountdownPaused {
++                changed = true
++                return AutoremoveTimeoutMessageAttribute(timeout: timeout.timeout, countdownBeginTime: timeout.countdownBeginTime, rgCountdownPaused: true)
++            }
++            if tag == 1, let timeout = attribute as? AutoclearTimeoutMessageAttribute, !timeout.rgCountdownPaused {
++                changed = true
++                return AutoclearTimeoutMessageAttribute(timeout: timeout.timeout, countdownBeginTime: timeout.countdownBeginTime, rgCountdownPaused: true)
++            }
++            return attribute
++        }
++        guard changed else { return .skip }
++        return .update(StoreMessage(id: message.id, customStableId: nil, globallyUniqueId: message.globallyUniqueId, groupingKey: message.groupingKey, threadId: message.threadId, timestamp: message.timestamp, flags: StoreMessageFlags(message.flags), tags: message.tags, globalTags: message.globalTags, localTags: message.localTags, forwardInfo: message.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: message.author?.id, text: message.text, attributes: attributes, media: message.media))
++    })
++}
++#endif
+diff --git a/submodules/TelegramCore/Sources/State/RegramRecentStickerPolicy.swift b/submodules/TelegramCore/Sources/State/RegramRecentStickerPolicy.swift
+new file mode 100644
+index 0000000000..023453d92a
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/State/RegramRecentStickerPolicy.swift
+@@ -0,0 +1,13 @@
++import Postbox
++#if os(macOS)
++import RegramCore
++#endif
++
++func rgRecentStickerLimit(transaction: Transaction) -> Int {
++    #if os(macOS)
++    guard let state = transaction.getState() as? AuthorizedAccountState else { return 20 }
++    return RGMediaPolicy.recentStickerLimit(settings: RegramPreferences.shared.settings(accountId: state.peerId.toInt64()))
++    #else
++    return 20
++    #endif
++}
 diff --git a/submodules/TelegramCore/Sources/State/ResetState.swift b/submodules/TelegramCore/Sources/State/ResetState.swift
-index bfee4c32fc..12d0d34590 100644
+index bfee4c32fc..0400d69575 100644
 --- a/submodules/TelegramCore/Sources/State/ResetState.swift
 +++ b/submodules/TelegramCore/Sources/State/ResetState.swift
 @@ -139,8 +139,6 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
@@ -2751,7 +4168,7 @@ index bfee4c32fc..12d0d34590 100644
              var ghostTail: [MessageId] = []
              var keptAboveTop = Set<PeerId>()
              var keptRegularIds: [MessageId] = []
-@@ -330,12 +315,11 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
+@@ -330,12 +315,24 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                      ghostTail.append(id)
                  }
              }
@@ -2762,14 +4179,27 @@ index bfee4c32fc..12d0d34590 100644
 -            // 2026-11-21: the minors fixed; `testAnAccountResetPastTheAnswerConfirmsTheMessagesKeptAboveATop`,
 -            // `testAnAccountResetPastTheAnswerKeepsAConfirmedMessageAboveATop`).
 +            #if os(macOS)
++            var retainedGhostTail: [MessageId] = []
 +            ghostTail.removeAll { id in
-+                transaction.getMessage(id)?.rgIsRevoked == true
++                if transaction.getMessage(id)?.rgIsRevoked == true {
++                    return true
++                }
++                if (id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup),
++                   rgShouldRetainRevokedMessage(accountId: accountPeerId.toInt64(), transaction: transaction, id: id) {
++                    retainedGhostTail.append(id)
++                    return true
++                }
++                return false
++            }
++            for id in retainedGhostTail {
++                keptAboveTop.insert(id.peerId)
++                keptRegularIds.append(id)
 +            }
 +            #endif
              if !keptRegularIds.isEmpty {
                  var versions: [MessageId: UInt32] = [:]
                  for id in keptRegularIds {
-@@ -472,11 +456,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
+@@ -472,11 +469,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
              }
              transaction.addChatListHole(groupId: .group(1), hole: ChatListHole(index: MessageIndex(id: MessageId(peerId: PeerId(namespace: Namespaces.Peer.Empty, id: PeerId.Id._internalFromInt64Value(0)), namespace: Namespaces.Message.Cloud, id: 1), timestamp: Int32.max - 1)))
              
@@ -2782,7 +4212,7 @@ index bfee4c32fc..12d0d34590 100644
                  if let peer = transaction.getPeer(peerId) {
                      let pinningIndex: UInt16? = fetchedChats.pinnedItemIds == nil ? transaction.getPeerChatListIndex(peerId)?.1.pinningIndex : nil
                      transaction.updatePeerChatListInclusion(peerId, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: pinningIndex, minTimestamp: minTimestampForPeerInclusion(peer)))
-@@ -485,7 +465,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
+@@ -485,7 +478,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                  }
              }
              
@@ -2791,7 +4221,7 @@ index bfee4c32fc..12d0d34590 100644
                  if let peer = transaction.getPeer(peerId) {
                      transaction.updatePeerChatListInclusion(peerId, inclusion: .ifHasMessagesOrOneOf(groupId: peerGroupId, pinningIndex: nil, minTimestamp: minTimestampForPeerInclusion(peer)))
                  } else {
-@@ -542,11 +522,12 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
+@@ -542,11 +535,12 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
              // (`testAnAccountResetLeavesAChannelsTopBelowItsAnchorOutOfItsHole`): what lies between them may be owed.
              clearHolesAboveStoredTops(transaction: transaction, peerIds: channelsAtTheAnswer, topMessages: topMessages)
              
@@ -2808,7 +4238,7 @@ index bfee4c32fc..12d0d34590 100644
                  let localPinnedItemIds = localRootPinnedItemIds.filter { item in
                      switch item {
                      case let .peer(peerId):
-@@ -556,9 +537,18 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
+@@ -556,9 +550,18 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                          return true
                      }
                  }
@@ -3422,6 +4852,197 @@ index e66e5a5cfa..fe65e78b8b 100644
          case let .slideshow(items, _):
              var result: [Media] = []
              for item in items {
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGEditHistoryMessageAttribute.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGEditHistoryMessageAttribute.swift
+new file mode 100644
+index 0000000000..1104376d6f
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGEditHistoryMessageAttribute.swift
+@@ -0,0 +1,114 @@
++import Foundation
++import Postbox
++
++public final class RGEditHistoryEntry: PostboxCoding, Equatable {
++    public let text: String
++    public let entities: [MessageTextEntity]
++    public let date: Int32
++    public let image: TelegramMediaImage?
++    public let imageData: Data?
++    public let imageHasSpoiler: Bool
++    public static let maximumImageBytes = 8 * 1024 * 1024
++
++    public init(text: String, entities: [MessageTextEntity], date: Int32, image: TelegramMediaImage? = nil, imageData: Data? = nil, imageHasSpoiler: Bool = false) {
++        self.text = text
++        self.entities = entities
++        self.date = date
++        self.image = image
++        self.imageData = imageData.flatMap { $0.count <= Self.maximumImageBytes ? $0 : nil }
++        self.imageHasSpoiler = imageHasSpoiler
++    }
++
++    public init(decoder: PostboxDecoder) {
++        self.text = decoder.decodeStringForKey("t", orElse: "")
++        self.entities = decoder.decodeObjectArrayWithDecoderForKey("e")
++        self.date = decoder.decodeInt32ForKey("d", orElse: 0)
++        self.image = decoder.decodeObjectForKey("im") as? TelegramMediaImage
++        self.imageData = decoder.decodeDataForKey("ib").flatMap { $0.count <= Self.maximumImageBytes ? $0 : nil }
++        self.imageHasSpoiler = decoder.decodeInt32ForKey("sp", orElse: 0) != 0
++    }
++
++    public func encode(_ encoder: PostboxEncoder) {
++        encoder.encodeString(self.text, forKey: "t")
++        encoder.encodeObjectArray(self.entities, forKey: "e")
++        encoder.encodeInt32(self.date, forKey: "d")
++        if let image { encoder.encodeObject(image, forKey: "im") } else { encoder.encodeNil(forKey: "im") }
++        if let imageData { encoder.encodeData(imageData, forKey: "ib") } else { encoder.encodeNil(forKey: "ib") }
++        encoder.encodeInt32(imageHasSpoiler ? 1 : 0, forKey: "sp")
++    }
++
++    public static func ==(lhs: RGEditHistoryEntry, rhs: RGEditHistoryEntry) -> Bool {
++        return lhs.text == rhs.text && lhs.entities == rhs.entities && lhs.date == rhs.date && lhs.image?.imageId == rhs.image?.imageId && lhs.imageData == rhs.imageData && lhs.imageHasSpoiler == rhs.imageHasSpoiler
++    }
++}
++
++public class RGEditHistoryMessageAttribute: MessageAttribute {
++    public static let maxEntries = 50
++    public static let maximumImageHistoryBytes = 32 * 1024 * 1024
++
++    public let entries: [RGEditHistoryEntry]
++
++    public init(entries: [RGEditHistoryEntry]) {
++        self.entries = Self.normalizedEntries(entries)
++    }
++
++    required public init(decoder: PostboxDecoder) {
++        self.entries = Self.normalizedEntries(decoder.decodeObjectArrayWithDecoderForKey("v"))
++    }
++
++    public func encode(_ encoder: PostboxEncoder) {
++        encoder.encodeObjectArray(self.entries, forKey: "v")
++    }
++
++    private static func normalizedEntries(_ values: [RGEditHistoryEntry]) -> [RGEditHistoryEntry] {
++        var entries = values
++        if entries.count > maxEntries { entries = [entries[0]] + entries.suffix(maxEntries - 1) }
++        var totalBytes = entries.reduce(0) { $0 + ($1.imageData?.count ?? 0) }
++        for index in entries.indices.dropFirst() where totalBytes > maximumImageHistoryBytes {
++            let old = entries[index]
++            guard let data = old.imageData else { continue }
++            totalBytes -= data.count
++            entries[index] = RGEditHistoryEntry(text: old.text, entities: old.entities, date: old.date, image: old.image, imageHasSpoiler: old.imageHasSpoiler)
++        }
++        return entries
++    }
++
++    public func withAppendedEntry(_ entry: RGEditHistoryEntry) -> RGEditHistoryMessageAttribute {
++        var entries = self.entries
++        if entries.last == entry {
++            return self
++        }
++        entries.append(entry)
++        if entries.count > RGEditHistoryMessageAttribute.maxEntries {
++            entries.remove(at: 1)
++        }
++        var totalBytes = entries.reduce(0) { $0 + ($1.imageData?.count ?? 0) }
++        for index in entries.indices.dropFirst() where totalBytes > Self.maximumImageHistoryBytes {
++            let old = entries[index]
++            guard let data = old.imageData else { continue }
++            totalBytes -= data.count
++            entries[index] = RGEditHistoryEntry(text: old.text, entities: old.entities, date: old.date, image: old.image, imageHasSpoiler: old.imageHasSpoiler)
++        }
++        return RGEditHistoryMessageAttribute(entries: entries)
++    }
++
++    public func withImageData(_ data: Data, at index: Int) -> RGEditHistoryMessageAttribute {
++        guard entries.indices.contains(index), data.count <= RGEditHistoryEntry.maximumImageBytes else { return self }
++        var updated = entries
++        let entry = updated.remove(at: index)
++        updated.insert(RGEditHistoryEntry(text: entry.text, entities: entry.entities, date: entry.date, image: entry.image, imageData: data, imageHasSpoiler: entry.imageHasSpoiler), at: index)
++        let last = updated.removeLast()
++        return RGEditHistoryMessageAttribute(entries: updated).withAppendedEntry(last)
++    }
++}
++
++public extension Message {
++    var rgEditHistory: RGEditHistoryMessageAttribute? {
++        for attribute in self.attributes {
++            if let attribute = attribute as? RGEditHistoryMessageAttribute, !attribute.entries.isEmpty {
++                return attribute
++            }
++        }
++        return nil
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGRevokedMessageAttribute.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGRevokedMessageAttribute.swift
+new file mode 100644
+index 0000000000..439c3dba16
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RGRevokedMessageAttribute.swift
+@@ -0,0 +1,44 @@
++import Foundation
++import Postbox
++
++public class RGRevokedMessageAttribute: MessageAttribute {
++    public let date: Int32
++    public let wasSecretMedia: Bool?
++
++    public init(date: Int32, wasSecretMedia: Bool? = false) {
++        self.date = date
++        self.wasSecretMedia = wasSecretMedia
++    }
++
++    required public init(decoder: PostboxDecoder) {
++        self.date = decoder.decodeInt32ForKey("d", orElse: 0)
++        self.wasSecretMedia = decoder.decodeOptionalInt32ForKey("sm").map { $0 != 0 }
++    }
++
++    public func encode(_ encoder: PostboxEncoder) {
++        encoder.encodeInt32(self.date, forKey: "d")
++        if let wasSecretMedia { encoder.encodeInt32(wasSecretMedia ? 1 : 0, forKey: "sm") } else { encoder.encodeNil(forKey: "sm") }
++    }
++}
++
++public extension Message {
++    var rgIsRevoked: Bool {
++        for attribute in self.attributes {
++            if attribute is RGRevokedMessageAttribute {
++                return true
++            }
++        }
++        return false
++    }
++}
++
++public extension EngineMessage {
++    var rgIsRevoked: Bool {
++        for attribute in self.attributes {
++            if attribute is RGRevokedMessageAttribute {
++                return true
++            }
++        }
++        return false
++    }
++}
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_RegramTranslationMessageAttribute.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RegramTranslationMessageAttribute.swift
+new file mode 100644
+index 0000000000..3ca63f4fdc
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_RegramTranslationMessageAttribute.swift
+@@ -0,0 +1,15 @@
++import Postbox
++
++public final class RegramTranslationMessageAttribute: MessageAttribute {
++    public let configuration: String
++    public let quickToLang: String?
++    public init(configuration: String, quickToLang: String? = nil) { self.configuration = configuration; self.quickToLang = quickToLang }
++    public init(decoder: PostboxDecoder) {
++        self.configuration = decoder.decodeStringForKey("c", orElse: "")
++        self.quickToLang = decoder.decodeOptionalStringForKey("q")
++    }
++    public func encode(_ encoder: PostboxEncoder) {
++        encoder.encodeString(configuration, forKey: "c")
++        if let quickToLang { encoder.encodeString(quickToLang, forKey: "q") }
++    }
++}
 diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
 index 9fc2a6caa4..128f6ae616 100644
 --- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
@@ -4587,6 +6208,507 @@ index ef64c4b825..24c1ce30f3 100644
          switch self {
          case let user as TelegramUser:
              return user.flags.contains(.isPremium)
+diff --git a/submodules/TelegramCore/Sources/Utils/RGEditHistory.swift b/submodules/TelegramCore/Sources/Utils/RGEditHistory.swift
+new file mode 100644
+index 0000000000..f27e0c4719
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/Utils/RGEditHistory.swift
+@@ -0,0 +1,133 @@
++#if os(macOS)
++import Foundation
++import Postbox
++import SwiftSignalKit
++import RegramCore
++
++func rgCarryOverLocalMessageAttributes(previousMessage: Message, updatedText: String, updatedAttributes: [MessageAttribute], updatedMedia: [Media], mediaBox: MediaBox, accountId: Int64, cachedPeerData: CachedPeerData?) -> [MessageAttribute] {
++    var attributes = updatedAttributes.filter { !($0 is RGRevokedMessageAttribute || $0 is RGEditHistoryMessageAttribute) }
++    if let revoked = previousMessage.attributes.first(where: { $0 is RGRevokedMessageAttribute }) {
++        attributes.append(revoked)
++    }
++    var editHistory = previousMessage.attributes.first(where: { $0 is RGEditHistoryMessageAttribute }) as? RGEditHistoryMessageAttribute
++    if RegramPreferences.shared.settings(accountId: accountId)["saveEditHistory"].bool, let previousVersion = rgEditHistoryPreviousVersion(previousMessage: previousMessage, updatedText: updatedText, updatedAttributes: updatedAttributes, updatedMedia: updatedMedia, mediaBox: mediaBox, cachedPeerData: cachedPeerData) {
++        editHistory = (editHistory ?? RGEditHistoryMessageAttribute(entries: [])).withAppendedEntry(previousVersion)
++    }
++    if let editHistory {
++        attributes.append(editHistory)
++    }
++    return attributes
++}
++
++private func rgEditHistoryRichPlainText(_ blocks: [InstantPageBlock], depth: Int = 0) -> String {
++    guard depth < 64 else { return "" }
++    func join(_ parts: [String], separator: String = "\n") -> String {
++        parts.filter { !$0.isEmpty }.joined(separator: separator)
++    }
++    return join(blocks.map { block -> String in
++        switch block {
++        case let .title(text), let .subtitle(text), let .header(text), let .subheader(text), let .paragraph(text), let .footer(text), let .kicker(text), let .thinking(text):
++            return text.plainText
++        case let .heading(text, _), let .preformatted(text, _), let .authorDate(text, _):
++            return text.plainText
++        case let .formula(latex):
++            return latex
++        case let .blockQuote(inner, caption, _):
++            return join([rgEditHistoryRichPlainText(inner, depth: depth + 1), caption.plainText])
++        case let .pullQuote(text, caption):
++            return join([text.plainText, caption.plainText])
++        case let .cover(inner):
++            return rgEditHistoryRichPlainText([inner], depth: depth + 1)
++        case let .list(items, _):
++            return join(items.map { item -> String in
++                switch item {
++                case let .text(text, _, _): return text.plainText
++                case let .blocks(inner, _, _): return rgEditHistoryRichPlainText(inner, depth: depth + 1)
++                case .unknown: return ""
++                }
++            })
++        case let .table(title, rows, _, _, _):
++            let rowTexts = rows.map { row in
++                row.cells.compactMap { $0.text?.plainText }.filter { !$0.isEmpty }.joined(separator: "\t")
++            }
++            return join([title.plainText] + rowTexts)
++        case let .details(title, inner, _):
++            return join([title.plainText, rgEditHistoryRichPlainText(inner, depth: depth + 1)])
++        case let .postEmbed(_, _, _, _, _, inner, caption), let .collage(inner, caption), let .slideshow(inner, caption):
++            return join([rgEditHistoryRichPlainText(inner, depth: depth + 1), caption.text.plainText, caption.credit.plainText])
++        case let .image(_, caption, _, _, _), let .video(_, caption, _, _, _), let .audio(_, caption), let .document(_, caption), let .webEmbed(_, _, _, caption, _, _, _), let .map(_, _, _, _, caption):
++            return join([caption.text.plainText, caption.credit.plainText])
++        case let .buttonRow(_, buttons):
++            return join(buttons.map { $0.text.plainText }, separator: " ")
++        case let .relatedArticles(title, articles):
++            let articleTexts = articles.map { join([$0.title ?? "", $0.description ?? ""]) }
++            return join([title.plainText] + articleTexts)
++        default:
++            return ""
++        }
++    })
++}
++
++private func rgEditHistoryDisplayText(text: String, rich: RichTextMessageAttribute?) -> String {
++    guard let rich else { return text }
++    let richText = rgEditHistoryRichPlainText((rich.fullInstantPage ?? rich.instantPage).blocks)
++    if text.isEmpty { return richText }
++    if richText.isEmpty { return text }
++    return text + "\n" + richText
++}
++
++private func rgEditHistoryPreviousVersion(previousMessage: Message, updatedText: String, updatedAttributes: [MessageAttribute], updatedMedia: [Media], mediaBox: MediaBox, cachedPeerData: CachedPeerData?) -> RGEditHistoryEntry? {
++    let previousEntities = previousMessage.textEntitiesAttribute?.entities ?? []
++    let previousEditDate = (previousMessage.attributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute)?.date
++    let previousRich = previousMessage.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute
++    let updatedRich = updatedAttributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute
++    let previousDisplayText = rgEditHistoryDisplayText(text: previousMessage.text, rich: previousRich)
++    let updatedDisplayText = rgEditHistoryDisplayText(text: updatedText, rich: updatedRich)
++    let oldImage = previousMessage.media.compactMap { $0 as? TelegramMediaImage }.first
++        ?? previousRich.flatMap { ($0.fullInstantPage ?? $0.instantPage).allMedia().compactMap { $0 as? TelegramMediaImage }.first }
++    let newImage = updatedMedia.compactMap { $0 as? TelegramMediaImage }.first
++        ?? updatedRich.flatMap { ($0.fullInstantPage ?? $0.instantPage).allMedia().compactMap { $0 as? TelegramMediaImage }.first }
++    let spoilerChanged = previousMessage.attributes.contains { $0 is MediaSpoilerMessageAttribute } != updatedAttributes.contains { $0 is MediaSpoilerMessageAttribute }
++    let imageChanged = oldImage?.imageId != newImage?.imageId || (oldImage != nil && spoilerChanged)
++    if previousDisplayText == updatedDisplayText && !imageChanged {
++        let updatedEntities = (updatedAttributes.first(where: { $0 is TextEntitiesMessageAttribute }) as? TextEntitiesMessageAttribute)?.entities ?? []
++        let updatedEditDate = (updatedAttributes.first(where: { $0 is EditedMessageAttribute }) as? EditedMessageAttribute)?.date
++        let richChanged = (previousRich == nil) != (updatedRich == nil)
++            || previousRich?.instantPage.blocks != updatedRich?.instantPage.blocks
++            || previousRich?.fullInstantPage?.blocks != updatedRich?.fullInstantPage?.blocks
++        guard (previousEntities != updatedEntities || richChanged), let updatedEditDate, updatedEditDate > (previousEditDate ?? 0) else {
++            return nil
++        }
++    }
++    let privateCopyProtected = (cachedPeerData as? CachedUserData).map { $0.flags.contains(.copyProtectionEnabled) || $0.flags.contains(.myCopyProtectionEnabled) } ?? false
++    let retainImage = previousMessage.id.peerId.namespace != Namespaces.Peer.SecretChat && !previousMessage.containsSecretMedia && !previousMessage.isCopyProtected() && !privateCopyProtected
++    let image = retainImage ? oldImage : nil
++    return RGEditHistoryEntry(text: previousDisplayText, entities: previousRich == nil ? previousEntities : [], date: previousEditDate ?? previousMessage.timestamp, image: image, imageData: image.flatMap { rgEditHistoryCachedImageData(image: $0, mediaBox: mediaBox) }, imageHasSpoiler: previousMessage.attributes.contains { $0 is MediaSpoilerMessageAttribute })
++}
++
++public func rgEditHistoryCachedImageData(image: TelegramMediaImage, mediaBox: MediaBox) -> Data? {
++    let representations = image.representations.sorted { Int64($0.dimensions.width) * Int64($0.dimensions.height) > Int64($1.dimensions.width) * Int64($1.dimensions.height) }
++    for representation in representations {
++        guard let path = mediaBox.completedResourceStoragePath(representation.resource),
++              let reader = MediaBoxContent.reader(path: path),
++              reader.contentSize > 0, reader.contentSize <= Int64(RGEditHistoryEntry.maximumImageBytes),
++              let data = reader.readAll(), !data.isEmpty else { continue }
++        return data
++    }
++    return nil
++}
++
++public func rgSaveEditHistoryImageData(postbox: Postbox, messageId: MessageId, versionIndex: Int, expectedImageId: MediaId, data: Data) -> Signal<Never, NoError> {
++    return postbox.transaction { transaction in
++        let privateCopyProtected = (transaction.getPeerCachedData(peerId: messageId.peerId) as? CachedUserData).map { $0.flags.contains(.copyProtectionEnabled) || $0.flags.contains(.myCopyProtectionEnabled) } ?? false
++        guard !privateCopyProtected else { return }
++        transaction.updateMessage(messageId, update: { message in
++            guard message.id.peerId.namespace != Namespaces.Peer.SecretChat, !message.containsSecretMedia, !message.isCopyProtected(),
++                  !message.media.contains(where: { $0 is TelegramMediaPaidContent }),
++                  let history = message.rgEditHistory, history.entries.indices.contains(versionIndex), history.entries[versionIndex].image?.imageId == expectedImageId else { return .skip }
++            let attributes: [MessageAttribute] = message.attributes.map { $0 is RGEditHistoryMessageAttribute ? history.withImageData(data, at: versionIndex) : $0 }
++            return .update(StoreMessage(id: message.id, customStableId: nil, globallyUniqueId: message.globallyUniqueId, groupingKey: message.groupingKey, threadId: message.threadId, timestamp: message.timestamp, flags: StoreMessageFlags(message.flags), tags: message.tags, globalTags: message.globalTags, localTags: message.localTags, forwardInfo: message.forwardInfo.flatMap(StoreMessageForwardInfo.init), authorId: message.author?.id, text: message.text, attributes: attributes, media: message.media))
++        })
++    } |> ignoreValues
++}
++#endif
+diff --git a/submodules/TelegramCore/Sources/Utils/RGLocalPinnedChats.swift b/submodules/TelegramCore/Sources/Utils/RGLocalPinnedChats.swift
+new file mode 100644
+index 0000000000..6e1e882dc9
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/Utils/RGLocalPinnedChats.swift
+@@ -0,0 +1,181 @@
++import Foundation
++import Postbox
++
++
++func rgIsCloudPinnedItem(_ itemId: PinnedItemId) -> Bool {
++    switch itemId {
++    case let .peer(peerId):
++        return peerId.namespace != Namespaces.Peer.SecretChat
++    }
++}
++
++func rgServerPinnedChatLimit(transaction: Transaction, accountPeerId: PeerId, groupId: PeerGroupId) -> Int {
++    var isPremium = false
++    if let user = transaction.getPeer(accountPeerId) as? TelegramUser {
++        isPremium = user.flags.contains(.isPremium)
++    }
++    let appConfiguration = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue
++    let limits = UserLimitsConfiguration(appConfiguration: appConfiguration, isPremium: isPremium)
++    if case .root = groupId {
++        return Int(limits.maxPinnedChatCount)
++    } else {
++        return Int(limits.maxArchivedPinnedChatCount)
++    }
++}
++
++func rgSplitPinnedItemIds(_ itemIds: [PinnedItemId], limit: Int) -> (server: [PinnedItemId], overflow: [PinnedItemId]) {
++    var server: [PinnedItemId] = []
++    var overflow: [PinnedItemId] = []
++    var cloudCount = 0
++    for itemId in itemIds {
++        if !rgIsCloudPinnedItem(itemId) {
++            server.append(itemId)
++        } else if cloudCount < limit {
++            server.append(itemId)
++            cloudCount += 1
++        } else {
++            overflow.append(itemId)
++        }
++    }
++    return (server, overflow)
++}
++
++func rgMergeLocalPinnedItemIds(_ order: [PinnedItemId], previousOrder: [PinnedItemId], keep: Set<PinnedItemId>) -> [PinnedItemId] {
++    if keep.isEmpty {
++        return order
++    }
++    var result = order
++    var insertionIndex = 0
++    for itemId in previousOrder {
++        if let index = result.firstIndex(of: itemId) {
++            insertionIndex = index + 1
++        } else if keep.contains(itemId) {
++            result.insert(itemId, at: insertionIndex)
++            insertionIndex += 1
++        }
++    }
++    return result
++}
++
++private struct RGLocalPinnedChatsState: Codable {
++    let peerIds: [Int64]
++}
++
++private func rgLocalPinnedChatsKey(accountPeerId: PeerId, groupId: PeerGroupId) -> ValueBoxKey {
++    return ValueBoxKey("regram.localOverflowPinned.\(accountPeerId.toInt64()).\(groupId.rawValue)")
++}
++
++private func rgLocalOverflowPinnedOrder(transaction: Transaction, accountPeerId: PeerId, groupId: PeerGroupId) -> [PinnedItemId] {
++    let key = rgLocalPinnedChatsKey(accountPeerId: accountPeerId, groupId: groupId)
++    if let state = transaction.getPreferencesEntry(key: key)?.get(RGLocalPinnedChatsState.self) {
++        return state.peerIds.map { .peer(PeerId($0)) }
++    }
++    let order = transaction.getPinnedItemIds(groupId: groupId)
++    let limit = rgServerPinnedChatLimit(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId)
++    let derived = rgSplitPinnedItemIds(order, limit: limit).overflow
++    var seen = Set<PinnedItemId>()
++    let imported = derived.filter { seen.insert($0).inserted }
++    if !imported.isEmpty {
++        rgSetLocalOverflowPinnedItemIds(transaction: transaction, imported, accountPeerId: accountPeerId, groupId: groupId)
++    }
++    return imported
++}
++
++func rgLocalOverflowPinnedItemIds(transaction: Transaction, accountPeerId: PeerId, groupId: PeerGroupId) -> Set<PinnedItemId> {
++    return Set(rgLocalOverflowPinnedOrder(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId))
++}
++
++func rgSetLocalOverflowPinnedItemIds(transaction: Transaction, _ itemIds: [PinnedItemId], accountPeerId: PeerId, groupId: PeerGroupId) {
++    var seen = Set<PinnedItemId>()
++    let peerIds = itemIds.filter { rgIsCloudPinnedItem($0) && seen.insert($0).inserted }.map { itemId -> Int64 in
++        switch itemId {
++        case let .peer(peerId):
++            return peerId.toInt64()
++        }
++    }
++    let key = rgLocalPinnedChatsKey(accountPeerId: accountPeerId, groupId: groupId)
++    transaction.updatePreferencesEntry(key: key, { _ in PreferencesEntry(RGLocalPinnedChatsState(peerIds: peerIds)) })
++}
++
++func rgPrepareLocalPinnedChatsForStateReset(transaction: Transaction, accountPeerId: PeerId) {
++    for groupId: PeerGroupId in [.root, .group(1)] {
++        let order = transaction.getPinnedItemIds(groupId: groupId)
++        let limit = rgServerPinnedChatLimit(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId)
++        var keep = rgLocalOverflowPinnedItemIds(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId)
++        keep.formUnion(rgSplitPinnedItemIds(order, limit: limit).overflow)
++        let stored = rgLocalOverflowPinnedOrder(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId)
++        let preserved = order.filter { keep.contains($0) } + stored.filter { itemId in
++            guard !order.contains(itemId) else { return false }
++            if case let .peer(peerId) = itemId {
++                return transaction.getPeerChatListInclusion(peerId).groupId == groupId
++            }
++            return false
++        }
++        rgSetLocalOverflowPinnedItemIds(transaction: transaction, preserved, accountPeerId: accountPeerId, groupId: groupId)
++    }
++}
++
++func rgRemoveLocalOverflowPinnedItem(transaction: Transaction, itemId: PinnedItemId, accountPeerId: PeerId, groupId: PeerGroupId) {
++    let existing = rgLocalOverflowPinnedOrder(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId)
++    let filtered = existing.filter { $0 != itemId }
++    if filtered.count != existing.count {
++        rgSetLocalOverflowPinnedItemIds(transaction: transaction, filtered, accountPeerId: accountPeerId, groupId: groupId)
++    }
++}
++
++func rgSetServerPinnedItemIds(transaction: Transaction, accountPeerId: PeerId, groupId: PeerGroupId, itemIds readServer: [PinnedItemId], local: [PinnedItemId]? = nil, since mark: Int64? = nil, restoringState: Bool = false) {
++    var server = readServer
++    if let mark, let written = transaction.pinnedItemsServerWrite(groupId: groupId, since: mark) {
++        server = written
++    }
++    let previousOrder = local ?? transaction.getPinnedItemIds(groupId: groupId)
++    let logPeerId = PeerId(namespace: PeerId.Namespace._internalFromInt32Value(0), id: PeerId.Id._internalFromInt64Value(Int64(groupId.rawValue)))
++    var queued: (index: Int32, base: [PinnedItemId])?
++    transaction.operationLogEnumerateEntries(peerId: logPeerId, tag: OperationLogTags.SynchronizePinnedChats, { entry in
++        if let operation = entry.contents as? SynchronizePinnedChatsOperation {
++            queued = (entry.tagLocalIndex, operation.previousItemIds)
++        }
++        return true
++    })
++    let serverBase: [PinnedItemId]
++    if let queued {
++        let limit = rgServerPinnedChatLimit(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId)
++        let baseServer = rgSplitPinnedItemIds(queued.base, limit: limit).server
++        let localServer = rgSplitPinnedItemIds(previousOrder, limit: limit).server
++        serverBase = mergedPinnedItemIds(base: baseServer, local: localServer, server: server)
++        transaction.operationLogUpdateEntry(peerId: logPeerId, tag: OperationLogTags.SynchronizePinnedChats, tagLocalIndex: queued.index, { entry in
++            guard entry != nil else {
++                return PeerOperationLogEntryUpdate(mergedIndex: .none, contents: .none)
++            }
++            return PeerOperationLogEntryUpdate(mergedIndex: .none, contents: .update(SynchronizePinnedChatsOperation(previousItemIds: server)))
++        })
++    } else {
++        serverBase = server
++    }
++    let placement = RegramChatListPlacement.read(transaction)
++    let overflow = rgLocalOverflowPinnedOrder(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId).filter { itemId in
++        switch itemId {
++        case let .peer(peerId):
++            guard transaction.getPeer(peerId) != nil, !shouldExcludePeerFromChatList(transaction: transaction, peerId: peerId) else { return false }
++            let currentGroup = transaction.getPeerChatListInclusion(peerId).groupId
++            if let protectedGroup = placement.protectedGroup(peerId: peerId, currentGroup: currentGroup), protectedGroup != groupId {
++                return false
++            }
++            return currentGroup == groupId || (restoringState && currentGroup == nil)
++        }
++    }
++    let overflowSet = Set(overflow)
++    var keep = overflowSet
++    if !previousOrder.contains(where: { serverBase.contains($0) }) {
++        keep.removeAll()
++    }
++    keep.formUnion(previousOrder.filter { !rgIsCloudPinnedItem($0) })
++    var merged = rgMergeLocalPinnedItemIds(serverBase, previousOrder: previousOrder, keep: keep)
++    merged.append(contentsOf: overflow.filter { !merged.contains($0) })
++    if local != nil || merged != transaction.getPinnedItemIds(groupId: groupId) {
++        transaction.setPinnedItemIds(groupId: groupId, itemIds: merged)
++    }
++    let limit = rgServerPinnedChatLimit(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId)
++    let updatedOverflow = queued != nil ? rgSplitPinnedItemIds(merged, limit: limit).overflow : merged.filter { overflowSet.contains($0) && !serverBase.contains($0) }
++    rgSetLocalOverflowPinnedItemIds(transaction: transaction, updatedOverflow, accountPeerId: accountPeerId, groupId: groupId)
++}
+diff --git a/submodules/TelegramCore/Sources/Utils/RegramLocalPremium.swift b/submodules/TelegramCore/Sources/Utils/RegramLocalPremium.swift
+new file mode 100644
+index 0000000000..15b366dab8
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/Utils/RegramLocalPremium.swift
+@@ -0,0 +1,48 @@
++#if os(macOS)
++import Foundation
++import Postbox
++import SwiftSignalKit
++import RegramCore
++
++private let regramLocalPremiumAccounts = Atomic<Set<PeerId>>(value: [])
++
++public func rgRegisterLocalPremiumAccountPeerId(_ peerId: PeerId) {
++    _ = regramLocalPremiumAccounts.modify { $0.union([peerId]) }
++}
++
++public func rgUnregisterLocalPremiumAccountPeerId(_ peerId: PeerId) {
++    _ = regramLocalPremiumAccounts.modify { $0.subtracting([peerId]) }
++}
++
++public func rgIsLocalPremiumPeerId(_ peerId: PeerId) -> Bool {
++    guard regramLocalPremiumAccounts.with({ $0.contains(peerId) }) else { return false }
++    return RegramPreferences.shared.settings(accountId: peerId.toInt64())["localPremium"].bool
++}
++
++public func rgStoreLocalPremiumEmojiStatus(peerId: PeerId, status: PeerEmojiStatus?) {
++    guard rgIsLocalPremiumPeerId(peerId) else { return }
++    RegramPreferences.shared.update(accountId: peerId.toInt64()) { settings in
++        var values: [String: String]
++        if case let .dictionary(existing) = settings["localPremiumEmojiStatus"] {
++            values = existing
++        } else {
++            values = [:]
++        }
++        if let status, let data = try? JSONEncoder().encode(status), let encoded = String(data: data, encoding: .utf8) {
++            values[String(peerId.toInt64())] = encoded
++        } else {
++            values.removeValue(forKey: String(peerId.toInt64()))
++        }
++        settings["localPremiumEmojiStatus"] = .dictionary(values)
++    }
++}
++
++public func rgLocalPremiumEmojiStatus(peerId: PeerId) -> PeerEmojiStatus? {
++    guard rgIsLocalPremiumPeerId(peerId),
++          case let .dictionary(values) = RegramPreferences.shared.settings(accountId: peerId.toInt64())["localPremiumEmojiStatus"],
++          let encoded = values[String(peerId.toInt64())], encoded.utf8.count <= 16_384,
++          let data = encoded.data(using: .utf8), let status = try? JSONDecoder().decode(PeerEmojiStatus.self, from: data),
++          status.expirationDate == nil || Int64(status.expirationDate!) > Int64(Date().timeIntervalSince1970) else { return nil }
++    return status
++}
++#endif
+diff --git a/submodules/TelegramCore/Tests/RegramPortTests.swift b/submodules/TelegramCore/Tests/RegramPortTests.swift
+new file mode 100644
+index 0000000000..bbd3e9f625
+--- /dev/null
++++ b/submodules/TelegramCore/Tests/RegramPortTests.swift
+@@ -0,0 +1,115 @@
++import XCTest
++import Postbox
++@testable import TelegramCore
++
++final class RegramPortTests: XCTestCase {
++    private func retainedMessage(attributes: [MessageAttribute], media: [Media] = []) -> Message {
++        Message(stableId: 1, stableVersion: 0, id: MessageId(peerId: PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(10)), namespace: Namespaces.Message.Cloud, id: 1), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 1, flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: "retained caption", attributes: attributes, media: media, peers: SimpleDictionary(), associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
++    }
++
++    func testQuickTranslationDisplayAndOriginalOverrideRoundTrip() {
++        for language in ["de", ""] {
++            let encoder = PostboxEncoder()
++            RegramTranslationMessageAttribute(configuration: "fixture", quickToLang: language).encode(encoder)
++            let decoded = RegramTranslationMessageAttribute(decoder: PostboxDecoder(buffer: MemoryBuffer(data: encoder.makeData())))
++            XCTAssertEqual(decoded.configuration, "fixture")
++            XCTAssertEqual(decoded.quickToLang, language)
++        }
++    }
++
++    private func pin(_ id: Int64) -> PinnedItemId {
++        .peer(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(id)))
++    }
++
++    func testOverflowPinsSurviveServerReorder() {
++        let previous = (1...7).map { pin(Int64($0)) }
++        let split = rgSplitPinnedItemIds(previous, limit: 5)
++        XCTAssertEqual(split.server, Array(previous.prefix(5)))
++        XCTAssertEqual(split.overflow, [pin(6), pin(7)])
++        let reordered = [pin(3), pin(1), pin(2), pin(4), pin(5)]
++        XCTAssertEqual(rgMergeLocalPinnedItemIds(reordered, previousOrder: previous, keep: Set(split.overflow)), reordered + split.overflow)
++    }
++
++    func testEditHistoryRetainsOriginalAndBoundsVersions() {
++        var history = RGEditHistoryMessageAttribute(entries: [])
++        for index in 0..<70 { history = history.withAppendedEntry(RGEditHistoryEntry(text: "version \(index)", entities: [], date: Int32(index))) }
++        XCTAssertEqual(history.entries.count, 50)
++        XCTAssertEqual(history.entries.first?.text, "version 0")
++        XCTAssertEqual(history.entries.last?.text, "version 69")
++    }
++
++    func testDecodedEditHistoryBoundsImagesAndKeepsOriginalAndNewestVersions() {
++        let image = Data(repeating: 7, count: RGEditHistoryEntry.maximumImageBytes)
++        let entries = (0..<60).map { index in
++            RGEditHistoryEntry(text: "version \(index)", entities: [], date: Int32(index), imageData: index == 0 || index >= 55 ? image : nil)
++        }
++        let encoder = PostboxEncoder()
++        encoder.encodeObjectArray(entries, forKey: "v")
++        let decoded = RGEditHistoryMessageAttribute(decoder: PostboxDecoder(buffer: MemoryBuffer(data: encoder.makeData())))
++        XCTAssertEqual(decoded.entries.count, 50)
++        XCTAssertEqual(decoded.entries.first?.text, "version 0")
++        XCTAssertEqual(decoded.entries.last?.text, "version 59")
++        XCTAssertNotNil(decoded.entries.first?.imageData)
++        XCTAssertNotNil(decoded.entries.last?.imageData)
++        XCTAssertLessThanOrEqual(decoded.entries.reduce(0) { $0 + ($1.imageData?.count ?? 0) }, RGEditHistoryMessageAttribute.maximumImageHistoryBytes)
++        XCTAssertNil(RGEditHistoryEntry(text: "oversized", entities: [], date: 1, imageData: Data(repeating: 1, count: RGEditHistoryEntry.maximumImageBytes + 1)).imageData)
++    }
++
++    func testEditHistoryClearImagesPreservesTextEntitiesAndVersions() {
++        let entity = MessageTextEntity(range: 0..<4, type: .Bold)
++        let history = RGEditHistoryMessageAttribute(entries: [RGEditHistoryEntry(text: "text", entities: [entity], date: 1, imageData: Data([1, 2, 3])), RGEditHistoryEntry(text: "edited", entities: [], date: 2)])
++        let cleared = RGEditHistoryMessageAttribute(entries: history.entries.map { RGEditHistoryEntry(text: $0.text, entities: $0.entities, date: $0.date, image: $0.image, imageHasSpoiler: $0.imageHasSpoiler) })
++        XCTAssertEqual(cleared.entries.map(\.text), history.entries.map(\.text))
++        XCTAssertEqual(cleared.entries.map(\.date), history.entries.map(\.date))
++        XCTAssertEqual(cleared.entries.first?.entities, [entity])
++        XCTAssertTrue(cleared.entries.allSatisfy { $0.imageData == nil })
++    }
++
++    func testExternalTranscriptionCannotBeReplacedByUnsolicitedServerUpdate() {
++        let external = AudioTranscriptionMessageAttribute(id: 0, text: "local result", isPending: false, didRate: true, error: nil, source: .external)
++        let server = AudioTranscriptionMessageAttribute(id: 50, text: "server result", isPending: false, didRate: false, error: nil)
++        XCTAssertEqual(server.merge(withPrevious: external), external)
++        XCTAssertFalse(external.canRate)
++    }
++
++    func testRevocationMarkerRoundTrip() {
++        let encoder = PostboxEncoder()
++        RGRevokedMessageAttribute(date: 1234).encode(encoder)
++        let decoded = RGRevokedMessageAttribute(decoder: PostboxDecoder(buffer: MemoryBuffer(data: encoder.makeData())))
++        XCTAssertEqual(decoded.date, 1234)
++    }
++
++    func testRetainedViewOnceProvenanceSurvivesTimerRemovalAndSerialization() {
++        let image = TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.CloudImage, id: 1), representations: [], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
++        let original = retainedMessage(attributes: [AutoclearTimeoutMessageAttribute(timeout: viewOnceTimeout, countdownBeginTime: 1)], media: [image])
++        XCTAssertTrue(original.containsSecretMedia)
++        let attributes = rgRevokedMessageAttributes(message: original, clearTimers: true, date: 2)
++        XCTAssertFalse(attributes.contains { $0 is AutoclearTimeoutMessageAttribute || $0 is AutoremoveTimeoutMessageAttribute })
++        let marker = attributes.compactMap { $0 as? RGRevokedMessageAttribute }.first!
++        XCTAssertEqual(marker.wasSecretMedia, true)
++        let encoder = PostboxEncoder()
++        marker.encode(encoder)
++        let decoded = RGRevokedMessageAttribute(decoder: PostboxDecoder(buffer: MemoryBuffer(data: encoder.makeData())))
++        let retained = retainedMessage(attributes: [decoded], media: [image])
++        XCTAssertTrue(retained.containsSecretMedia)
++        XCTAssertEqual(retained.text, original.text)
++        XCTAssertEqual((retained.media.first as? TelegramMediaImage)?.imageId, image.imageId)
++        let repeated = rgRevokedMessageAttributes(message: retained, clearTimers: true, date: 3).compactMap { $0 as? RGRevokedMessageAttribute }.first
++        XCTAssertEqual(repeated?.date, 2)
++        XCTAssertEqual(repeated?.wasSecretMedia, true)
++    }
++
++    func testLegacyRevocationProvenanceFailsClosedWithoutGuessing() {
++        let encoder = PostboxEncoder()
++        encoder.encodeInt32(1, forKey: "d")
++        let legacy = RGRevokedMessageAttribute(decoder: PostboxDecoder(buffer: MemoryBuffer(data: encoder.makeData())))
++        XCTAssertNil(legacy.wasSecretMedia)
++        let retained = retainedMessage(attributes: [legacy])
++        XCTAssertTrue(retained.containsSecretMedia)
++        let repeated = rgRevokedMessageAttributes(message: retained, clearTimers: true, date: 3).compactMap { $0 as? RGRevokedMessageAttribute }.first
++        XCTAssertNil(repeated?.wasSecretMedia)
++        let ordinary = retainedMessage(attributes: [])
++        let ordinaryRetained = retainedMessage(attributes: rgRevokedMessageAttributes(message: ordinary, clearTimers: false, date: 4))
++        XCTAssertFalse(ordinaryRetained.containsSecretMedia)
++    }
++}
 diff --git a/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift b/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift
 index d9cc47c895..a917d63ad8 100644
 --- a/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift

@@ -116,14 +116,14 @@ func regramSaveStoryMedia(context: any AccountContextProtocol, file: TelegramMed
                         alert(for: context.window, info: L.unscoped.unknownError)
                         return
                     }
-                    let source = URL(fileURLWithPath: data.path).resolvingSymlinksInPath()
+                    let sourcePath = data.storagePath
                     DispatchQueue.global(qos: .userInitiated).async {
                         let manager = FileManager.default
                         do {
                             let replacementDir = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
                             defer { try? manager.removeItem(at: replacementDir) }
                             let temporary = replacementDir.appendingPathComponent(destination.lastPathComponent)
-                            try manager.copyItem(at: source, to: temporary)
+                            try MediaBoxContent.copyItem(atPath: sourcePath, toPath: temporary.path)
                             if (try? manager.attributesOfItem(atPath: destination.path)) != nil {
                                 _ = try manager.replaceItemAt(destination, withItemAt: temporary)
                             } else {

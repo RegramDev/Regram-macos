@@ -44,6 +44,7 @@ public class MGalleryVideoItem: MGalleryItem {
         guard let quality = preference.selectedQuality(available: state.available) else { return }
         appliedRegramQuality = true
         controller.mediaPlayer.setVideoQuality(.quality(quality))
+        controller.genericView.refreshOptions()
         regramQualityDisposable.set(nil)
     }
 
@@ -118,6 +119,9 @@ public class MGalleryVideoItem: MGalleryItem {
                 for item in viewer.pager.items where item !== self {
                     item.releaseResources()
                 }
+                self.isAppeared = false
+                self.regramQualityDisposable.set(nil)
+                self.updateMagnifyDisposable.set(nil)
                 closeGalleryViewer(false)
                 showPipVideo(control: control, viewer: viewer, item: self, origin: origin, delegate: viewer.delegate, contentInteractions: viewer.contentInteractions, type: viewer.type)
             } else if !enter {
@@ -138,6 +142,7 @@ public class MGalleryVideoItem: MGalleryItem {
         
     }
     private var isPausedGlobalPlayer: Bool = false
+    private var isAppeared: Bool = false
     private let updateMagnifyDisposable = MetaDisposable()
     private let rotateDisposable = MetaDisposable()
     
@@ -153,11 +158,14 @@ public class MGalleryVideoItem: MGalleryItem {
     private func restorePlayerIfNeeded() {
         playbackRetention.cancelPendingRelease()
         if let timestamp = playbackRetention.restore() {
+            appliedRegramQuality = false
             controller.restorePlayer(resumeAt: timestamp)
         }
     }
 
     public override func appear(for view: NSView?) {
+        guard !isAppeared else { return }
+        isAppeared = true
         super.appear(for: view)
         
         pausepip()
@@ -194,14 +202,17 @@ public class MGalleryVideoItem: MGalleryItem {
     }
 
     public override func disappear(for view: NSView?) {
+        guard isAppeared else { return }
+        isAppeared = false
         super.disappear(for: view)
         regramQualityDisposable.set(nil)
         deactivateMediaControls()
         if isPausedGlobalPlayer {
+            isPausedGlobalPlayer = false
             GalleryHooks.shared.resumeGlobalAudio(context)
         }
         if controller.isLoaded() {
-            if controller.style != .pictureInPicture {
+            if !controller.isPictureInPicture && controller.style != .pictureInPicture {
                 controller.pause()
             }
             controller.viewDidDisappear(false)
@@ -335,7 +346,7 @@ public class MGalleryVideoItem: MGalleryItem {
     
     public override func releaseResources() {
         releasePlayerIfDistant()
-        guard hasRequested, controller.style != .pictureInPicture else {
+        guard hasRequested, !controller.isPictureInPicture && controller.style != .pictureInPicture else {
             return
         }
         hasRequested = false

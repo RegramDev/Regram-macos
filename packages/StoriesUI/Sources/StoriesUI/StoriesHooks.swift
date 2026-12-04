@@ -114,6 +114,14 @@ public extension AppAction where Input == Void, Output == BlockedPeersContext {
     static var storiesBlockedPeersContext: Self { .init("stories.blockedPeersContext") }
 }
 
+public extension AppAction where Input == Void, Output == Bool {
+    static var storiesPauseExternalMedia: Self { .init("stories.pauseExternalMedia") }
+}
+
+public extension AppAction where Input == Bool, Output == Void {
+    static var storiesResumeExternalMedia: Self { .init("stories.resumeExternalMedia") }
+}
+
 public enum StoriesAppActions {
     public static func showListStoryObserved(_ context: any AccountContextProtocol, _ listContext: StoryListContext, _ peerId: PeerId, _ initialId: StoryInitialIndex?, analyticsContext: AnalyticsContext) {
         var origin = Analytics.shared.captureContext(engine: context.engine, peerId: peerId, inherited: analyticsContext)

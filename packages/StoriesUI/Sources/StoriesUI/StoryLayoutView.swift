@@ -779,7 +779,7 @@ class StoryVideoView : StoryImageView {
         mediaPlayer?.setVolume(0)
     }
     override func unmute() {
-        mediaPlayer?.setVolume(1)
+        mediaPlayer?.setVolume(FastSettings.volumeStoryRate)
     }
     override func setVolume(_ volume: Float) {
         mediaPlayer?.setVolume(volume)

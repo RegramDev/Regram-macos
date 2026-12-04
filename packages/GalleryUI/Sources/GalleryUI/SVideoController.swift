@@ -965,6 +965,9 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     }
     
     deinit {
+        if isLoaded(), style != .pictureInPicture, !isPictureInPicture {
+            mediaPlayer.pause()
+        }
         statusDisposable.dispose()
         bufferingDisposable.dispose()
         hideOnIdleDisposable.dispose()

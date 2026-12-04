@@ -2404,7 +2404,7 @@ extension ColdStartStrings {
         guard let snapshot = ColdStartStrings.load(from: directory) else {
             return false
         }
-        applyUILocalization(snapshot.localizationSettings)
+        applyRegramUILocalization(snapshot.localizationSettings)
         return true
     }
 

@@ -717,7 +717,7 @@ public struct FilterData : Equatable {
         return self.tabs.firstIndex(of: filter) == 0
     }
     public func withUpdatedFilterId(_ filterId: Int32?) -> FilterData {
-        let filter = self.tabs.first(where: { ChatListUIHooks.shared.chatListFilterId($0) == filterId }) ?? .allChats
+        let filter = self.tabs.first(where: { ChatListUIHooks.shared.chatListFilterId($0) == filterId }) ?? self.tabs.first ?? .allChats
         return FilterData(filter: filter, tabs: self.tabs, sidebar: self.sidebar, showTags: self.showTags, request: self.request, badges: self.badges, requestTimestamp: self.requestTimestamp, isTop: self.isTop)
     }
     public func withUpdatedFilter(_ filter: ChatListFilter?) -> FilterData {
@@ -986,7 +986,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
 
         let regramRestingNearTop = Atomic(value: true)
         let regramLatestPreviews = Atomic<[UIChatListEntryId: [Message]]>(value: [:])
-        let loomRows = ChatListLoomBody(context: context, groupId: groupId, savedMessages: mode.isSavedMessages)
+        let loomRows = ChatListLoomBody(context: context, groupId: groupId, savedMessages: mode.isSavedMessages, queue: transitionQueue)
         let makeLoomItem: (AppearanceWrapperEntry<UIChatListEntry>) -> ChatListRow = { entry in
             makeChatListEntryItem(entry, arguments: arguments, initialSize: initialSize.with { $0 }, groupId: groupId, listMode: mode, regramPreviews: regramLatestPreviews.with { $0 })
         }
@@ -994,6 +994,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         self.makeLoomItem = makeLoomItem
         if let loomRows {
             loomRows.makeItem = makeLoomItem
+            loomRows.regramPreviewMessages = { id in regramLatestPreviews.with { $0[id] } }
             genericView.listOverlay = loomRows.view
             loomRows.screen.loomView?.allowsRevealDirection = { [weak self] direction in
                 guard let self, self.context.layout != .minimisize else { return false }
@@ -1184,12 +1185,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         let regramFilterRevision = Atomic<Int64>(value: 0)
         let regramPreviousEntryIds = Atomic<Set<UIChatListEntryId>>(value: [])
         let regramFilterChanges = regramContentPreferenceChanges(accountId: context.peerId.toInt64()) |> map { _ -> Int64 in regramFilterRevision.modify { $0 &+ 1 } }
-        let regramArchiveGroup: Signal<EngineChatList.GroupItem?, NoError> = combineLatest(regramPreferenceChanges(accountId: context.peerId.toInt64()), filterSignal) |> map { settings, filter in
-            return settings["features.showArchiveInFolders"].bool && !settings["features.hideSavedAndArchivedMessagesInList"].bool && filter.filter != .allChats
-        } |> distinctUntilChanged |> mapToSignal { enabled -> Signal<EngineChatList.GroupItem?, NoError> in
-            guard enabled else { return .single(nil) }
-            return chatListViewForLocation(chatListLocation: .chatList(groupId: .root), location: .Initial(1, nil), filter: .allChats, account: context.account) |> map { $0.list.groupItems.first(where: { $0.id == .archive }) }
-        }
+        let regramArchiveGroup: Signal<EngineChatList.GroupItem?, NoError> = makeRegramArchiveGroupSignal(account: context.account, accountId: context.peerId.toInt64(), filterSignal: filterSignal, hiddenChats: hiddenChats)
         let keywordAppearance = combineLatest(appearanceSignal, regramFilterChanges, regramRemarkChanges(accountId: context.peerId.toInt64()), regramPreviewCoordinator.changes.get()) |> map { appearance, _, _, _ in
             _ = regramRefreshRevision.modify { $0 &+ 1 }
             return appearance
@@ -1613,7 +1609,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                     current = current.withUpdatedTabs(tabs)
                         .withUpdatedSidebar(filters.sidebar)
                         .withUpdatedShowTags(filters.showTags)
-                    if first, let startupId, let startup = tabs.first(where: { ChatListUIHooks.shared.chatListFilterId($0) == (startupId == -1 ? 0 : startupId) }) {
+                    if first, let startupId, let startup = tabs.first(where: { startupId == -1 ? ($0 == .allChats) : (ChatListUIHooks.shared.chatListFilterId($0) == startupId) }) {
                         current = current.withUpdatedFilter(startup)
                     } else if !first, let updated = tabs.first(where: { ChatListUIHooks.shared.chatListFilterId($0) == ChatListUIHooks.shared.chatListFilterId(current.filter) }) {
                         current = current.withUpdatedFilter(updated)
@@ -1791,8 +1787,17 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             ChatListRowLoomMenu.configureMedia(in: &options, for: items, context: self.context)
             options.onShow = { [weak loomRows] in loomRows?.setContextMenuRow(key, visible: true) }
             options.onClose = { [weak loomRows] in loomRows?.setContextMenuRow(key, visible: false) }
-            loomRows.rowMenu.present(items, in: loomView, options: options) { records in
+            let shown = loomRows.rowMenu.present(items, in: loomView, options: options) { records in
                 _ = loomRows.screen.handle("rowMenuItems", [records])
+            }
+            if !shown {
+                let menu = ContextMenu()
+                for item in items {
+                    menu.addItem(item)
+                }
+                menu.onShow = { _ in loomRows.setContextMenuRow(key, visible: true) }
+                menu.onClose = { loomRows.setContextMenuRow(key, visible: false) }
+                AppMenu.show(menu: menu, event: event, for: loomView)
             }
         }))
     }
@@ -1982,7 +1987,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                 self?.handleLoomRevealWheel(event) == true ? .invoked : .rejected
             }, with: self, for: .scrollWheel, priority: .high)
             context.window.add(swipe: { [weak self] direction, _ -> SwipeHandlerResult in
-                guard let self, let window = self.window else { return .failed }
+                guard let self, let window = self.window, self.searchSection == nil, self.navigationController?.controller === self else { return .failed }
                 let swipePolicy = RegramChatListPolicy.swipeAction(settings: RegramPreferences.shared.settings(accountId: self.context.peerId.toInt64()))
                 guard swipePolicy.allowsFolderSwitch, self.mode == .plain, self.filterValue.tabs.count > 1 else { return .failed }
                 let gestureState: SwipeState
@@ -1997,11 +2002,21 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                 case let .swiping(_, controller), let .success(_, controller), let .failed(_, controller): folderContinuation = controller === self
                 case .start: folderContinuation = false
                 }
-                var gestureHit = self.genericView.hitTest(self.genericView.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+                let mouseLocation = window.mouseLocationOutsideOfEventStream
+                let hitView = window.contentView?.hitTest(mouseLocation)
+                var gestureHit = hitView
                 var overFolders = false
                 while let view = gestureHit {
                     if view is ChatListLoomFoldersView { overFolders = true; break }
                     gestureHit = view.superview
+                }
+                if !overFolders && !folderContinuation {
+                    if let hitView, hitView !== self.genericView, !hitView.isDescendant(of: self.genericView) {
+                        return .failed
+                    }
+                    if hitView?.enclosingHorizontalScrollConsumer(atWindowPoint: mouseLocation) != nil {
+                        return .failed
+                    }
                 }
                 guard !swipePolicy.allowsQuickActions || overFolders || folderContinuation else { return .failed }
                 switch gestureState {
@@ -2043,6 +2058,27 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         return loomView.handleRevealScrollWheel(event, at: point)
     }
     
+    private func canHighlightRow(_ item: ChatListRow) -> Bool {
+        if item is AIChatListRowItem, context.bindings.rootNavigation().modalAction != nil {
+            return false
+        }
+        if let item = item as? ChatListRowItem {
+            if let peer = item.peer, let modalAction = context.bindings.rootNavigation().modalAction, !modalAction.isInvokable(for: peer) {
+                return false
+            }
+            if let peer = item.peer, peer.isCommunity {
+                return false
+            }
+            if item.groupId != .root {
+                return false
+            }
+        }
+        if item is ChatListSystemDeprecatedItem || item is SuspiciousAuthRowItem {
+            return false
+        }
+        return true
+    }
+
     private func setHighlightEvents() {
         
         removeHighlightEvents()
@@ -2050,7 +2086,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         if let loomRows, let makeLoomItem {
             let canHighlight: (String) -> Bool = { [weak self, weak loomRows] key in
                 guard let self, let loomRows, let item = loomRows.item(for: key, makeItem: makeLoomItem) else { return false }
-                return self.selectionWillChange(row: -1, item: item, byClick: false)
+                return self.canHighlightRow(item)
             }
             context.window.set(handler: { [weak loomRows] _ -> KeyHandlerResult in
                 loomRows?.moveHighlight(-1, canHighlight: canHighlight)
@@ -2081,22 +2117,8 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     
     private func _openChat(_ index: Int) {
         if let loomRows {
-            let keys = loomRows.order
-            guard !keys.isEmpty else {
-                return
-            }
-            var index = index
-            if loomRows.isChatRow(keys[0]) {
-                if loomRows.isHiddenRow(keys[0]) {
-                    index += 1
-                }
-            } else {
-                index += 1
-                if keys.count > 1, loomRows.isChatRow(keys[1]), loomRows.isHiddenRow(keys[1]) {
-                    index += 1
-                }
-            }
-            if keys.count > index {
+            let keys = loomRows.order.filter { loomRows.isChatRow($0) && !loomRows.isHiddenRow($0) }
+            if keys.indices.contains(index) {
                 let key = keys[index]
                 if !loomRows.consumeShortcutForReveal(on: key) {
                     openLoomRow(key)
@@ -2114,16 +2136,18 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             _openChat(index)
         } else {
             let prefs = chatListFilterPreferences(engine: context.engine) |> deliverOnMainQueue |> take(1)
+            let hideAllChats = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["allChatsHidden"].bool
             
             _ = prefs.start(next: { [weak self] filters in
-                if filters.isEmpty {
+                let list = hideAllChats ? filters.list.filter { $0 != .allChats } : filters.list
+                if filters.isEmpty || list.isEmpty {
                     self?._openChat(index)
-                } else if filters.list.count > index {
-                    if self?.filterValue.filter != filters.list[index] {
-                        Analytics.shared.send(AnalyticsEvents.chatListFolderSelect(folderKind: filters.list[index] == .allChats ? .allChats : .custom, via: .shortcut))
+                } else if list.count > index {
+                    if self?.filterValue.filter != list[index] {
+                        Analytics.shared.send(AnalyticsEvents.chatListFolderSelect(folderKind: list[index] == .allChats ? .allChats : .custom, via: .shortcut))
                     }
                     self?.updateFilter {
-                        $0.withUpdatedFilter(filters.list[index])
+                        $0.withUpdatedFilter(list[index])
                     }
                     self?.scrollup(force: true)
                 } else {
@@ -2142,6 +2166,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         context.window.removeAllHandlers(for: self)
+        context.window.removeAllHandlers(for: self.genericView)
         
         removeRevealStateIfNeeded(nil, includingTracking: true)
         
@@ -2405,4 +2430,23 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         return hitTestView?.enclosingHorizontalScrollConsumer(atWindowPoint: point) == nil
     }
   
+}
+
+private func makeRegramArchiveGroupSignal(account: Account, accountId: Int64, filterSignal: Signal<FilterData, NoError>, hiddenChats: HiddenChatsContext) -> Signal<EngineChatList.GroupItem?, NoError> {
+    let inputs = combineLatest(regramPreferenceChanges(accountId: accountId), filterSignal, hiddenChats.visibility)
+    let state: Signal<(Bool, HiddenChatsVisibility), NoError> = inputs |> map { settings, filter, visibility in
+        let enabled = settings["features.showArchiveInFolders"].bool && !settings["features.hideSavedAndArchivedMessagesInList"].bool && filter.filter != .allChats
+        return (enabled, visibility)
+    }
+    let unique = state |> distinctUntilChanged(isEqual: { $0.0 == $1.0 && $0.1 == $1.1 })
+    return unique |> mapToSignal { enabled, visibility -> Signal<EngineChatList.GroupItem?, NoError> in
+        guard enabled else { return .single(nil) }
+        let archiveState: Signal<HiddenChatsArchiveState, NoError> = hiddenChats.archivedHiddenState(visibility)
+        let filter: ChatListFilter? = visibility.apply(to: .allChats)
+        let view: Signal<ChatListViewUpdate, NoError> = chatListViewForLocation(chatListLocation: .chatList(groupId: .root), location: .Initial(1, nil), filter: filter, account: account)
+        return combineLatest(archiveState, view) |> map { archiveState, view in
+            let list = visibility.apply(to: view.list, archive: archiveState)
+            return list.groupItems.first(where: { $0.id == .archive })
+        }
+    }
 }
