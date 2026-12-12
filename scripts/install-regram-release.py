@@ -50,13 +50,17 @@ def verify_signed_bundle(app):
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
 
 
-def signing_identity(requested):
+def signing_identity(requested, allow_unsigned=False):
+    if allow_unsigned:
+        if requested and requested != "-":
+            raise ValueError("Cannot combine --unsigned with --identity")
+        return "-"
     configured = json.loads(SIGNING_SETTINGS.read_text()) if SIGNING_SETTINGS.exists() else {}
     identity = requested or configured.get("identity", "")
     identities = subprocess.check_output(["security", "find-identity", "-v", "-p", "codesigning"], text=True)
     valid = re.findall(r'\) ([A-F0-9]{40}) "', identities)
     if identity not in valid:
-        raise ValueError("Configure a fixed signing certificate with --identity <SHA-1 fingerprint>; ad-hoc signing is not supported")
+        raise ValueError("Configure a fixed signing certificate with --identity <SHA-1 fingerprint>, or pass --unsigned for ad-hoc signing")
     return identity
 
 
@@ -281,10 +285,11 @@ def build_release(derived, architecture, jobs=4):
 def main():
     parser = argparse.ArgumentParser(description="Build, sign and replace /Applications/Regram.app with Release")
     parser.add_argument("--identity", help="Fixed code-signing certificate SHA-1 fingerprint; saved locally after successful installation")
+    parser.add_argument("--unsigned", "--adhoc", dest="unsigned", action="store_true", help="Use ad-hoc signing without a developer certificate")
     parser.add_argument("--derived-data", type=Path, default=Path("/tmp/RegramMacReleaseDerivedData"))
     parser.add_argument("--skip-build", action="store_true", help="Install an existing Release build")
     arguments = parser.parse_args()
-    identity = signing_identity(arguments.identity)
+    identity = signing_identity(arguments.identity, allow_unsigned=arguments.unsigned)
     derived = arguments.derived_data.expanduser().resolve()
     app = derived / "Build/Products/Release/Regram.app"
     if not arguments.skip_build:
@@ -294,7 +299,8 @@ def main():
     verify_signed_bundle(app)
     stop_running_regram()
     install_application(app)
-    SIGNING_SETTINGS.write_text(json.dumps({"identity": identity}, indent=2) + "\n")
+    if identity != "-":
+        SIGNING_SETTINGS.write_text(json.dumps({"identity": identity}, indent=2) + "\n")
     remove_build_bundles([app, Path("/tmp/RegramMacDerivedData/Build/Products/Debug/Regram.app")])
     print(f"Installed Release: {DESTINATION}; previous and temporary application bundles removed")
 
