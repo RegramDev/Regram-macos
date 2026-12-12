@@ -1066,7 +1066,7 @@ enum GroupInfoEntry<Context: AccountContextProtocol>: PeerInfoEntry {
         case let .groupAboutDescription(_, viewType): return viewType
         case let .groupStickerset(_, _, viewType): return viewType
         case let .preHistory(_, _, viewType): return viewType
-        case let .toggleForum(_, _, _, _, viewType): return viewType
+        case let .toggleForum(_, _, viewType): return viewType
         case let .forumInfo(_, _, viewType): return viewType
         case let .groupManagementInfoLabel(_, _, viewType): return viewType
         case let .members(_, _, viewType): return viewType

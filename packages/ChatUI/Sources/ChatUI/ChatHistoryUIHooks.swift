@@ -216,21 +216,6 @@ public struct ChatHistoryRichTextHooks {
     }
 }
 
-public enum ChatHistoryTranslationSource {
-    case richMessage(MessageId?, InstantPage?)
-    case poll(MessageId?)
-    case message(MessageId?)
-    case selectedText
-    case transcription(MessageId?)
-
-    var messageId: MessageId? {
-        switch self {
-        case let .richMessage(id, _), let .poll(id), let .message(id), let .transcription(id): return id
-        case .selectedText: return nil
-        }
-    }
-}
-
 public struct ChatHistoryUIHooks {
     public let peerInfoLink: (String, PeerId, ChatInitialAction?, Bool, Int32?, @escaping (PeerId, Bool, MessageId?, ChatInitialAction?) -> Void) -> Any
     public let followResolvedNameLink: (String, String, Int32?, Bool, any AccountContextProtocol, ChatInitialAction?, @escaping (PeerId, Bool, MessageId?, ChatInitialAction?) -> Void) -> Any

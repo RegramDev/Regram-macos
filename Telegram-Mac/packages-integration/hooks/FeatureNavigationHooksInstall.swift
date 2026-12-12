@@ -4,6 +4,15 @@ import Localization
 import SelectPeersUI
 import AppAnalytics
 import TelegramContext
+import TelegramCore
+import Postbox
+import SwiftSignalKit
+import TGUIKit
+import InputDataUI
+import CallsUI
+import TelegramCallsCore
+import SettingsUI
+import PeerInfoUI
 import ChatListUI
 import Cocoa
 import TelegramTheme

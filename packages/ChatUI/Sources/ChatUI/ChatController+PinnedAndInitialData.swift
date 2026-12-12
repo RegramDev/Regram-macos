@@ -29,6 +29,7 @@ extension ChatController {
         let topVisibleMessageRange = self.topVisibleMessageRange.get()
         let dismissedPinnedIds = self.dismissedPinnedIds.get()
         let ready = self.ready.get()
+        let queue = self.queue
         let filterAccountId = context.peerId.toInt64()
         let reSieve = RegramAdFilterSession.get(context.account)
         let pinnedAdScope = RegramAdFilterWorkScope(session: reSieve, scope: .pinned(UUID()))

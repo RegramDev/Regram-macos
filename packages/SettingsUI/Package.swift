@@ -17,6 +17,7 @@ let deps: [(String, String)] = [
     ("ApiCredentials", "../ApiCredentials"),
     ("ChatModeTypes", "../ChatModeTypes"),
     ("InputDataUI", "../InputDataUI"),
+    ("FeatureNavigation", "../FeatureNavigation"),
     ("HiddenChatHooks", "../HiddenChatHooks"),
     ("LockdownMode", "../LockdownMode"),
     ("LocalAnimations", "../LocalAnimations"),

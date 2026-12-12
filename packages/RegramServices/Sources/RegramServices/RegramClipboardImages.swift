@@ -36,7 +36,7 @@ public enum RegramClipboardImages {
     }
 
     private static let temporaryDirectoryPrefix = "regram-clipboard-"
-    private static let temporaryLifetime: TimeInterval = 3600
+    public static let temporaryLifetime: TimeInterval = 3600
 
     public static func cleanupStaleTemporaryFiles(olderThan age: TimeInterval = temporaryLifetime) {
         let tempDir = FileManager.default.temporaryDirectory

@@ -6,6 +6,21 @@ import MessageUtils
 import RegramCore
 import RegramServices
 
+public enum ChatHistoryTranslationSource {
+    case richMessage(MessageId?, InstantPage?)
+    case poll(MessageId?)
+    case message(MessageId?)
+    case selectedText
+    case transcription(MessageId?)
+
+    public var messageId: MessageId? {
+        switch self {
+        case let .richMessage(id, _), let .poll(id), let .message(id), let .transcription(id): return id
+        case .selectedText: return nil
+        }
+    }
+}
+
 public func regramSupportsSelectedTranslationProvider(_ message: Message) -> Bool {
     regramSupportsSelectedTranslationProvider(message, cachedData: nil)
 }
@@ -62,7 +77,7 @@ public func regramQuickTranslationLanguage(_ message: Message, settings: RegramA
 
 public func regramPanguInstantPage(_ page: InstantPage) -> InstantPage {
     guard let blocks = try? page.blocks.map({ block in
-        try regramMapInstantPageBlock(block, depth: 0) { RGFeaturePangu.transform($0) }
+        try regramMapInstantPageBlock(block, depth: 0) { RGFeaturePangu.transform($0).text }
     }) else {
         return page
     }

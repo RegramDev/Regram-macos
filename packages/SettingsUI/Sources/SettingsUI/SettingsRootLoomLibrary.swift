@@ -1,5 +1,6 @@
 import Cocoa
 import AppAnalytics
+import FeatureNavigation
 import InAppSettings
 import TGUIKit
 import SwiftSignalKit

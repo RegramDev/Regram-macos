@@ -535,7 +535,7 @@ public enum StarGiftNftLoomLibrary {
                 && AppActions.perform(.starsCanManageOnchainGift, context, gift) != true
         }
 
-        func okText(_ context: (any AccountContextProtocol), localUpgradePurchaseId: String? = nil) -> String {
+        func okText(_ context: (any AccountContextProtocol), localUpgradePurchaseId: UUID? = nil) -> String {
             if isConfirmingOnchainSale {
                 return L.starGift.nftControllerWaitingForConfirmation
             }

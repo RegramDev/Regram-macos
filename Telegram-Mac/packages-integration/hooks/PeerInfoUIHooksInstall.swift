@@ -674,6 +674,9 @@ func installPeerInfoUIHooks() {
         GiftingController(context: context, peerId: peerId, isBirthday: isBirthday, starGiftsContext: starGiftsContext)
     }
     hooks.makeStarGiftNftController = profileGiftQuickLookController
+    hooks.makeLocalStarGiftNftController = { context, peer, gift, giftsContext in
+        StarGift_Nft_Controller(context: context, gift: .unique(gift), source: .quickLook(peer, gift), giftsContext: giftsContext)
+    }
     hooks.makeMediaGiftsController = { context, peerId, starGiftsProfile, isEmbeddedInProfile, externalArguments in
         PeerMediaGiftsController(context: context, peerId: peerId, starGiftsProfile: starGiftsProfile, isEmbeddedInProfile: isEmbeddedInProfile, externalArguments: { external in
             externalArguments(PeerInfoMediaGiftsExternalArguments(

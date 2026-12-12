@@ -186,5 +186,8 @@ func installSelectColorHooks() {
     hooks.makeProfileStatusLayer = { peer, context, color in
         LoomEmojiStatusLayer(peer: peer, account: context.account, context: context, isBig: true, selected: false, color: color, playTwice: true, autoupdate: false)
     }
+    hooks.presentLocalGiftResale = { context, gift, window, completion in
+        regramPresentLocalGiftResale(context: context, gift: gift, window: window, completion: completion)
+    }
     SelectColorHooks.install(hooks)
 }

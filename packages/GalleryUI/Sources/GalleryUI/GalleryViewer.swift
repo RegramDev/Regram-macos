@@ -23,6 +23,7 @@ import LocalAnimations
 import TelegramMediaImages
 import MediaFetchPolicy
 import MediaFileSaving
+import VideoPreload
 import MessageUtils
 import FoundationUtils
 import ObjcUtils
@@ -282,7 +283,15 @@ public class GalleryViewer: NSResponder {
     
     public let interactions:GalleryInteractions = GalleryInteractions()
     public let contentInteractions:(any GalleryContentInteractions)?
-    public var cachedPeerData: CachedPeerData?
+    private let cachedPeerDataValue: Atomic<CachedPeerData?>
+    public var cachedPeerData: CachedPeerData? {
+        get {
+            return self.cachedPeerDataValue.with { $0 }
+        }
+        set {
+            _ = self.cachedPeerDataValue.swap(newValue)
+        }
+    }
     private var captureExclusionRemover: (() -> Void)?
     fileprivate var firstStableId: AnyHashable? = nil
     public required convenience init?(coder: NSCoder) {
@@ -313,7 +322,7 @@ public class GalleryViewer: NSResponder {
         self.type = type
         self.chatMode = chatMode
         self.chatLocation = chatLocation
-        self.cachedPeerData = cachedPeerData
+        self.cachedPeerDataValue = Atomic(value: cachedPeerData)
         self.reversed = reversed
         self.contentInteractions = contentInteractions
         let screen = NSScreen.main
@@ -802,6 +811,7 @@ public class GalleryViewer: NSResponder {
         let requestDistinct: Signal<MessageIndex, NoError> = request.get() |> distinctUntilChanged
         let translateDistinct: Signal<ChatLiveTranslateContext.State?, NoError> = translate |> distinctUntilChanged
         let combinedInput: Signal<(MessageIndex, ChatLiveTranslateContext.State?), NoError> = combineLatest(requestDistinct, translateDistinct)
+        let cachedPeerDataValue = self.cachedPeerDataValue
         let updatesSignal: Signal<GalleryHistoryUpdate, NoError> = combinedInput |> mapToSignal { index, translate -> Signal<GalleryHistoryUpdate, NoError> in
             return Self.historyUpdateSignal(
                 context: context,
@@ -813,7 +823,8 @@ public class GalleryViewer: NSResponder {
                 pagerSize: pagerSize,
                 index: index,
                 translate: translate,
-                aloneItems: aloneItems
+                aloneItems: aloneItems,
+                cachedPeerData: cachedPeerDataValue
             )
         }
         let mainUpdates: Signal<GalleryHistoryUpdate, NoError> = updatesSignal |> deliverOnMainQueue
@@ -894,7 +905,8 @@ public class GalleryViewer: NSResponder {
         pagerSize: NSSize,
         index: MessageIndex,
         translate: ChatLiveTranslateContext.State?,
-        aloneItems: Atomic<[MGalleryItem]>
+        aloneItems: Atomic<[MGalleryItem]>,
+        cachedPeerData: Atomic<CachedPeerData?>
     ) -> Signal<GalleryHistoryUpdate, NoError> {
         var resolvedType = type
         let tags: HistoryViewInputTag? = tagsForMessage(message).flatMap { .tag($0) }
@@ -952,25 +964,35 @@ public class GalleryViewer: NSResponder {
             let mappedAlone: Signal<GalleryHistoryUpdate, NoError> = combineLatest(messageSignal, filterChanges) |> map { message, _ -> GalleryHistoryUpdate in
                 if let message, !regramShouldHideMessage(message, accountId: accountId) {
                     let entries: [ChatHistoryEntry] = expandRichMediaEntries([.MessageEntry(message, MessageIndex(message), false, .list, .Full(rank: nil, rankType: .none, header: .normal), nil, ChatHistoryEntryData(nil, MessageEntryAdditionalData(), AutoplayMediaPreferences.defaultSettings))])
+                    let currentCachedPeerData = cachedPeerData.with { $0 }
                     var inserted: [(Int, MGalleryItem)] = []
                     for (i, entry) in entries.enumerated() {
-                        inserted.append((i, itemFor(entry: entry, context: context, pagerSize: pagerSize)))
+                        inserted.append((i, itemFor(entry: entry, context: context, pagerSize: pagerSize, cachedPeerData: currentCachedPeerData)))
                     }
                     if entries.count == 1, let webpage = message.anyMedia as? TelegramMediaWebpage {
                         let instantMedias = GalleryHooks.shared.instantPageMedias(webpage)
                         if instantMedias.count > 1 {
                             for i in 1 ..< instantMedias.count {
                                 let media = instantMedias[i]
+                                let created: MGalleryItem?
                                 if media.media is TelegramMediaImage {
-                                    inserted.append((i, MGalleryPhotoItem(context, .instantMedia(media, message), pagerSize)))
+                                    created = MGalleryPhotoItem(context, .instantMedia(media, message), pagerSize)
                                 } else if let file = media.media as? TelegramMediaFile {
                                     if file.isVideo && file.isAnimated {
-                                        inserted.append((i, MGalleryGIFItem(context, .instantMedia(media, message), pagerSize)))
+                                        created = MGalleryGIFItem(context, .instantMedia(media, message), pagerSize)
                                     } else if file.isVideo || file.isVideoFile {
-                                        inserted.append((i, MGalleryVideoItem(context, .instantMedia(media, message), pagerSize)))
+                                        created = MGalleryVideoItem(context, .instantMedia(media, message), pagerSize, cachedPeerData: currentCachedPeerData)
+                                    } else {
+                                        created = nil
                                     }
                                 } else if media.media is TelegramMediaWebpage {
-                                    inserted.append((i, MGalleryExternalVideoItem(context, .instantMedia(media, message), pagerSize)))
+                                    created = MGalleryExternalVideoItem(context, .instantMedia(media, message), pagerSize)
+                                } else {
+                                    created = nil
+                                }
+                                if let created {
+                                    created.cachedPeerData = currentCachedPeerData
+                                    inserted.append((i, created))
                                 }
                             }
                         }
@@ -1031,7 +1053,7 @@ public class GalleryViewer: NSResponder {
                 if let first = view.entries.first, let last = view.entries.last {
                     window = (view.earlierId == nil ? MessageIndex.absoluteLowerBound() : first.index, view.laterId == nil ? MessageIndex.absoluteUpperBound() : last.index)
                 }
-                return .single(GalleryHistoryUpdate(entries: entries, bounds: (view.earlierId, view.laterId), anchor: index, window: window, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: self.cachedPeerData)))
+                return .single(GalleryHistoryUpdate(entries: entries, bounds: (view.earlierId, view.laterId), anchor: index, window: window, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: cachedPeerData.with { $0 })))
             }
         case .recentDownloaded:
             let recentSignal = recentDownloadItems(postbox: context.account.postbox)
@@ -1048,7 +1070,7 @@ public class GalleryViewer: NSResponder {
                         return true
                     }
                 }
-                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: self.cachedPeerData)))
+                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: cachedPeerData.with { $0 })))
             }
         case .secret:
             let viewSignal = context.account.postbox.messageView(index.id)
@@ -1057,7 +1079,7 @@ public class GalleryViewer: NSResponder {
                 if let message = view.message, !(message.anyMedia is TelegramMediaExpiredContent), !regramShouldHideMessage(message, accountId: accountId) {
                     entries.append(.MessageEntry(message, MessageIndex(message), false, .list, .Full(rank: nil, rankType: .none, header: .normal), nil, ChatHistoryEntryData(nil, MessageEntryAdditionalData(), AutoplayMediaPreferences.defaultSettings)))
                 }
-                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: self.cachedPeerData)))
+                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: cachedPeerData.with { $0 })))
             }
         case .profile:
             return .complete()
@@ -1076,7 +1098,7 @@ public class GalleryViewer: NSResponder {
                     }
                 }
                 let entries: [ChatHistoryEntry] = expandRichMediaEntries(filtered)
-                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: self.cachedPeerData)))
+                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: cachedPeerData.with { $0 })))
             }
         }
     }
@@ -1730,14 +1752,14 @@ public class GalleryViewer: NSResponder {
                     default:
                         if !fast, let message = item.entry.message {
                             if let video = item as? MGalleryVideoItem {
-                                TelegramMediaUtils.saveAs(video.media, context: exportContext, message: message)
+                                MediaFileSaving.saveAs(video.media, context: exportContext, message: message)
                                 return .complete()
                             } else if let gif = item as? MGalleryGIFItem {
-                                TelegramMediaUtils.saveAs(gif.media, context: exportContext, message: message)
+                                MediaFileSaving.saveAs(gif.media, context: exportContext, message: message)
                                 return .complete()
                             } else if let photo = item as? MGalleryPhotoItem {
                                 if let file = photo.entry.file {
-                                    TelegramMediaUtils.saveAs(file, context: exportContext, message: message)
+                                    MediaFileSaving.saveAs(file, context: exportContext, message: message)
                                 } else {
                                     saveImageAs(photo.media, context: exportContext, message: message)
                                 }

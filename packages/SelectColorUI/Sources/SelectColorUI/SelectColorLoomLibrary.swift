@@ -1,5 +1,6 @@
 import ModalAlerts
 import AppAnalytics
+import ChatHistoryModel
 import Cocoa
 import ColorPalette
 import InAppSettings
@@ -1366,7 +1367,7 @@ private final class SelectColorSession {
     private func buyAndApplyGift(_ gift: StarGift.UniqueGift, needClose: Bool, call: LoomCall?, closedEvent: String?) {
         guard let context else { return }
         if isLocalAccount && (beganLocally || regramLocalGiftsEnabled(context: context)) {
-            regramPresentLocalGiftResale(context: context, gift: gift, window: context.window, completion: { [weak self] stored in
+            SelectColorHooks.shared.presentLocalGiftResale(context, gift, context.window, { [weak self] stored in
                 self?.applyLocalPurchasedGift(stored, needClose: needClose, call: call, closedEvent: closedEvent)
             })
             return
@@ -1392,7 +1393,7 @@ private final class SelectColorSession {
     private func presentBuyConfirmation(gift: StarGift.UniqueGift, peer: EnginePeer, starsForm: BotPaymentForm, tonForm: BotPaymentForm, resaleContext: ResaleGiftsContext, needClose: Bool, call: LoomCall?, closedEvent: String?) {
         guard let context else { return }
         if isLocalAccount && (beganLocally || regramLocalGiftsEnabled(context: context)) {
-            regramPresentLocalGiftResale(context: context, gift: gift, window: context.window, completion: { [weak self] stored in
+            SelectColorHooks.shared.presentLocalGiftResale(context, gift, context.window, { [weak self] stored in
                 self?.applyLocalPurchasedGift(stored, needClose: needClose, call: call, closedEvent: closedEvent)
             })
             return
@@ -1417,7 +1418,7 @@ private final class SelectColorSession {
         showModalAlert(for: context.window, data: getData(), completion: { [weak self] _ in
             guard let self, let context = self.context else { return }
             if self.isLocalAccount && (self.beganLocally || regramLocalGiftsEnabled(context: context)) {
-                regramPresentLocalGiftResale(context: context, gift: gift, window: context.window, completion: { [weak self] stored in
+                SelectColorHooks.shared.presentLocalGiftResale(context, gift, context.window, { [weak self] stored in
                     self?.applyLocalPurchasedGift(stored, needClose: needClose, call: call, closedEvent: closedEvent)
                 })
                 return

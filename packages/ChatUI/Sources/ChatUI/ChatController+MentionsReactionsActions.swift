@@ -1,4 +1,5 @@
 import RegramCore
+import ChatHistoryModel
 import TelegramCore
 import Postbox
 import SwiftSignalKit
