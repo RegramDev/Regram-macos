@@ -70,7 +70,7 @@ def package_application(source, output, architecture, identity):
     with destination.open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(chunk)
-    return {"filename": filename, "architecture": architecture, "version": version, "build": build, "appBytes": size, "downloadBytes": destination.stat().st_size, "codeFiles": count, "sha256": digest.hexdigest()}
+    return {"filename": filename, "architecture": architecture, "version": version, "build": build, "signing": "ad-hoc" if identity == "-" else "certificate", "appBytes": size, "downloadBytes": destination.stat().st_size, "codeFiles": count, "sha256": digest.hexdigest()}
 
 
 def main():
@@ -79,10 +79,12 @@ def main():
     parser.add_argument("--derived-data", type=Path, default=Path.home() / "Library/Caches/RegramReleaseDerivedData")
     parser.add_argument("--output", type=Path, default=Path.home() / "Downloads/Regram")
     parser.add_argument("--source-app", type=Path)
+    parser.add_argument("--identity", help="Fixed code-signing certificate SHA-1 fingerprint")
+    parser.add_argument("--unsigned", "--adhoc", dest="unsigned", action="store_true", help="Package with ad-hoc signing without a developer certificate")
     parser.add_argument("--jobs", type=int, default=4)
     arguments = parser.parse_args()
     architectures = list(dict.fromkeys(arguments.architecture or ARCHITECTURES))
-    identity = INSTALL.signing_identity(None)
+    identity = INSTALL.signing_identity(arguments.identity, allow_unsigned=arguments.unsigned)
     derived = arguments.derived_data.expanduser().resolve()
     output = arguments.output.expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)

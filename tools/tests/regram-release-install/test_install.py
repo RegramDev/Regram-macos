@@ -26,6 +26,9 @@ class ReleaseInstallTests(unittest.TestCase):
         (path / "Contents/Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": bundle, "CFBundleExecutable": "Regram", "SOURCE": source
         }))
+        sparkle = path / "Contents/Frameworks/Sparkle.framework/Versions/B"
+        sparkle.mkdir(parents=True, exist_ok=True)
+        self.mach_o(sparkle / "Sparkle")
         return path
 
     def mach_o(self, path, universal=False):
@@ -45,21 +48,22 @@ class ReleaseInstallTests(unittest.TestCase):
         app = app or self.app("build/Regram.app", "main")
         self.mach_o(app / "Contents/MacOS/Regram", universal=True)
         framework = app / "Contents/Frameworks/Sparkle.framework"
-        version = framework / "Versions/A"
-        (version / "Resources").mkdir(parents=True)
+        version = framework / "Versions/B"
+        (version / "Resources").mkdir(parents=True, exist_ok=True)
         (version / "Resources/Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": "org.sparkle-project.Sparkle", "CFBundleExecutable": "Sparkle"
         }))
         self.mach_o(version / "Sparkle")
-        (framework / "Versions/Current").symlink_to("A", target_is_directory=True)
+        (framework / "Versions/Current").symlink_to("B", target_is_directory=True)
         (framework / "Resources").symlink_to("Versions/Current/Resources", target_is_directory=True)
         (framework / "Sparkle").symlink_to("Versions/Current/Sparkle")
         updater = self.code_bundle(version / "Resources/Autoupdate.app", "Autoupdate", "org.sparkle-project.Sparkle.Autoupdate")
         fileop = self.mach_o(updater / "Contents/MacOS/fileop")
         share = self.code_bundle(app / "Contents/PlugIns/TelegramShare.appex", "TelegramShare", "app.regram.macos.share")
-        xpc = self.code_bundle(share / "Contents/XPCServices/Worker.xpc", "Worker", "app.regram.macos.share.worker")
+        xpc = self.code_bundle(share / "Contents/XPCServices/ImageDecodeService.xpc", "ImageDecodeService", "app.regram.macos.ImageDecodeService")
         library = self.mach_o(app / "Contents/Frameworks/Helper.dylib")
         (app / "Contents/Frameworks/Resource.dylib").write_text("not executable code")
+        (app / "Contents/Resources/RegramCore_RegramCore.bundle/Contents/Resources/ReSieve.mlmodelc").mkdir(parents=True, exist_ok=True)
         return {"app": app, "framework": framework, "updater": updater, "fileop": fileop, "share": share, "xpc": xpc, "library": library}
 
     def test_installs_release_and_removes_previous_bundle(self):
@@ -154,13 +158,19 @@ class ReleaseInstallTests(unittest.TestCase):
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual([Path(command[-1]) for command in commands], INSTALL.signing_targets(app))
         for command in commands:
-            self.assertEqual(command[:5], ["codesign", "--force", "--sign", "fixed-identity", "--timestamp=none"])
-            preserved = next(value.partition("=")[2] for value in command if value.startswith("--preserve-metadata="))
-            self.assertEqual(set(preserved.split(",")), {"entitlements", "flags", "runtime"})
-            self.assertNotIn("--entitlements", command)
-            self.assertNotIn("--options", command)
-            self.assertNotIn("--requirements", command)
-            self.assertNotIn("--deep", command)
+            target = Path(command[-1])
+            if target.suffix == ".xpc":
+                self.assertEqual(command[:7], ["codesign", "--force", "--options", "runtime", "--sign", "fixed-identity", "--timestamp=none"])
+                self.assertIn("--entitlements", command)
+                self.assertNotIn("--deep", command)
+            else:
+                self.assertEqual(command[:5], ["codesign", "--force", "--sign", "fixed-identity", "--timestamp=none"])
+                preserved = next(value.partition("=")[2] for value in command if value.startswith("--preserve-metadata="))
+                self.assertEqual(set(preserved.split(",")), {"entitlements", "flags", "runtime"})
+                self.assertNotIn("--entitlements", command)
+                self.assertNotIn("--options", command)
+                self.assertNotIn("--requirements", command)
+                self.assertNotIn("--deep", command)
         self.assertEqual(metadata, {path: path.read_bytes() for path in metadata})
 
     def test_signing_does_not_follow_code_symlinks_outside_the_application(self):
@@ -214,6 +224,30 @@ class ReleaseInstallTests(unittest.TestCase):
         self.assertEqual([Path(command[-1]) for command in signing], INSTALL.signing_targets(fixture["app"]))
         self.assertIn(["codesign", "--verify", "--deep", "--strict", str(app)], commands)
         install.assert_called_once_with(app)
+
+    def test_unsigned_uses_adhoc_without_saving_signing_settings(self):
+        derived = self.root / "UnsignedDerivedData"
+        app = self.app("UnsignedDerivedData/Build/Products/Release/Regram.app", "main")
+        fixture = self.signing_fixture(app)
+        settings = self.root / "Signing.local.json"
+        with mock.patch("sys.argv", ["install-regram-release.py", "--skip-build", "--unsigned", "--derived-data", str(derived)]), \
+             mock.patch.object(INSTALL, "SIGNING_SETTINGS", settings), \
+             mock.patch.object(INSTALL, "stop_running_regram"), \
+             mock.patch.object(INSTALL, "install_application") as install, \
+             mock.patch.object(INSTALL, "remove_build_bundles"), \
+             mock.patch.object(INSTALL.subprocess, "run") as run, \
+             mock.patch("builtins.print"):
+            INSTALL.main()
+        commands = [call.args[0] for call in run.call_args_list]
+        signing = [command for command in commands if command[0] == "codesign" and "--sign" in command]
+        self.assertEqual([Path(command[-1]) for command in signing], INSTALL.signing_targets(fixture["app"]))
+        self.assertTrue(all(command[command.index("--sign") + 1] == "-" for command in signing))
+        self.assertFalse(settings.exists())
+        install.assert_called_once_with(app)
+
+    def test_unsigned_rejects_explicit_certificate_identity(self):
+        with self.assertRaisesRegex(ValueError, "Cannot combine --unsigned with --identity"):
+            INSTALL.signing_identity("A" * 40, allow_unsigned=True)
 
 
 if __name__ == "__main__":
