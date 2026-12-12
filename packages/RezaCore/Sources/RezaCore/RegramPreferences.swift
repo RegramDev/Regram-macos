@@ -92,6 +92,7 @@ public struct RegramSetting: Equatable {
         .init("features.groupProfileSettingItems", .appearance, .string("")),
         .init("native.showCallsTab", .appearance, .bool(true)),
         .init("native.showContactsTab", .appearance, .bool(true)),
+        .init("native.showNewsTab", .appearance, .bool(true)),
         .init("bottomBarLayout", .appearance, .dictionary(RegramBottomBarSettings().storedValues)),
         .init("contextShowEditHistory", .messages, .bool(true)),
         .init("contextShowJson", .messages, .bool(false)),

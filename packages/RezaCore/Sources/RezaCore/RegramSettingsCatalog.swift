@@ -263,6 +263,7 @@ public enum RegramSettingsCatalog {
         .init("updates", "install", "AppUpdate.Install"),
         .init("bottomBar", "contacts", "RG.BottomBarLayout.Item.contacts", keywords: "bottom tabs contacts hide 底栏 联系人 隐藏 底欄 聯絡人 隱藏"),
         .init("bottomBar", "calls", "RG.BottomBarLayout.Item.calls", keywords: "show calls tab panel 显示呼叫面板 顯示呼叫面板"),
+        .init("bottomBar", "news", "Settings.ShowNewsTab", keywords: "show news tab hide feed 新闻 资讯 标签页 关闭 隐藏 新聞 資訊 標籤頁 關閉 隱藏"),
         .init("bottomBar", "labels", "RG.BottomBarLayout.ShowLabels", keywords: "bottom tabs text label 底栏 文字 标签 底欄 文字 標籤"),
         .init("bottomBar", "width", "RG.BottomBarLayout.Width", keywords: "bottom tabs width size 底栏 宽度 底欄 寬度"),
         .init("linkPreview", "xHost", "LinkPreview.XService"),

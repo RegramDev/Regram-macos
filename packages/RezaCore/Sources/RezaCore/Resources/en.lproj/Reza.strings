@@ -756,6 +756,7 @@
 "RG.BottomBarLayout.Item.calls" = "Calls";
 "RG.BottomBarLayout.Item.chats" = "Chats";
 "RG.BottomBarLayout.Item.contacts" = "Contacts";
+"RG.BottomBarLayout.Item.news" = "News";
 "RG.BottomBarLayout.Item.search" = "Search";
 "RG.BottomBarLayout.Item.settings" = "Settings";
 "RG.BottomBarLayout.Options" = "Layout";
@@ -1044,6 +1045,7 @@
 "Settings.ShowDC" = "Show Data Center";
 "Settings.ShowForwardedMessageDate" = "Show Original Date of Forwards";
 "Settings.ShowMessageId" = "Show Message ID";
+"Settings.ShowNewsTab" = "Show News Tab";
 "Settings.ShowProfileID" = "Show Profile ID";
 "Settings.ShowRegDate" = "Show Registration Date";
 "Settings.ShowRegDate.Notice" = "The registration date is approximate.";

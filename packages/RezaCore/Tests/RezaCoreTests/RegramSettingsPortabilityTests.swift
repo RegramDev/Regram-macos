@@ -48,6 +48,7 @@ final class RegramSettingsPortabilityTests: XCTestCase {
         XCTAssertEqual(RegramSettingsRoute(page: "bottomBar", item: "width")?.destination, "bottomBar/width")
         XCTAssertEqual(RegramSettingsRoute(page: "bottomBar", item: "labels")?.destination, "bottomBar/labels")
         XCTAssertEqual(RegramSettingsRoute(page: "bottomBar", item: "calls")?.destination, "bottomBar/calls")
+        XCTAssertEqual(RegramSettingsRoute(page: "bottomBar", item: "news")?.destination, "bottomBar/news")
         XCTAssertTrue(RegramSettingsCatalog.results(query: "mentionAsUserIdLink", language: "en").contains { $0.destination == "pro.input/mentionAsUserIdLink" })
     }
 

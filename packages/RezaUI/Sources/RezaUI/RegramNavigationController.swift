@@ -38,14 +38,16 @@ public func RegramNavigationController(context: any AccountContextProtocol, focu
         }
     }
     let bottomBar = regramPreferenceChanges(accountId: accountId, keys: RegramBottomBarSettings.preferenceKeys)
-        |> map { RegramBottomBarSettings(settings: $0) }
-        |> distinctUntilChanged
+        |> map { (RegramBottomBarSettings(settings: $0), $0["native.showNewsTab"].bool) }
+        |> distinctUntilChanged(isEqual: ==)
     let nativeTabs = baseAppSettings(accountManager: context.sharedContext.accountManager)
         |> map { ($0.showContactsTab, $0.showCallsTab) }
         |> distinctUntilChanged(isEqual: ==)
     let focus = focusSetting == "visibility" ? "contacts" : focusSetting
     let host = RegramLoomPageControllerHost()
-    let signal = combineLatest(bottomBar, nativeTabs, appearanceSignal) |> map { configuration, nativeTabs, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+    let signal = combineLatest(bottomBar, nativeTabs, appearanceSignal) |> map { bottomBarState, nativeTabs, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let configuration = bottomBarState.0
+        let showNews = bottomBarState.1
         let showContacts = nativeTabs.0
         let showCalls = nativeTabs.1
         let page = RegramLoomDeclarativePage()
@@ -57,6 +59,9 @@ public func RegramNavigationController(context: any AccountContextProtocol, focu
             }))
             rows.append(page.toggleRow(id: "bottomBar.calls", title: L.generalSettings.showCallsTab, on: showCalls, action: {
                 _ = updateBaseAppSettingsInteractively(accountManager: context.sharedContext.accountManager) { $0.withUpdatedShowCallsTab(!$0.showCallsTab) }.startStandalone()
+            }))
+            rows.append(page.toggleRow(id: "bottomBar.news", title: regramString("Settings.ShowNewsTab"), on: showNews, action: {
+                RegramPreferences.shared.update(accountId: accountId) { $0["native.showNewsTab"] = .bool(!$0["native.showNewsTab"].bool) }
             }))
         }
         page.section(id: "options", header: regramString("RG.BottomBarLayout.Options")) { rows in

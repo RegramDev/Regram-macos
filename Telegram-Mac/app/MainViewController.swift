@@ -580,6 +580,9 @@ class MainViewController: TelegramGenericViewController<MainController_View> {
             guard let self else { return }
             self.tabSlots.setVisible(.news, show)
             self.news.updateFeedAccess(show)
+            if !show {
+                self.dismissNewsReader(keepsReader: false)
+            }
         }))
     }
     
