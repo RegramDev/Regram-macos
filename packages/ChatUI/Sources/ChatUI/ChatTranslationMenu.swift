@@ -5,8 +5,8 @@ import Translate
 import Localization
 import TelegramTheme
 import LocalAnimations
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import InputDataUI
 
 func chatTranslationMenuItem(chatInteraction: ChatInteraction) -> ContextMenuItem? {

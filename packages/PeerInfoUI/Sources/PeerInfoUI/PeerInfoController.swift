@@ -1,5 +1,5 @@
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import IdentifiedEquatable
 import Cocoa
 import FoundationUtils

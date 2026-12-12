@@ -19,8 +19,8 @@ import MessageUtils
 import PremiumStatusViews
 import HostedRows
 import TGUIKit
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import Quartz.ImageKit
 
 final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompactVerifiedRow, ChatReactionsRow {

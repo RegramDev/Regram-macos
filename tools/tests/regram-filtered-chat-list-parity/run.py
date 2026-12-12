@@ -168,8 +168,8 @@ with tempfile.TemporaryDirectory(prefix='regram-filtered-chat-list-parity-') as 
     source = work / 'ProductionPolicy.swift'
     source.write_text(adapters + '\n' + production)
     binary = work / 'checks'
-    sources = sorted((ROOT / 'packages/RegramCore/Sources/RegramCore').glob('*.swift'))
-    message_filter_path = ROOT / 'packages/RegramCore/Sources/RegramCore/MessageFilter.swift'
+    sources = sorted((ROOT / 'packages/RezaCore/Sources/RezaCore').glob('*.swift'))
+    message_filter_path = ROOT / 'packages/RezaCore/Sources/RezaCore/MessageFilter.swift'
     instrumented_filter = work / 'MessageFilter.swift'
     instrumented_filter.write_text(message_filter_path.read_text().replace('static func decision(text: String, peerId: Int64?, rules: [RGMessageFilterRule]) -> Decision {', 'static func decision(text: String, peerId: Int64?, rules: [RGMessageFilterRule]) -> Decision {\n        TestCounters.shared.increment("matches")'))
     sources = [path for path in sources if path != message_filter_path] + [instrumented_filter]

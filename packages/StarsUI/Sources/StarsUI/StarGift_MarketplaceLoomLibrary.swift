@@ -1,6 +1,6 @@
 import ChatHistoryModel
 import Cocoa
-import RegramCore
+import RezaCore
 import TGUIKit
 import TelegramCore
 import Postbox

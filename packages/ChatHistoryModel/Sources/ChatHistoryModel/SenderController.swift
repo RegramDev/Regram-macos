@@ -18,8 +18,8 @@ import TelegramMediaImages
 import MediaFetchPolicy
 import MediaSenderTypes
 import InputView
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 
 
 

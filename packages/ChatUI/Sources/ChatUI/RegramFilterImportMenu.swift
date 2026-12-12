@@ -4,7 +4,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramContext
 import ChatHistoryModel
-import RegramCore
+import RezaCore
 
 func regramFilterImportData(for data: ChatMenuItemsData) -> Signal<Data?, NoError> {
     let context = data.chatInteraction.interactionContext

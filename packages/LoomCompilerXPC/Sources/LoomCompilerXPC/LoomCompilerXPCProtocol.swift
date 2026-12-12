@@ -21,7 +21,7 @@ public enum LoomCompilerXPCInterface {
         let url = Bundle.main.bundleURL
             .appendingPathComponent("Contents/XPCServices", isDirectory: true)
             .appendingPathComponent(bundleName, isDirectory: true)
-        return Bundle(url: url)?.bundleIdentifier ?? "app.regram.macos.LoomCompile"
+        return Bundle(url: url)?.bundleIdentifier ?? "app.reza.macos.LoomCompile"
     }()
     public static let maximumSourceBytes = 512 * 1024
     public static let maximumPreludeBytes = 512 * 1024

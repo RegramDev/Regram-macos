@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 import ChatHistoryModel
 import TelegramCore
 import Postbox

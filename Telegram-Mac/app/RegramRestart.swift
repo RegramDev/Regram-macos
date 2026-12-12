@@ -1,5 +1,5 @@
 import Cocoa
-import RegramCore
+import RezaCore
 
 func restartRegramApplication() {
     guard Bundle.main.bundleIdentifier == RegramDataResetScope.bundleIdentifier else { return }

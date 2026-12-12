@@ -7,9 +7,9 @@ import TGUIKit
 import BuildConfig
 import AccountResetSupport
 import ApiCredentials
-import RegramCore
+import RezaCore
 #if !SHARE
-import RegramServices
+import RezaServices
 #endif
 
 #if SHARE

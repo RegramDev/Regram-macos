@@ -15,7 +15,7 @@ import TelegramTheme
 import TelegramUtils
 import HostedRows
 import TGUIKit
-import RegramCore
+import RezaCore
 import Quartz.ImageKit
 
 class ChatCompactMediaItem: HostedRowItem, ChatCompactMediaHostedRow, ChatCompactMediaChromeRow, ChatReactionsRow, ChatCompactListRow {

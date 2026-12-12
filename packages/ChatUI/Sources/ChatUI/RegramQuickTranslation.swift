@@ -9,8 +9,8 @@ import Localization
 import Translate
 import ChatHistoryModel
 import MessageUtils
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import AlertsUI
 
 private final class RegramQuickTranslationLanguageCache {

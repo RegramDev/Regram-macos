@@ -1,7 +1,7 @@
 import Cocoa
 import ChatPermissions
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import FoundationUtils
 import TGUIKit
 import SwiftSignalKit

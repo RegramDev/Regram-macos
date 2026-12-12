@@ -26,8 +26,8 @@ import ObjcUtils
 import TelegramMediaResources
 import FeatureNavigation
 import InputDataUI
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 
 private func makePlayer(engine: TelegramEngine, reference: FileMediaReference, fetchAutomatically: Bool = false, isProtected: Bool = false) -> (UniversalVideoContentView & NSView) {

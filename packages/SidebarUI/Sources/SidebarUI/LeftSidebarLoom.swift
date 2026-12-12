@@ -16,7 +16,7 @@ import AppAnalytics
 import LoomCore
 import LoomTelegram
 import LoomUI
-import RegramCore
+import RezaCore
 
 final class LeftSidebarImages: LoomImageSource {
     static let prefix = "sidebar.folders:"

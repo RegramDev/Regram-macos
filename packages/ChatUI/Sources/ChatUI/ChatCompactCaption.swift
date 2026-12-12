@@ -10,7 +10,7 @@ import TelegramCore
 import TelegramMediaUtils
 import TelegramTheme
 import TGUIKit
-import RegramCore
+import RezaCore
 
 enum ChatCompactCaption {
     static func supports(_ attribute: TextEntitiesMessageAttribute, rich: Bool = false) -> Bool {

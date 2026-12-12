@@ -16,7 +16,7 @@ import TelegramUtils
 import ChatModeTypes
 import MessageUtils
 import Localization
-import RegramCore
+import RezaCore
 
 
 public struct ChatPollStateData : Equatable {

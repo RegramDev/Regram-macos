@@ -12,8 +12,8 @@ import Postbox
 import SwiftSignalKit
 import TelegramCore
 import InAppSettings
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import LoomCore
 import LoomUI
 private func readAllInFilter(_ filter: ChatListFilter?, context: any AccountContextProtocol, environment: SidebarUIEnvironment) {

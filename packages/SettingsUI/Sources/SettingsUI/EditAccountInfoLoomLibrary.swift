@@ -17,8 +17,8 @@ import TelegramMediaUtils
 import TelegramTheme
 import TelegramUtils
 import PhoneNumberUtils
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import ChatHistoryModel
 
 public func editAccountUpdateBirthday(_ date: Date, context: any AccountContextProtocol) {

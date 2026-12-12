@@ -13,7 +13,7 @@ import TelegramTheme
 import TelegramUtils
 import TGUIKit
 import TelegramMediaUtils
-import RegramCore
+import RezaCore
 
 struct ChatCompactPollCard {
     struct OptionSource {

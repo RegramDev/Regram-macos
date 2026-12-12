@@ -1,5 +1,5 @@
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import Cocoa
 import LoomTelegram
 import LoomUI

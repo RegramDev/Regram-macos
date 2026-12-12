@@ -1,6 +1,6 @@
 import Foundation
 import SwiftSignalKit
-import RegramCore
+import RezaCore
 
 enum FixtureMode { case sync, controlled, fail, empty }
 enum FixtureRPC { case value, nilValue, fail, empty }

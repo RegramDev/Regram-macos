@@ -5,7 +5,7 @@ import TelegramContext
 import SwiftSignalKit
 import ModalAlerts
 import Localization
-import RegramCore
+import RezaCore
 import TGUIKit
 
 private enum RegramStorySaveError: Error {

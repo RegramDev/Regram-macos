@@ -35,8 +35,8 @@ import StickerPreview
 import MediaSenderTypes
 import TelegramTheme
 import TelegramUtils
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 
 private struct PreviewSenderSendingState: Hashable {
     enum Mode: Int32 {

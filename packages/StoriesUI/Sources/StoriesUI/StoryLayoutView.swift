@@ -16,7 +16,7 @@ import MediaFileSaving
 import MediaSenderTypes
 import TelegramTheme
 import TelegramUtils
-import RegramCore
+import RezaCore
 
 private var _nextSeekdId: Int = 0
 private func nextSeekdId() -> Int {

@@ -3,7 +3,7 @@
 import PackageDescription
 
 let deps: [(String, String)] = [
-    ("RegramServices", "../RegramServices"),
+    ("RezaServices", "../RezaServices"),
     ("FetchManager", "../FetchManager"),
     ("FilePanels", "../FilePanels"),
     ("SharedCore", "../SharedCore"),

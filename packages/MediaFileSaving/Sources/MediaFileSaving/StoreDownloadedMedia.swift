@@ -4,7 +4,7 @@ import SwiftSignalKit
 import TelegramCore
 import Postbox
 import InAppSettings
-import RegramCore
+import RezaCore
 
 private final class DownloadedMediaStoreContext {
     private let queue: Queue

@@ -19,7 +19,7 @@ import InputDataUI
 import LoomCore
 import LoomTelegram
 import LoomUI
-import RegramCore
+import RezaCore
 
 public enum DownloadsLoomLibrary {
     public struct Screen {

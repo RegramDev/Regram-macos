@@ -4,8 +4,8 @@ import Speech
 import Postbox
 import TelegramCore
 import SwiftSignalKit
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 
 func regramCanTranscribe(_ message: Message, settings: RegramAccountSettings, cachedData: CachedPeerData? = nil) -> Bool {
     ["apple", "openAICompatible"].contains(settings["transcriptionBackend"].string) && message.id.namespace == Namespaces.Message.Cloud && message.id.peerId.namespace != Namespaces.Peer.SecretChat && !message.containsSecretMedia && !message.isCopyProtected(cachedData: cachedData) && !message.attributes.contains(where: { $0 is AutoclearTimeoutMessageAttribute || $0 is AutoremoveTimeoutMessageAttribute || $0 is RGRevokedMessageAttribute })

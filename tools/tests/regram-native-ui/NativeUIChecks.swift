@@ -7,7 +7,7 @@ import SwiftSignalKit
 import ColorPalette
 import InAppSettings
 import ThemeSettings
-import RegramCore
+import RezaCore
 
 var fixtureLanguage = "zh-Hans"
 var fixtureStrings: [String: [String: String]] = [:]

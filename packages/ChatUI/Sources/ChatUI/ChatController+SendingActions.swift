@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 import Cocoa
 import ChatPermissions
 import TGUIKit

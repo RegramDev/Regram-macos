@@ -1,7 +1,7 @@
 import Postbox
 import TelegramCore
 import MessageUtils
-import RegramCore
+import RezaCore
 
 public func regramCanSaveMessage(_ message: Message, accountId: Int64, cachedData: CachedPeerData? = nil) -> Bool {
     guard message.id.peerId.namespace != Namespaces.Peer.SecretChat, !message.containsSecretMedia,

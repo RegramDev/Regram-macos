@@ -20,8 +20,8 @@ import AppAnalytics
 import LoomCore
 import LoomTelegram
 import LoomUI
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 public final class StickersPanelChat {
     public private(set) var interactions: EntertainmentInteractions?

@@ -22,9 +22,9 @@ import LocalAnimations
 import ChatModeTypes
 import CurrencyFormat
 import LoomUI
-import RegramCore
-import RegramSignals
-import RegramServices
+import RezaCore
+import RezaSignals
+import RezaServices
 import ChatHistoryModel
 import PhoneNumberUtils
 

@@ -4,7 +4,7 @@ import Localization
 import TelegramUtils
 import LoomCore
 import LoomTelegram
-import RegramCore
+import RezaCore
 
 private var appVersionComponents: (shortVersion: String?, buildNumber: String?, channel: String) {
     let info = Bundle.main.infoDictionary

@@ -5091,7 +5091,7 @@
     ]
   },
   {
-    "name": "regramHome",
+    "name": "rezaHome",
     "summary": "Reza Pro settings home: category directory, Showroom entry, live settings search, and route navigation.",
     "functions": [
       {"name": "state","parameters": ["query"],"kind": "source","access": "app","summary": "Publishes category groups or search results for query, localized labels, and highlight spans."},
@@ -5099,7 +5099,7 @@
     ]
   },
   {
-    "name": "regramContextMenu",
+    "name": "rezaContextMenu",
     "summary": "Reza Pro message context menu visibility toggles, drag reordering, and reset.",
     "functions": [
       {"name": "state","kind": "source","access": "app","summary": "Publishes ordered context menu items with enabled state and localized captions."},
@@ -5109,7 +5109,7 @@
     ]
   },
   {
-    "name": "regramPeerList",
+    "name": "rezaPeerList",
     "summary": "Reza Pro peer list screens: Hidden Senders (with manual Peer/Channel ID input), Anti-Revoke Chats, and Recent Chats.",
     "functions": [
       {"name": "state","kind": "source","access": "app","summary": "Publishes mode, localized labels, peer records, manual-ID input configuration, and clear availability."},
@@ -5121,7 +5121,7 @@
     ]
   },
   {
-    "name": "regramForm",
+    "name": "rezaForm",
     "summary": "Declarative Loom form, settings, editor, and message browser host for Reza Pro screens and modals.",
     "functions": [
       {"name": "state","kind": "source","access": "app","summary": "Publishes sections, rows, optional tabs, search bar, nav bar button state, input sync snapshots, and focus target."},
@@ -5140,7 +5140,7 @@
     ]
   },
   {
-    "name": "regramAppUpdate",
+    "name": "rezaAppUpdate",
     "summary": "Reza macOS app updater status, progress, changelog, preferences, and GitHub link.",
     "functions": [
       {"name": "state","kind": "source","access": "app","summary": "Publishes updater state, version, changelog, progress text, errors, preferences, and localized titles."},
@@ -5154,7 +5154,7 @@
     ]
   },
   {
-    "name": "regramChatForms",
+    "name": "rezaChatForms",
     "summary": "Reza Pro chat-level Loom screens: Media Details inspector, Outgoing Translation modal, and Bookmark Tags editor.",
     "functions": [
       {"name": "mediaDetails","kind": "source","access": "app","summary": "Publishes media inspection rows and localized strings."},

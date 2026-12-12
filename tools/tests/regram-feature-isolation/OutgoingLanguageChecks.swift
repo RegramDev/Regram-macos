@@ -1,5 +1,5 @@
 import Foundation
-import RegramCore
+import RezaCore
 
 final class FixtureNavigation {
     var returns = 0

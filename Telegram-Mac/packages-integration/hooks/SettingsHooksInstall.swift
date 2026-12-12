@@ -7,7 +7,7 @@ import MessageUtils
 import Postbox
 import QrStudioUI
 import SettingsUI
-import RegramUI
+import RezaUI
 import StarsUI
 import SwiftSignalKit
 import TGUIKit
@@ -220,7 +220,7 @@ func installSettingsUIHooks() {
     }, instantViewInAppLink: { link, webpage, anchor in
         return inAppLink.instantView(link: link, webpage: webpage, anchor: anchor)
     }, appUpdateState: {
-        if Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool == true { return .single(nil) }
+        if Bundle.main.object(forInfoDictionaryKey: "RezaUpdatesDisabled") as? Bool == true { return .single(nil) }
         #if APP_STORE
         return .single(nil)
         #else

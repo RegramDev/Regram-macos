@@ -3,7 +3,7 @@ import AppAnalytics
 import InputDataUI
 import Localization
 import Postbox
-import RegramCore
+import RezaCore
 import TelegramContext
 import TelegramCore
 import TelegramUtils

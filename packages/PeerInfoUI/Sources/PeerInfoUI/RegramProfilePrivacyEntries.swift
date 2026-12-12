@@ -9,7 +9,7 @@ import TelegramTheme
 import TelegramUtils
 import Localization
 import InputDataUI
-import RegramCore
+import RezaCore
 
 private enum RegramProfilePrivacyEntry: PeerInfoEntry {
     case separator(Int)

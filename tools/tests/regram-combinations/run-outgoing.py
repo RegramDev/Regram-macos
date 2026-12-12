@@ -42,7 +42,7 @@ if editing.count(editing_signature) != 1 or editing.count(editing_boundary) != 1
     raise RuntimeError("Review the editing input settings boundary")
 editing = editing.replace(editing_signature, "func combinationEditingInput(_ input: ChatTextInputState, settings: RegramAccountSettings)").replace(editing_boundary, 'settings["features.enablePanguOnEditing"]')
 generated = args.output / "ProductionOutgoingInput.swift"
-generated.write_text("import Foundation\nimport Postbox\nimport TelegramCore\nimport InputView\nimport RegramCore\n" + spacing + "\n" + outgoing + "\n" + editing)
+generated.write_text("import Foundation\nimport Postbox\nimport TelegramCore\nimport InputView\nimport RezaCore\n" + spacing + "\n" + outgoing + "\n" + editing)
 command = [part for part in shlex.split((args.native_output / "compile-command.txt").read_text()) if not part.endswith(".swift")]
 command[command.index("-module-name") + 1] = "RegramOutgoingCombinationChecks"
 bundle = args.output / "OutgoingCombinationChecks.app/Contents"
@@ -50,12 +50,12 @@ bundle = args.output / "OutgoingCombinationChecks.app/Contents"
 resources = bundle / "Resources"
 resources.mkdir(exist_ok=True)
 (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "local.regram.OutgoingCombinationChecks", "CFBundleExecutable": "outgoing-checks", "CFBundlePackageType": "APPL", "LSUIElement": True}))
-shutil.copytree(Path("/Applications/Regram.app/Contents/Resources/RegramCore_RegramCore.bundle"), resources / "RegramCore_RegramCore.bundle", dirs_exist_ok=True)
+shutil.copytree(Path("/Applications/Regram.app/Contents/Resources/RezaCore_RezaCore.bundle"), resources / "RezaCore_RezaCore.bundle", dirs_exist_ok=True)
 executable = bundle / "MacOS/outgoing-checks"
 command[command.index("-o") + 1] = str(executable)
 bootstrap = ROOT / "packages/ChatUI/Tests/ChatUITests/UITestBootstrap.swift"
 command += [str(generated), str(bootstrap), str(HERE / "OutgoingCombinationChecks.swift")]
-(args.output / "manifest.json").write_text(json.dumps({"productionSource": str(args.source), "sha256": hashlib.sha256(production.encode()).hexdigest(), "boundaries": "Unchanged Pangu/input transformation body, actual InputView, TelegramCore, Postbox, RegramCore and AppKit Release objects. Only context/settings read becomes explicit parameters. Test process initializes its own theme. No account, messages, credentials, network or send callbacks."}, indent=2) + "\n")
+(args.output / "manifest.json").write_text(json.dumps({"productionSource": str(args.source), "sha256": hashlib.sha256(production.encode()).hexdigest(), "boundaries": "Unchanged Pangu/input transformation body, actual InputView, TelegramCore, Postbox, RezaCore and AppKit Release objects. Only context/settings read becomes explicit parameters. Test process initializes its own theme. No account, messages, credentials, network or send callbacks."}, indent=2) + "\n")
 (args.output / "compile-command.txt").write_text(shlex.join(command))
 with (args.output / "compile.log").open("w") as log:
     result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)

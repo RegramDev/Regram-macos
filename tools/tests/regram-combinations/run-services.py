@@ -20,12 +20,12 @@ def declaration(source, marker):
 
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--products", type=Path, default=ROOT / "packages/RegramCore/.build/release")
+parser.add_argument("--products", type=Path, default=ROOT / "packages/RezaCore/.build/release")
 parser.add_argument("--output", type=Path, default=Path("/tmp/regram-service-combinations"))
 parser.add_argument("--shared-credential-control", action="store_true")
 args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
-paths = [ROOT / "packages/RegramServices/Sources/RegramServices" / name for name in ["RGLLMTranslate.swift", "RGOpenAITranscriptionProvider.swift", "RGSTTConfiguration.swift", "RGGTranslate.swift"]]
+paths = [ROOT / "packages/RezaServices/Sources/RezaServices" / name for name in ["RGLLMTranslate.swift", "RGOpenAITranscriptionProvider.swift", "RGSTTConfiguration.swift", "RGGTranslate.swift"]]
 llm, speech, configuration, translation = [path.read_text() for path in paths]
 llm_boundary = "private let rgLLMSession: URLSession = URLSession(configuration: .ephemeral)"
 speech_boundary = "let sessionConfiguration = URLSessionConfiguration.ephemeral"

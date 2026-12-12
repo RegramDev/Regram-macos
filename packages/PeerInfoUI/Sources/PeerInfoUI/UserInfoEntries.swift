@@ -26,7 +26,7 @@ import TelegramTheme
 import TelegramUtils
 import ChatModeTypes
 import InlineStickerLayer
-import RegramCore
+import RezaCore
 import PhoneNumberUtils
 
 struct UserInfoEditingState: Equatable {

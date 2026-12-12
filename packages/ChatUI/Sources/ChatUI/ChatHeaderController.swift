@@ -17,8 +17,8 @@ import TelegramUtils
 import Strings
 import MessageUtils
 import InlineStickerLayer
-import RegramServices
-import RegramCore
+import RezaServices
+import RezaCore
 import CaptureExclusion
 
 

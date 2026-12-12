@@ -15,7 +15,7 @@ import InAppSettings
 import TelegramMediaUtils
 import WalletContext
 import AppAnalytics
-import RegramCore
+import RezaCore
 import LockdownMode
 import SettingsUI
 import FeatureNavigation

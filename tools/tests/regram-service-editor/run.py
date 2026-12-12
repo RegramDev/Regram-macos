@@ -11,8 +11,8 @@ HERE = Path(__file__).resolve().parent
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--products", type=Path, default=ROOT / "packages/RegramCore/.build/release")
-    parser.add_argument("--controller-source", type=Path, default=ROOT / "packages/RegramUI/Sources/RegramUI/RegramServiceController.swift")
+    parser.add_argument("--products", type=Path, default=ROOT / "packages/RezaCore/.build/release")
+    parser.add_argument("--controller-source", type=Path, default=ROOT / "packages/RezaUI/Sources/RezaUI/RegramServiceController.swift")
     args = parser.parse_args()
     shared = (ROOT / "tools/tests/regram-network-policy/NetworkEditorChecks.swift").read_text().split("struct RegramDNSResult", 1)[0]
     shared = shared.replace("RegramNetworkEditorChecks.", "RegramServiceEditorChecks.")
@@ -29,15 +29,15 @@ def main():
         raise RuntimeError("Review the changed STT audio resource boundary")
     production = "\n".join(line for line in production.splitlines() if not line.startswith("import "))
     production = production.replace("RegramFormController(", "InputDataController(").replace("public func Regram", "func Regram").replace("RegramPreferences.shared", "testPreferences").replace(audio_boundary, "fixtureTestAudioURL()")
-    llm = (ROOT / "packages/RegramServices/Sources/RegramServices/RGLLMTranslate.swift").read_text().split("private final class RGTranslationRequestLimiter", 1)[0]
-    transcription = (ROOT / "packages/RegramServices/Sources/RegramServices/RGOpenAITranscriptionProvider.swift").read_text().split("public enum RGOpenAITranscriptionProvider", 1)[0]
-    stt = (ROOT / "packages/RegramServices/Sources/RegramServices/RGSTTConfiguration.swift").read_text()
+    llm = (ROOT / "packages/RezaServices/Sources/RezaServices/RGLLMTranslate.swift").read_text().split("private final class RGTranslationRequestLimiter", 1)[0]
+    transcription = (ROOT / "packages/RezaServices/Sources/RezaServices/RGOpenAITranscriptionProvider.swift").read_text().split("public enum RGOpenAITranscriptionProvider", 1)[0]
+    stt = (ROOT / "packages/RezaServices/Sources/RezaServices/RGSTTConfiguration.swift").read_text()
     with tempfile.TemporaryDirectory(prefix="regram-service-editor-") as temporary:
         directory = Path(temporary)
         source = directory / "ServiceEditorChecks.swift"
         source.write_text(shared + "\n" + llm + "\n" + transcription + "\n" + stt + "\n" + (HERE / "ServiceEditorChecks.swift").read_text() + "\n" + production)
         binary = directory / "service-editor-checks"
-        command = ["xcrun", "swiftc", "-O", "-D", "STABLE", "-parse-as-library", "-target", platform.machine() + "-apple-macos12.0", "-I", str(args.products), str(args.products / "RegramCore.o"), str(args.products / "SwiftSignalKit.o"), str(source), "-o", str(binary)]
+        command = ["xcrun", "swiftc", "-O", "-D", "STABLE", "-parse-as-library", "-target", platform.machine() + "-apple-macos12.0", "-I", str(args.products), str(args.products / "RezaCore.o"), str(args.products / "SwiftSignalKit.o"), str(source), "-o", str(binary)]
         subprocess.run(command, check=True)
         subprocess.run([str(binary)], check=True)
 

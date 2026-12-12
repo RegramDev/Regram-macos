@@ -12,7 +12,7 @@ if [ ! -f "$ios/submodules/TelegramCore/Package.swift" ] || [ ! -e "$engine/.git
     exit 1
 fi
 
-regram_patch="$scripts_dir/../patches/regram-telegram-core.patch"
+regram_patch="$scripts_dir/../patches/reza-telegram-core.patch"
 
 case "$#:${1-}" in
     0:) ;;

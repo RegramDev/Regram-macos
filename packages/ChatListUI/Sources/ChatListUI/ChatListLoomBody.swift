@@ -27,8 +27,8 @@ import LoomTelegram
 import LoomUI
 import InlineStickerLayer
 import ChatHistoryModel
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 extension LoomView {
     func chatListDropTarget(atWindowPoint point: NSPoint, insets: NSEdgeInsets = NSEdgeInsets(top: 1, left: 2, bottom: 1, right: 2), cornerRadius: CGFloat = 6, item: (String) -> PeerDropTarget.Item?) -> PeerDropTarget? {

@@ -1,7 +1,7 @@
 import ImageDecodeXPC
 import Cocoa
-import RegramCore
-import RegramUI
+import RezaCore
+import RezaUI
 import FeatureNavigation
 import LoomUI
 import FFMpegBinding
@@ -1777,7 +1777,7 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
 
 
     @IBAction func checkForUpdates(_ sender: Any) {
-        guard Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true else { return }
+        guard Bundle.main.object(forInfoDictionaryKey: "RezaUpdatesDisabled") as? Bool != true else { return }
         #if !APP_STORE
             if let controller = AppUpdateViewController(modal: true) as? ModalViewController {
                 showModal(with: controller, for: window)
@@ -1787,7 +1787,7 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     }
     
     override func awakeFromNib() {
-        if Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool == true, let menu = NSApp.mainMenu?.item(at: 0)?.submenu, let item = menu.item(withTag: 1000) {
+        if Bundle.main.object(forInfoDictionaryKey: "RezaUpdatesDisabled") as? Bool == true, let menu = NSApp.mainMenu?.item(at: 0)?.submenu, let item = menu.item(withTag: 1000) {
             menu.removeItem(item)
         }
         #if APP_STORE
@@ -1812,7 +1812,7 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     
     
     @objc func checkUpdates() {
-        guard Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true else { return }
+        guard Bundle.main.object(forInfoDictionaryKey: "RezaUpdatesDisabled") as? Bool != true else { return }
         #if !APP_STORE
         if let controller = AppUpdateViewController(modal: true) as? ModalViewController {
             showModal(with: controller, for: window)
@@ -1880,7 +1880,7 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     }
     
     private func crashRecoveryUpdate() -> CrashRecoveryUpdate {
-        if Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool == true {
+        if Bundle.main.object(forInfoDictionaryKey: "RezaUpdatesDisabled") as? Bool == true {
             return .manual(title: regramString("manualInstall.title"), detail: regramString("manualInstall.detail"))
         }
         #if APP_STORE

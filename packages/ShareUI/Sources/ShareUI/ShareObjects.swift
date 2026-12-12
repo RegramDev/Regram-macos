@@ -1,6 +1,6 @@
 import Cocoa
 import ChatPermissions
-import RegramCore
+import RezaCore
 import TGUIKit
 import SwiftSignalKit
 import TelegramCore

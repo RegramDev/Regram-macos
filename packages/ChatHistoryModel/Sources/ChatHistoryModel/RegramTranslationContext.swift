@@ -1,8 +1,8 @@
 import Foundation
 import Postbox
 import TelegramCore
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 
 public func regramLLMTranslationContext(transaction: Transaction, message: Message, settings: RegramAccountSettings) -> [String] {
     guard message.id.namespace == Namespaces.Message.Cloud, regramSupportsSelectedTranslationProvider(message) else { return [] }

@@ -20,8 +20,8 @@ import ColorPalette
 import InAppSettings
 import FoundationUtils
 import ObjcUtils
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 
 public final class GalleryRecognition {
     private let item: MGalleryPhotoItem

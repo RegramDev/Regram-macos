@@ -10,8 +10,8 @@ import LoomTelegram
 import LoomUI
 import Postbox
 import PremiumStatusViews
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import ShortPeerRow
 import SwiftSignalKit
 import TelegramContext

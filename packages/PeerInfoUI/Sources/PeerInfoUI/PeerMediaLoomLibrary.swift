@@ -18,8 +18,8 @@ import TelegramCore
 import TelegramLinks
 import TelegramTheme
 import TelegramUtils
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 final class PeerMediaLoomLibrary<Context: AccountContextProtocol> {
     private struct ProfileBarStyle: Equatable {

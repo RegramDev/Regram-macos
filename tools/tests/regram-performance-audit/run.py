@@ -21,8 +21,8 @@ shutil.copytree(ROOT / "submodules/telegram-ios/submodules/SSignalKit/SwiftSigna
 import PackageDescription
 let package = Package(name: "PerformanceAudit", platforms: [.macOS(.v12)], targets: [.target(name: "SwiftSignalKit"), .testTarget(name: "PerformanceAuditTests", dependencies: ["SwiftSignalKit"], path: "Tests")])
 ''')
-diagnostics_path = ROOT / "packages/RegramUI/Sources/RegramUI/RegramDiagnosticsController.swift"
-loader_path = ROOT / "packages/RegramUI/Sources/RegramUI/RegramHistoryImageLoader.swift"
+diagnostics_path = ROOT / "packages/RezaUI/Sources/RezaUI/RegramDiagnosticsController.swift"
+loader_path = ROOT / "packages/RezaUI/Sources/RezaUI/RegramHistoryImageLoader.swift"
 diagnostics = subprocess.check_output(["git", "show", args.diagnostics_ref + ":" + str(diagnostics_path.relative_to(ROOT))], cwd=ROOT, text=True) if args.diagnostics_ref else diagnostics_path.read_text()
 start = diagnostics.index("    var visible = false" if "    var visible = false" in diagnostics else "    let timer =")
 end = diagnostics.index("    let signal =", start)

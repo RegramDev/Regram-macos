@@ -1,6 +1,6 @@
 import Foundation
 import Postbox
-import RegramServices
+import RezaServices
 import SwiftSignalKit
 import TelegramCore
 

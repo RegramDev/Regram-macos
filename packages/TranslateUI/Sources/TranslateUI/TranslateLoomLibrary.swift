@@ -12,8 +12,8 @@ import LoomTelegram
 import LoomUI
 import ObjcUtils
 import Postbox
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import RichTextEditorCore
 import SwiftSignalKit
 import TGUIKit

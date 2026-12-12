@@ -3,7 +3,7 @@ import Foundation
 import Postbox
 import SwiftSignalKit
 import TelegramMediaPlayer
-import RegramServices
+import RezaServices
 
 final class RGTranscriptionAudio {
     let directory: URL

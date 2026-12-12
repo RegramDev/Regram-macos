@@ -7,7 +7,7 @@ import SwiftSignalKit
 import TGUIKit
 import TelegramCore
 import TelegramContext
-import RegramCore
+import RezaCore
 import DiceCache
 import MessageTextUtils
 import Reactions

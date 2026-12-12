@@ -1,7 +1,7 @@
 import XCTest
 import Postbox
 import TelegramCore
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 @testable import ChatHistoryModel
 

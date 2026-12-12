@@ -1,6 +1,6 @@
 import Cocoa
 import TGUIKit
-import RegramCore
+import RezaCore
 
 extension ContextMenuItem {
     func regramAction(_ id: RGContextMenuItemId) -> ContextMenuItem {

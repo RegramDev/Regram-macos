@@ -5,7 +5,7 @@ import Postbox
 import TelegramCore
 import SwiftSignalKit
 import WalletContext
-import RegramCore
+import RezaCore
 import ChatHistoryModel
 import Localization
 import InputDataUI

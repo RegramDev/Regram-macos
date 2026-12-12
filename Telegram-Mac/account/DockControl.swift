@@ -6,7 +6,7 @@ import ApiCredentials
 import InAppSettings
 import TelegramContext
 import TelegramTheme
-import RegramServices
+import RezaServices
 
 extension TelegramApplicationIcons.Icon {
     var path: String {

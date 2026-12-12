@@ -26,8 +26,8 @@ import TelegramMediaResources
 import TelegramMediaUtils
 import TelegramTheme
 import TelegramUtils
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 private extension RecentReactionItem.Content {
     var reaction: MessageReaction.Reaction {

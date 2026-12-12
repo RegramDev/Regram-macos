@@ -1,5 +1,5 @@
 import Foundation
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 
 func verify(_ condition: @autoclosure () -> Bool, _ message: String = "Fixture assertion failed", line: UInt = #line) {

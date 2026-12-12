@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import TelegramCore
 import MessageTextUtils
-import RegramCore
+import RezaCore
 
 public struct RegramMessageFilterPayload: Equatable {
     private struct RichPage {

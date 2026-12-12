@@ -13,8 +13,8 @@ import ImageDecodeXPC
 import LoomCore
 import LoomUI
 import LoomTelegram
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 
 enum WidgetAppIconLoomLibrary {
     static let iconSize = CGSize(width: 60, height: 70)

@@ -23,7 +23,7 @@ let deps: [(String, String)] = [
     ("LocalAnimations", "../LocalAnimations"),
     ("ChatHistoryModel", "../ChatHistoryModel"),
     ("PhoneNumberUtils", "../PhoneNumberUtils"),
-    ("RegramServices", "../RegramServices"),
+    ("RezaServices", "../RezaServices"),
     ("ShortPeerRow", "../ShortPeerRow"),
     ("TelegramContext", "../TelegramContext"),
     ("SoundEffects", "../SoundEffects"),

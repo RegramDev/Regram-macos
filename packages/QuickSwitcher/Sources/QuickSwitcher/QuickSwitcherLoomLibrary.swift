@@ -15,7 +15,7 @@ import InputDataUI
 import LoomCore
 import LoomUI
 import LoomTelegram
-import RegramCore
+import RezaCore
 
 enum QuickSwitcherLoomLibrary {
     struct Entry {

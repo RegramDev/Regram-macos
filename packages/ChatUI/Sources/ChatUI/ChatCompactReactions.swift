@@ -12,7 +12,7 @@ import Reactions
 import TelegramCore
 import TelegramTheme
 import TGUIKit
-import RegramCore
+import RezaCore
 
 protocol ChatReactionsRow: AnyObject {
     var reactionsLayout: ChatReactionsLayout? { get }

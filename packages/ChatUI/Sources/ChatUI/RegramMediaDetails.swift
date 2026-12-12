@@ -17,7 +17,7 @@ import LoomUI
 import TGUIKit
 import FilePanelHooks
 import Localization
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 
 private func mediaDetailsTitle(_ key: String) -> String {
@@ -151,8 +151,8 @@ func RegramMediaDetailsController(context: any AccountContextProtocol, message: 
     guard let environment = (context as? LoomUIContextProviding)?.loomUI else { return nil }
     let request = RegramMediaDetailsRequest(message: message, context: context)
     let jsonBox = Atomic<String>(value: "[]")
-    let libraries = LoomLibraries([LoomTelegramLibraries.regramChatForms])
-    libraries.implementSource("regramChatForms.mediaDetails") { _, _, update in
+    let libraries = LoomLibraries([LoomTelegramLibraries.rezaChatForms])
+    libraries.implementSource("rezaChatForms.mediaDetails") { _, _, update in
         let read: Signal<[RegramMediaDetail], NoError> = Signal { subscriber in
             subscriber.putNext(request.read())
             subscriber.putCompletion()
@@ -181,16 +181,16 @@ func RegramMediaDetailsController(context: any AccountContextProtocol, message: 
         })
         return { disposable.dispose() }
     }
-    libraries.implementAction("regramChatForms.copyDetail") { args, _ in
+    libraries.implementAction("rezaChatForms.copyDetail") { args, _ in
         guard let value = args.first?.asString, !value.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)
     }
-    libraries.implementAction("regramChatForms.copyMediaJson") { _, _ in
+    libraries.implementAction("rezaChatForms.copyMediaJson") { _, _ in
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(jsonBox.with { $0 }, forType: .string)
     }
-    libraries.implementAction("regramChatForms.exportMediaJson") { _, _ in
+    libraries.implementAction("rezaChatForms.exportMediaJson") { _, _ in
         let json = jsonBox.with { $0 }
         let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("Regram-Media-\(UUID().uuidString).json")
         do {
@@ -201,7 +201,7 @@ func RegramMediaDetailsController(context: any AccountContextProtocol, message: 
         }
     }
     return LoomScreens.make(
-        .bundled(id: "regram.mediadetails", bundle: .module),
+        .bundled(id: "reza.mediadetails", bundle: .module),
         environment: environment,
         account: context,
         title: mediaDetailsTitle("mediaDetails.title"),

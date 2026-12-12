@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 import XCTest
 @testable import ChatUI
 

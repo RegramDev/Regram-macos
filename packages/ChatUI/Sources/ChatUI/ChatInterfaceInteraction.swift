@@ -20,8 +20,8 @@ import LocalAnimations
 import TelegramCallsCore
 import AudioPlayerCore
 import ShortPeerRow
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import AppAnalytics
 import FeatureNavigation
 import InputDataUI

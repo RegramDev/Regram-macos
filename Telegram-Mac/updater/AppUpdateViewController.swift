@@ -6,8 +6,8 @@ import TGUIKit
 import SwiftSignalKit
 import Sparkle
 import CrashRecoveryUI
-import RegramCore
-import RegramUI
+import RezaCore
+import RezaUI
 import Localization
 import CryptoKit
 import AppAnalytics
@@ -1820,7 +1820,7 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        request.setValue("Regram-macOS", forHTTPHeaderField: "User-Agent")
+        request.setValue("Reza-macOS", forHTTPHeaderField: "User-Agent")
         releaseTask = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self, self.feedGeneration == generation, self.acceptsCallbacks else { return }
@@ -1904,10 +1904,10 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
 
     func fetchArchive(_ item: SUAppcastItem, completion: @escaping (Result<URL, Error>) -> Void) {
         if let expectedSHA256, let remoteURL = item.fileURL, let directory = workDirectory {
-            let fileName = remoteURL.lastPathComponent.isEmpty ? "Regram.dmg" : remoteURL.lastPathComponent
+            let fileName = remoteURL.lastPathComponent.isEmpty ? "Reza.dmg" : remoteURL.lastPathComponent
             let target = directory.appendingPathComponent(fileName)
             var request = URLRequest(url: remoteURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
-            request.setValue("Regram-macOS", forHTTPHeaderField: "User-Agent")
+            request.setValue("Reza-macOS", forHTTPHeaderField: "User-Agent")
             updateSharedState { $0.withUpdatedLoadingState(.loading(item: item, current: 0, total: Int(item.contentLength))) }
             archiveDownload = RegramArchiveDownload(request: request, destination: target, progress: { [weak self] written, expected in
                 guard let self, self.acceptsCallbacks else { return }
@@ -2178,7 +2178,7 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
 }
 
 private func updateError(code: Int, key: String) -> NSError {
-    return NSError(domain: "Regram.Update", code: code, userInfo: [NSLocalizedDescriptionKey: updateString(key)])
+    return NSError(domain: "Reza.Update", code: code, userInfo: [NSLocalizedDescriptionKey: updateString(key)])
 }
 
 private let disposable = MetaDisposable()
@@ -2216,7 +2216,7 @@ func crashRecoveryUpdater() -> CrashRecoveryUpdater {
 @discardableResult
 func updateAppIfNeeded(completion: @escaping () -> Void = {}) -> Bool {
     guard RegramUpdateSettings().installOnQuit else { return false }
-    guard Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true else { return false }
+    guard Bundle.main.object(forInfoDictionaryKey: "RezaUpdatesDisabled") as? Bool != true else { return false }
     switch stateValue.with({ $0.loadingState }) {
     case .readyToInstall, .installing:
         return driver?.installAtTermination(completion: completion) ?? false
@@ -2346,7 +2346,7 @@ private func cancelStagedUpdate() {
 }
 
 private func resetUpdater(manual: Bool = false, download: Bool = false) {
-    guard Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true, !updatesManagedByAdministrator else { return }
+    guard Bundle.main.object(forInfoDictionaryKey: "RezaUpdatesDisabled") as? Bool != true, !updatesManagedByAdministrator else { return }
     let check: (Bool, Bool) -> Void = { manual, download in
         switch stateValue.with({ $0.loadingState }) {
         case .readyToInstall:

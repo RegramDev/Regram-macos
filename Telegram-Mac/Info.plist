@@ -11,7 +11,7 @@
 	<key>CFBundleIconFile</key>
 	<string></string>
 	<key>CFBundleIconName</key>
-	<string>Regram</string>
+	<string>Reza</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -29,8 +29,8 @@
 			<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>regram</string>
 				<string>reza</string>
+				<string>regram</string>
 			</array>
 		</dict>
 		<dict>
@@ -106,19 +106,19 @@
 	<array>
 		<string>SFCompactRounded-Semibold.otf</string>
 	</array>
-	<key>RegramRootBundleIdentifier</key>
-	<string>app.regram.macos</string>
-	<key>RegramApiId</key>
-	<string>$(REGRAM_API_ID)</string>
-	<key>RegramApiHash</key>
-	<string>$(REGRAM_API_HASH)</string>
-	<key>RegramApplicationGroup</key>
-	<string>$(AppIdentifierPrefix)app.regram.macos</string>
-	<key>RegramTeamIdentifier</key>
+	<key>RezaRootBundleIdentifier</key>
+	<string>app.reza.macos</string>
+	<key>RezaApiId</key>
+	<string>$(REZA_API_ID)</string>
+	<key>RezaApiHash</key>
+	<string>$(REZA_API_HASH)</string>
+	<key>RezaApplicationGroup</key>
+	<string>$(AppIdentifierPrefix)app.reza.macos</string>
+	<key>RezaTeamIdentifier</key>
 	<string>$(DEVELOPMENT_TEAM)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Reza</string>
-	<key>RegramUpdatesDisabled</key>
+	<key>RezaUpdatesDisabled</key>
 	<false/>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>

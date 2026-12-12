@@ -7,7 +7,7 @@ import TelegramContext
 import TelegramTheme
 import SwiftSignalKit
 import Localization
-import RegramCore
+import RezaCore
 import ChatHistoryModel
 
 func regramGiftString(_ key: String) -> String {
