@@ -351,7 +351,7 @@ final class ChatHeaderTitlePartsImages {
         if let resource = file.resource as? LocalBundleResource {
             guard let image = NSImage(named: resource.name)?.precomposed(resource.color, scale: System.backingScale) else { return nil }
             let fitted = resource.resize ? image.backingSize.aspectFitted(size) : image.backingSize
-            update(generateImage(size, scale: System.backingScale, rotatedContext: { size, context in
+            update(generateImage(size, scale: System.backingScale, contextGenerator: { size, context in
                 context.clear(CGRect(origin: .zero, size: size))
                 context.draw(image, in: CGRect(origin: CGPoint(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2), size: fitted))
             }), false)

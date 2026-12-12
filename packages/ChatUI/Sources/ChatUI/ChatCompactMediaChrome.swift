@@ -86,6 +86,7 @@ extension ChatCompactMediaChromeRow {
     var nameHide: String? { nil }
     var canHasFloatingPhoto: Bool { !chatInteraction.mode.isSavedMode && (mediaChrome?.avatarInset ?? 0) > 0 }
     var isSharable: Bool { mediaChrome?.channel?.share == true || mediaChrome?.forwardShare == true || mediaChrome?.botShare == true }
+    var hasSource: Bool { mediaChrome?.source != nil }
 
     func openInfo() {
         guard let peer, let message = firstMessage else { return }
@@ -94,6 +95,14 @@ extension ChatCompactMediaChromeRow {
     }
 
     func shareCompactMedia() -> Bool {
+        if let source = mediaChrome?.source, let message = firstMessage {
+            if message.id.peerId == repliesPeerId, let thread = message.replyAttribute?.threadMessageId {
+                chatInteraction.openReplyThread(thread, false, true, .comments(origin: source))
+            } else {
+                chatInteraction.openInfo(source.peerId, true, source, nil)
+            }
+            return true
+        }
         guard isSharable, let message = firstMessage else { return false }
         var origin = chatInteraction.captureAnalyticsContext(sourcePeerId: message.id.peerId)
         let group = messages.count > 1 ? messages : []
@@ -171,8 +180,8 @@ extension ChatCompactMediaChromeRow {
             }
             chrome.families.insert(.status)
         }
-        if isSharable, let share = ChatCompactChrome.shareButton(bubble: chromeBubble, stamp: chromeStamp, presentation: presentation,
-                                                                 scale: presentation.scaleFactor) {
+        if isSharable || mediaChrome.source != nil, let share = ChatCompactChrome.shareButton(bubble: chromeBubble, stamp: chromeStamp, presentation: presentation,
+                                                                                              scale: presentation.scaleFactor, source: mediaChrome.source != nil, isLeftAligned: isLeftAligned) {
             chrome.share = share
             chrome.regions.append((.share, share.frame))
             chrome.families.insert(.share)

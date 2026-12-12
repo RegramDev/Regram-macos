@@ -63,7 +63,9 @@ private final class RegramZoomPhotoControl: NSObject, LoomNativeControl {
     }
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        imageView.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        if scroll.magnification <= 1.001, imageView.frame.size != scroll.contentSize {
+            imageView.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        }
     }
 }
 

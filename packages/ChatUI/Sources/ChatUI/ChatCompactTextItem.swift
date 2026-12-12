@@ -825,8 +825,8 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
             factCheckLayout?.measure(for: max(content.size.width, 220))
         }
         var rowInsets = rowChrome.insets(forward: compactForward)
-        if isList, regramCanQuickTranslate, isSharable || hasSource {
-            rowInsets.minimumHeight = ChatRowGeometry.translationStackMinimumHeight
+        if isList, regramCanQuickTranslate {
+            rowInsets.minimumHeight = (isSharable || hasSource) ? ChatRowGeometry.translationStackMinimumHeight : ChatRowGeometry.translationSingleMinimumHeight
         }
         if let lead = paid?.lead ?? edit?.lead {
             rowInsets.rightLead = lead
@@ -1244,7 +1244,7 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
     private func copyRichCode(_ index: Int) -> Bool {
         guard mayItems, let message, let richLayout, let richTheme else { return false }
         var content = ChatLoomDrawnRichTextContent(theme: richTheme, photo: .init(message: message, account: context.account, copyProtected: false),
-                                                   spoilersRevealed: chatInteraction.presentation.interfaceState.revealedSpoilers.contains(message.id))
+                                                   spoilersRevealed: entry.additionalData.isRevealed == true || chatInteraction.presentation.interfaceState.revealedSpoilers.contains(message.id))
         guard content.map(richLayout, at: .zero), content.codes.indices.contains(index) else { return false }
         copyToClipboard(content.codes[index])
         showModalText(for: context.window, text: localizedString("Share.Link.Copied"))
@@ -1479,7 +1479,7 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
             }
         }
         if isSharable || self.chrome.source != nil {
-            guard let share = ChatCompactChrome.shareButton(bubble: geometry.bubbleFrame, stamp: stamp, presentation: presentation, scale: presentation.scaleFactor, listWidth: isList ? width : nil, source: self.chrome.source != nil, quickTranslateStacked: isList && regramCanQuickTranslate) else { return nil }
+            guard let share = ChatCompactChrome.shareButton(bubble: geometry.bubbleFrame, stamp: stamp, presentation: presentation, scale: presentation.scaleFactor, listWidth: isList ? width : nil, source: self.chrome.source != nil, quickTranslateStacked: isList && regramCanQuickTranslate, isLeftAligned: isLeftAligned) else { return nil }
             chrome.share = share
             chrome.regions.append((.share, share.frame))
             chrome.families.insert(.share)

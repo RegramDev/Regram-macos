@@ -173,6 +173,7 @@ private func makeRegramPeerListController(context: any AccountContextProtocol, m
                 "empty": .string(empty),
                 "deleteTitle": .string(regramString("MessageFilter.Rule.Delete")),
                 "showManualAdd": .bool(mode == .hidden),
+                "showPickFromChats": .bool(mode == .hidden || mode == .antiRevoke),
                 "manualHeader": .string(regramString("HiddenUsers.AddById.Header")),
                 "manualPlaceholder": .string(regramString("HiddenUsers.AddById.Placeholder")),
                 "manualKindLabel": .string(regramString("HiddenUsers.AddById.Kind")),
@@ -194,7 +195,7 @@ private func makeRegramPeerListController(context: any AccountContextProtocol, m
     libraries.implementAction("regramPeerList.open") { args, _ in
         guard let raw = args.first?.asString, let rawId = Int64(raw) else { return }
         let peerId = PeerId(rawId)
-        if mode == .recent {
+        if mode == .recent || mode == .antiRevoke {
             RegramUIHooks.shared.openPeer(context, peerId)
         } else {
             RegramUIHooks.shared.openPeerInfo(context, peerId)

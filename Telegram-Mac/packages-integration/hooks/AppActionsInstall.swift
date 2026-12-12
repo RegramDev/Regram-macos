@@ -2326,7 +2326,7 @@ private func installCallsAppActions() {
         selectModalPeers(window: input.0, context: context.concrete, title: input.1, selectedPeerIds: input.2)
     }
     AppActions.register(.phoneCallSelectNewCallPeers) { context, input in
-        selectModalPeers(window: input.0, context: context.concrete, title: input.1, settings: [], excludePeerIds: [], limit: input.2, behavior: SelectContactsBehavior(limit: input.2, additionTopItem: SelectPeers_AdditionTopItem(title: input.3, color: theme.colors.accent, icon: theme.icons.group_invite_via_link, callback: input.4)), okTitle: input.5)
+        selectModalPeers(window: input.0, context: context.concrete, title: input.1, settings: [], excludePeerIds: [], limit: input.2, behavior: SelectContactsBehavior(limit: input.2, additionTopItem: SelectPeers_AdditionTopItem(title: input.3, color: theme.colors.accent, icon: TelegramThemeHooks.shared.image(.iconInviteViaLink).precomposed(theme.colors.accent, flipVertical: true), callback: input.4)), okTitle: input.5)
     }
     AppActions.register(.phoneCallRequestOrJoinConferenceCall) { context, input in
         requestOrJoinConferenceCall(context: context.concrete, initialInfo: input.0, reference: input.1) |> map { result -> ConferenceCallJoinResult in

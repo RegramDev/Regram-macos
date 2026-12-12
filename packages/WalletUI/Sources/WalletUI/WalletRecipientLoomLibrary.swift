@@ -512,7 +512,7 @@ enum WalletRecipientLoomLibrary {
         pipeline.register("walletRecipient:") { name, _, _, deliver in
             switch name {
             case "walletRecipient:gifts":
-                deliver(walletMoveActionIcon("Wallet_MoveToGifts", diameter: 30).flatMap(flippedVertically), true)
+                deliver(walletMoveActionIcon("Wallet_MoveToGifts", diameter: 30), true)
             case "walletRecipient:ton":
                 deliver(NSImage(named: "Wallet_Ton")?.precomposed(), true)
             case "walletRecipient:showMore":
@@ -523,15 +523,6 @@ enum WalletRecipientLoomLibrary {
             return nil
         }
         return pipeline
-    }
-
-    private static func flippedVertically(_ image: CGImage) -> CGImage? {
-        generateImage(NSMakeSize(CGFloat(image.width), CGFloat(image.height)), contextGenerator: { size, context in
-            context.clear(size.bounds)
-            context.translateBy(x: 0, y: size.height)
-            context.scaleBy(x: 1, y: -1)
-            context.draw(image, in: size.bounds)
-        }, scale: 1)
     }
 
     static let media: LoomNativeControlFactory = { element, _ in

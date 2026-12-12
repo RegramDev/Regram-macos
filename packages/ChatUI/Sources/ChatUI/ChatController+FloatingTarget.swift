@@ -118,8 +118,8 @@ extension ChatLoomHistoryList {
             radius = ChatFloatingTargetShape.mainRadius + outset
             if item.hasBubble {
                 let neighbors = ChatFloatingTargetShape.neighbors(item.itemType)
-                let radii = ChatFloatingTargetShape.radii(incoming: item.isIncoming, above: neighbors.above, below: neighbors.below)
-                shape = ChatFloatingTargetShape.bubblePath(size: rect.size, radii: radii, incoming: item.isIncoming, outset: outset)
+                let radii = ChatFloatingTargetShape.radii(incoming: item.isLeftAligned, above: neighbors.above, below: neighbors.below)
+                shape = ChatFloatingTargetShape.bubblePath(size: rect.size, radii: radii, incoming: item.isLeftAligned, outset: outset)
             }
         }
         if item.messages.count > 1 {

@@ -15,6 +15,9 @@ protocol ChatHistoryMessageRow: HostedRowItem, ChatMediaParentRowItem {
     var firstMessage: Message? { get }
     var lastMessage: Message? { get }
     var isIncoming: Bool { get }
+    var isLeftAligned: Bool { get }
+    var regramTranslatableMessage: Message? { get }
+    var regramCanQuickTranslate: Bool { get }
     var renderType: ChatItemRenderType { get }
     var itemType: ChatItemType { get }
     var isBubbled: Bool { get }

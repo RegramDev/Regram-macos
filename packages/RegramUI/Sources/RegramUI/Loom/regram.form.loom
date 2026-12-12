@@ -1,5 +1,5 @@
-meta done = "Navigation.Done"
-meta doneState = "bar"
+meta barButtons = "bar"
+meta barButtonsTextStyle = "navigation"
 meta backKeyPassThrough = true
 meta swipeBackUsesDistanceThreshold = true
 
@@ -21,7 +21,7 @@ state data = [
     "searchClearRevision": 0
 ] from regramForm.state()
 
-state bar = ["title": "Navigation.Done", "enabled": true, "loading": false, "hidden": true]
+state bar = [["id": "done", "title": "Navigation.Done", "enabled": true, "hidden": true]]
 state searchQuery = ""
 state f0 = ""
 state f1 = ""
@@ -29,6 +29,12 @@ state f2 = ""
 state f3 = ""
 state f4 = ""
 state f5 = ""
+state f6 = ""
+state f7 = ""
+state f8 = ""
+state f9 = ""
+state f10 = ""
+state f11 = ""
 state lastInputSync = -1
 state lastShakeRevision = 0
 state lastSearchClearRevision = 0
@@ -38,6 +44,10 @@ state activeMenuKind = ""
 
 func findRow(id) = find(map(data.sections, s => find(s.rows, r => r.id == id)), r => r != nil)
 
+func syncBar() {
+    bar = [["id": "done", "title": data.doneBar.title, "enabled": data.doneBar.enabled, "hidden": data.doneBar.hidden]]
+}
+
 func syncInputs() {
     let vals = data.inputValues
     if count(vals) > 0 { f0 = vals[0] }
@@ -46,15 +56,26 @@ func syncInputs() {
     if count(vals) > 3 { f3 = vals[3] }
     if count(vals) > 4 { f4 = vals[4] }
     if count(vals) > 5 { f5 = vals[5] }
+    if count(vals) > 6 { f6 = vals[6] }
+    if count(vals) > 7 { f7 = vals[7] }
+    if count(vals) > 8 { f8 = vals[8] }
+    if count(vals) > 9 { f9 = vals[9] }
+    if count(vals) > 10 { f10 = vals[10] }
+    if count(vals) > 11 { f11 = vals[11] }
 }
 
 on appear() {
     regramForm.appear()
-    bar = data.doneBar
+    syncBar()
     if !didRevealFocus && data.focusId != "" {
         didRevealFocus = true
         ui.reveal(data.focusId)
     }
+}
+
+on reappear() {
+    regramForm.appear()
+    syncBar()
 }
 
 on disappear() {
@@ -63,7 +84,7 @@ on disappear() {
 
 on change(slot) {
     if slot == "data" {
-        bar = data.doneBar
+        syncBar()
         if data.inputSync != lastInputSync {
             lastInputSync = data.inputSync
             syncInputs()
@@ -142,8 +163,17 @@ on update(id, value) {
     regramForm.slider(id, value)
 }
 
-on done() {
-    regramForm.done()
+on barButton(id) {
+    if id == "done" {
+        regramForm.done()
+    }
+}
+
+component FormRowTitleDesc(title, desc, color = "text", enabled = true) {
+    VStack(spacing: 3, alignment: .leading) {
+        Text(title).font(.row).color(enabled ? color : "secondary").padding(bottom: 1)
+        Text(desc).font(.body).color("secondary").padding(bottom: 1)
+    }.justify(.spaceBetween).padding(top: 5, bottom: 3).fillHeight().accessibility(title, help: desc)
 }
 
 component FormInputRow(row) {
@@ -156,7 +186,13 @@ component FormInputRow(row) {
         else if row.slot == 2 { InputRow(text: $f2, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
         else if row.slot == 3 { InputRow(text: $f3, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
         else if row.slot == 4 { InputRow(text: $f4, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
-        else { InputRow(text: $f5, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
+        else if row.slot == 5 { InputRow(text: $f5, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
+        else if row.slot == 6 { InputRow(text: $f6, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
+        else if row.slot == 7 { InputRow(text: $f7, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
+        else if row.slot == 8 { InputRow(text: $f8, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
+        else if row.slot == 9 { InputRow(text: $f9, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
+        else if row.slot == 10 { InputRow(text: $f10, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
+        else { InputRow(text: $f11, id: row.id, placeholder: row.placeholder, limit: row.limit, secure: row.secure, prefix: row.prefix) }
         if row.error != "" {
             Text(row.error).font(.caption).color(.red).padding(leading: rowInset, bottom: 8, trailing: rowInset)
         }
@@ -178,7 +214,7 @@ component FormRow(row) {
     } else if row.kind == "link" {
         Row(id: row.id, height: row.desc != "" ? 48 : listRowHeight, enabled: row.enabled) {
             if row.desc != "" {
-                RowTitleDesc(title: row.title, desc: row.desc, enabled: row.enabled, descColor: "secondary").grow(1)
+                FormRowTitleDesc(title: row.title, desc: row.desc, color: row.color, enabled: row.enabled).grow(1)
             } else {
                 RowTitle(text: row.title, color: row.color, enabled: row.enabled)
                 Spacer()
@@ -191,7 +227,7 @@ component FormRow(row) {
     } else if row.kind == "action" {
         Row(id: row.id, height: row.desc != "" ? 48 : listRowHeight, enabled: row.enabled) {
             if row.desc != "" {
-                RowTitleDesc(title: row.title, desc: row.desc, enabled: row.enabled, descColor: "secondary").grow(1)
+                FormRowTitleDesc(title: row.title, desc: row.desc, color: row.color, enabled: row.enabled).grow(1)
             } else {
                 RowTitle(text: row.title, color: row.color, enabled: row.enabled)
                 Spacer()
@@ -201,7 +237,7 @@ component FormRow(row) {
     } else if row.kind == "value" {
         Row(id: row.id, height: row.desc != "" ? 48 : listRowHeight, enabled: row.clickable && row.enabled) {
             if row.desc != "" {
-                RowTitleDesc(title: row.title, desc: row.desc, enabled: row.enabled, descColor: "secondary").grow(1)
+                FormRowTitleDesc(title: row.title, desc: row.desc, color: row.color, enabled: row.enabled).grow(1)
             } else {
                 RowTitle(text: row.title, color: row.color, enabled: row.enabled)
                 Spacer()
@@ -215,7 +251,7 @@ component FormRow(row) {
     } else if row.kind == "check" {
         Row(id: row.id, height: row.desc != "" ? 48 : listRowHeight, enabled: row.enabled) {
             if row.desc != "" {
-                RowTitleDesc(title: row.title, desc: row.desc, enabled: row.enabled, descColor: "secondary").grow(1)
+                FormRowTitleDesc(title: row.title, desc: row.desc, color: row.color, enabled: row.enabled).grow(1)
             } else {
                 RowTitle(text: row.title, color: row.color, enabled: row.enabled)
                 Spacer()

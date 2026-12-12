@@ -13,7 +13,7 @@ on toggle(id) {
 
 on open(id) {
     if id == "reset" {
-        ui.confirm("confirmReset", data.reset, data.resetConfirm, data.reset)
+        ui.confirm("confirmReset", data.reset, l10n("Chat.Confirm.ActionUndonable"), data.reset, true)
     }
 }
 

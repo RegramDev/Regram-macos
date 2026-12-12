@@ -266,7 +266,7 @@ func drawInstantPageImageFile(arguments: TransformImageArguments, data: ImageRen
             if let color = arguments.emptyColor {
                 switch color {
                 case let .color(color):
-                    if imageRequiresInversion(fullSizeImage), let tintedImage = generateTintedImage(image: fullSizeImage, color: color) {
+                    if imageRequiresInversion(fullSizeImage), let tintedImage = generateTintedImage(image: fullSizeImage, color: color, flipVertical: false) {
                        fullSizeImage = tintedImage
                     }
                 default:
