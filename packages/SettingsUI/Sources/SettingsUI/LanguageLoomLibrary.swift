@@ -7,7 +7,7 @@ import TelegramContext
 import TelegramCore
 import TelegramTheme
 import TelegramUtils
-import RegramServices
+import RezaServices
 
 enum LanguageLoomLibrary {
     static func make(context: any AccountContextProtocol) -> LoomLibraries {

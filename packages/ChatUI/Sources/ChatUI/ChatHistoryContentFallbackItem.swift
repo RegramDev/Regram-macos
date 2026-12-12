@@ -11,7 +11,7 @@ import TelegramCore
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
-import RegramCore
+import RezaCore
 import Quartz.ImageKit
 
 final class ChatHistoryContentFallbackItem: HostedRowItem, ChatHistoryMessageRow {

@@ -9,7 +9,7 @@ let package = Package(
         .library(name: "ChatHistoryModel", targets: ["ChatHistoryModel"]),
     ],
     dependencies: [
-        .package(name: "RegramServices", path: "../RegramServices"),
+        .package(name: "RezaServices", path: "../RezaServices"),
         .package(name: "SharedCore", path: "../SharedCore"),
         .package(name: "LoomNativeShimmer", path: "../LoomNativeShimmer"),
         .package(name: "InlineStickerLayer", path: "../InlineStickerLayer"),
@@ -30,7 +30,7 @@ let package = Package(
         .target(
             name: "ChatHistoryModel",
             dependencies: [
-                .product(name: "RegramServices", package: "RegramServices"),
+                .product(name: "RezaServices", package: "RezaServices"),
                 .product(name: "ChatPermissions", package: "ChatModeTypes"),
                 .product(name: "SharedCore", package: "SharedCore"),
                 .product(name: "LoomNativeShimmer", package: "LoomNativeShimmer"),
@@ -54,7 +54,7 @@ let package = Package(
             name: "ChatHistoryModelTests",
             dependencies: [
                 "ChatHistoryModel",
-                .product(name: "RegramServices", package: "RegramServices"),
+                .product(name: "RezaServices", package: "RezaServices"),
                 .product(name: "MessageUtils", package: "MessageUtils"),
                 .product(name: "SharedCore", package: "SharedCore"),
                 .product(name: "TelegramUtils", package: "TelegramUtils"),

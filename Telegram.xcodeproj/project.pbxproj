@@ -120,7 +120,7 @@
 		275DDC3A267B8702009CF884 /* bot_menu_close.tgs in Resources */ = {isa = PBXBuildFile; fileRef = 275DDC38267B8701009CF884 /* bot_menu_close.tgs */; };
 		275DDC3B267B8702009CF884 /* bot_close_menu.tgs in Resources */ = {isa = PBXBuildFile; fileRef = 275DDC39267B8702009CF884 /* bot_close_menu.tgs */; };
 		275E4B402EEC24C400BC1A68 /* Sparkle.framework in Copy Files */ = {isa = PBXBuildFile; fileRef = 9F0BCD9E2087BABC001D8D8A /* Sparkle.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
-		275E4B432EEC31DF00BC1A68 /* Regram.icon in Resources */ = {isa = PBXBuildFile; fileRef = 275E4B422EEC31DF00BC1A68 /* Regram.icon */; };
+		275E4B432EEC31DF00BC1A68 /* Reza.icon in Resources */ = {isa = PBXBuildFile; fileRef = 275E4B422EEC31DF00BC1A68 /* Reza.icon */; };
 		A14B3C5D6E7F890123456702 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A14B3C5D6E7F890123456701 /* AppIcon.icon */; };
 		275E4B492EF0287E00BC1A68 /* dice_roll.tgs in Resources */ = {isa = PBXBuildFile; fileRef = 275E4B482EF0287E00BC1A68 /* dice_roll.tgs */; };
 		275E851F2B20C79E007A72CA /* MetalEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 275E851E2B20C79E007A72CA /* MetalEngine */; };
@@ -581,7 +581,7 @@
 		CC11FAB07FF8D44C77390F52 /* ColdStartStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20C3CFEC0110546E4A4109F0 /* ColdStartStrings.swift */; };
 		55E96F0E2B7226118561B014 /* DatabaseKeyRotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1831E0E490D7F5382369C6ED /* DatabaseKeyRotation.swift */; };
 		4B9679F90FE2EF0F0FD21C7A /* PasscodeUIHooksInstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47318F78978A06BD3FA4B985 /* PasscodeUIHooksInstall.swift */; };
-		E83AD432732D5B3FA3BA9F2D /* RegramUI in Frameworks */ = {isa = PBXBuildFile; productRef = 84A1701E123256D7A0BC172E /* RegramUI */; };
+		E83AD432732D5B3FA3BA9F2D /* RezaUI in Frameworks */ = {isa = PBXBuildFile; productRef = 84A1701E123256D7A0BC172E /* RezaUI */; };
 		803CFDF764EE45BD8E2BF38A /* RegramAppearanceIntegration.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7C88C7600AA4E26AFE2B15B /* RegramAppearanceIntegration.swift */; };
 		1BCDBD573C254AA69AF06F28 /* RegramRestart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F8C66E561C84F2EAD6433CB /* RegramRestart.swift */; };
 		C0DEBACC1000000000000001 /* AccountResetSupport in Frameworks */ = {isa = PBXBuildFile; productRef = C0DEBACC1000000000000003 /* AccountResetSupport */; };
@@ -1162,7 +1162,7 @@
 		275C14122A61780F000DDACF /* expired_story.tgs */ = {isa = PBXFileReference; lastKnownFileType = file; path = expired_story.tgs; sourceTree = "<group>"; };
 		275DDC38267B8701009CF884 /* bot_menu_close.tgs */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; path = bot_menu_close.tgs; sourceTree = "<group>"; };
 		275DDC39267B8702009CF884 /* bot_close_menu.tgs */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; path = bot_close_menu.tgs; sourceTree = "<group>"; };
-		275E4B422EEC31DF00BC1A68 /* Regram.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Regram.icon; sourceTree = "<group>"; };
+		275E4B422EEC31DF00BC1A68 /* Reza.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = Reza.icon; sourceTree = "<group>"; };
 		A14B3C5D6E7F890123456701 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		275E4B482EF0287E00BC1A68 /* dice_roll.tgs */ = {isa = PBXFileReference; lastKnownFileType = file; path = dice_roll.tgs; sourceTree = "<group>"; };
 		275E4B4A2EFA778C00BC1A68 /* menu_cocoon.tgs */ = {isa = PBXFileReference; lastKnownFileType = file; path = menu_cocoon.tgs; sourceTree = "<group>"; };
@@ -1864,9 +1864,9 @@
 		345CA31BC0A2A11FA5B91D15 /* SelectColorUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SelectColorUI; path = packages/SelectColorUI; sourceTree = "<group>"; };
 		DC03D85B85DFD13971D4E5B3 /* GiftCraftingUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GiftCraftingUI; path = packages/GiftCraftingUI; sourceTree = "<group>"; };
 		7EFAFFDDB86A365C817F7F0A /* PasscodeCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = PasscodeCore; path = "submodules/telegram-ios/submodules/PasscodeCore"; sourceTree = "<group>"; };
-		07E4B76459635253B4E87382 /* RegramCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RegramCore; path = packages/RegramCore; sourceTree = "<group>"; };
-		2BCDD1CA2BB95F89B64252CE /* RegramUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RegramUI; path = packages/RegramUI; sourceTree = "<group>"; };
-		259F0794284456B8AD3BCBF5 /* RegramServices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RegramServices; path = packages/RegramServices; sourceTree = "<group>"; };
+		07E4B76459635253B4E87382 /* RezaCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RezaCore; path = packages/RezaCore; sourceTree = "<group>"; };
+		2BCDD1CA2BB95F89B64252CE /* RezaUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RezaUI; path = packages/RezaUI; sourceTree = "<group>"; };
+		259F0794284456B8AD3BCBF5 /* RezaServices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RezaServices; path = packages/RezaServices; sourceTree = "<group>"; };
 		E7C88C7600AA4E26AFE2B15B /* RegramAppearanceIntegration.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RegramAppearanceIntegration.swift; sourceTree = "<group>"; };
 		7F8C66E561C84F2EAD6433CB /* RegramRestart.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RegramRestart.swift; sourceTree = "<group>"; };
 		BA0F7C5D0E2393517FE68382 /* ModelPreviewService.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = ModelPreviewService.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -2044,7 +2044,7 @@
 				8E38A44712FA4542A5CF8D80 /* VerifyAgeUI in Frameworks */,
 				07EDD2B662264351B2D102DE /* EditTagLabelUI in Frameworks */,
 				7BE4259A2C3D4D73BBBC2302 /* SelectCountryUI in Frameworks */,
-				E83AD432732D5B3FA3BA9F2D /* RegramUI in Frameworks */,
+				E83AD432732D5B3FA3BA9F2D /* RezaUI in Frameworks */,
 				53C2655B791449A18A453BBD /* GroupsInCommonUI in Frameworks */,
 				1A5020AA2A29D601CE328725 /* HostedRows in Frameworks */,
 				07E195F08B8C18D68CE5D54E /* LoomUI in Frameworks */,
@@ -2785,9 +2785,9 @@
 				CBE224712F9F44AAA680D412 /* VerifyAgeUI */,
 				F70986F290D0462F9CEF770F /* EditTagLabelUI */,
 				447E693028674930A9722A3F /* SelectCountryUI */,
-				07E4B76459635253B4E87382 /* RegramCore */,
-				2BCDD1CA2BB95F89B64252CE /* RegramUI */,
-				259F0794284456B8AD3BCBF5 /* RegramServices */,
+				07E4B76459635253B4E87382 /* RezaCore */,
+				2BCDD1CA2BB95F89B64252CE /* RezaUI */,
+				259F0794284456B8AD3BCBF5 /* RezaServices */,
 				2382F66FCB03472CB031B1D7 /* GroupsInCommonUI */,
 				3E68F7E747CA2DE3EB258E2D /* HostedRows */,
 				A462C7AA534090FE1208632D /* Loom */,
@@ -3571,7 +3571,7 @@
 				C253A9721D92F9F100CDC850 /* Localizable.strings */,
 				5E1A0C107B1D4E2F00A1C0DE /* Localizable.strings */,
 				D098C71A1D7E175A007784E4 /* Assets.xcassets */,
-				275E4B422EEC31DF00BC1A68 /* Regram.icon */,
+				275E4B422EEC31DF00BC1A68 /* Reza.icon */,
 				A14B3C5D6E7F890123456701 /* AppIcon.icon */,
 			);
 			name = "supporting-files";
@@ -3934,7 +3934,7 @@
 				63263708E31A48DE80557F02 /* VerifyAgeUI */,
 				7C9B791DE6E3430FADA989DF /* EditTagLabelUI */,
 				857E4375FE0F41E9A737B925 /* SelectCountryUI */,
-				84A1701E123256D7A0BC172E /* RegramUI */,
+				84A1701E123256D7A0BC172E /* RezaUI */,
 				8C849FFE3CF443CEAAFD9A65 /* GroupsInCommonUI */,
 				203CEE96C94DA8D9DB43739E /* HostedRows */,
 				7584E442167FCA79F55010D1 /* LoomUI */,
@@ -4492,9 +4492,9 @@
 			);
 			mainGroup = D098C70C1D7E175A007784E4;
 			packageReferences = (
-				B7B0E9A52B99523BAB1DFD86 /* XCLocalSwiftPackageReference "packages/RegramServices" */,
-				E6847C64125E57E996743CCA /* XCLocalSwiftPackageReference "packages/RegramUI" */,
-				96295964D06C55868CFC39B7 /* XCLocalSwiftPackageReference "packages/RegramCore" */,
+				B7B0E9A52B99523BAB1DFD86 /* XCLocalSwiftPackageReference "packages/RezaServices" */,
+				E6847C64125E57E996743CCA /* XCLocalSwiftPackageReference "packages/RezaUI" */,
+				96295964D06C55868CFC39B7 /* XCLocalSwiftPackageReference "packages/RezaCore" */,
 				DECA1B6EC0DE000000000005 /* XCLocalSwiftPackageReference "packages/ApiCredentials" */,
 				023713C4EE024FAD91CF7C0F /* XCLocalSwiftPackageReference "packages/NotificationsCore" */,
 				8412CCD8FD1ED53B957DC5A9 /* XCLocalSwiftPackageReference "packages/AvatarUI" */,
@@ -4709,7 +4709,7 @@
 				27D8B5DC2E0DC4F50033136D /* left.png in Resources */,
 				27CCE8332B839B7100F7C687 /* coin_anim.png in Resources */,
 				2729341C2779A35C00F10D3C /* menu_select_multiple.tgs in Resources */,
-				275E4B432EEC31DF00BC1A68 /* Regram.icon in Resources */,
+				275E4B432EEC31DF00BC1A68 /* Reza.icon in Resources */,
 				A14B3C5D6E7F890123456702 /* AppIcon.icon in Resources */,
 				2773A56825FA4E4B00AB45E9 /* voice_chat_raise_hand_7.tgs in Resources */,
 				270FD5942C500B8A000070E6 /* duck_webapp_error.tgs in Resources */,
@@ -5511,7 +5511,7 @@
 			buildSettings = {
 				ARCHS = "$(ARCHS_STANDARD)";
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = AppIcon;
-				ASSETCATALOG_COMPILER_APPICON_NAME = Regram;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Reza;
 				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_USE_OPTIMIZATION_PROFILE = NO;
@@ -5576,8 +5576,8 @@
 					"-no_exported_symbols",
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos;
-				PRODUCT_NAME = Regram;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos;
+				PRODUCT_NAME = Reza;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				STRINGS_FILE_OUTPUT_ENCODING = binary;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = PRODUCTION;
@@ -5630,7 +5630,7 @@
 				OTHER_CODE_SIGN_FLAGS = "";
 				OTHER_LDFLAGS = "";
 				OTHER_SWIFT_FLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.share;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = NO;
@@ -5687,7 +5687,7 @@
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited)";
 				"OTHER_SWIFT_FLAGS[arch=*]" = "";
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.share;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = NO;
@@ -5753,7 +5753,7 @@
 			buildSettings = {
 				ARCHS = "$(ARCHS_STANDARD)";
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = AppIcon;
-				ASSETCATALOG_COMPILER_APPICON_NAME = Regram;
+				ASSETCATALOG_COMPILER_APPICON_NAME = Reza;
 				SWIFT_ENABLE_EMIT_CONST_VALUES = YES;
 				CLANG_CXX_LANGUAGE_STANDARD = "c++20";
 				CLANG_ENABLE_MODULES = YES;
@@ -5818,8 +5818,8 @@
 					"-ObjC",
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos;
-				PRODUCT_NAME = Regram;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos;
+				PRODUCT_NAME = Reza;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_COMPILATION_MODE = singlefile;
@@ -5852,7 +5852,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.ModelPreviewService;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.ModelPreviewService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -5883,7 +5883,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.LoomAssetService;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.LoomAssetService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -5914,7 +5914,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.LoomCMSVerifier;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.LoomCMSVerifier;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -5945,7 +5945,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.AudioDecodeService;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.AudioDecodeService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -5981,7 +5981,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.ModelPreviewService;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.ModelPreviewService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6018,7 +6018,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.LoomAssetService;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.LoomAssetService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6055,7 +6055,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.LoomCMSVerifier;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.LoomCMSVerifier;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6092,7 +6092,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.AudioDecodeService;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.AudioDecodeService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6125,7 +6125,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.LottieRender;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.LottieRender;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6157,7 +6157,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.LiveCaptions;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.LiveCaptions;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6189,7 +6189,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.LoomCompile;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.LoomCompile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6221,7 +6221,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.ImageDecode;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.ImageDecode;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6252,7 +6252,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.CodeHighlight;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.CodeHighlight;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6283,7 +6283,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.MediaDecode;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.MediaDecode;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6315,7 +6315,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.MediaDecodeStandby;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.MediaDecodeStandby;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6347,7 +6347,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.WidgetService;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.WidgetService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6384,7 +6384,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.LottieRender;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.LottieRender;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6422,7 +6422,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.LiveCaptions;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.LiveCaptions;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6460,7 +6460,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.LoomCompile;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.LoomCompile;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6498,7 +6498,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.ImageDecode;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.ImageDecode;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6535,7 +6535,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.CodeHighlight;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.CodeHighlight;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6572,7 +6572,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.MediaDecode;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.MediaDecode;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6610,7 +6610,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.MediaDecodeStandby;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.MediaDecodeStandby;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6648,7 +6648,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.WidgetService;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.WidgetService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6670,7 +6670,7 @@
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				HEADER_SEARCH_PATHS = "$(SDKROOT)/usr/include/libxml2";
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.UpdateDelta;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.UpdateDelta;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				VALID_ARCHS = "arm64 x86_64";
@@ -6690,7 +6690,7 @@
 				GCC_C_LANGUAGE_STANDARD = gnu11;
 				HEADER_SEARCH_PATHS = "$(SDKROOT)/usr/include/libxml2";
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.UpdateDelta;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.UpdateDelta;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
 				VALID_ARCHS = "arm64 x86_64";
@@ -6723,7 +6723,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.Document;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.Document;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6760,7 +6760,7 @@
 					"-Xlinker",
 					"-no_exported_symbols",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.Document;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.Document;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SKIP_INSTALL = YES;
@@ -6780,7 +6780,7 @@
 				VALID_ARCHS = "arm64 x86_64";
 				DEVELOPMENT_TEAM = 6N38VWS5BX;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.DocumentFast;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.DocumentFast;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_REFLECTION_METADATA_LEVEL = none;
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
@@ -6812,7 +6812,7 @@
 				VALID_ARCHS = "arm64 x86_64";
 				DEVELOPMENT_TEAM = 6N38VWS5BX;
 				ONLY_ACTIVE_ARCH = YES;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.DocumentRecognition;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.DocumentRecognition;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_REFLECTION_METADATA_LEVEL = none;
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
@@ -6844,7 +6844,7 @@
 				VALID_ARCHS = "arm64 x86_64";
 				DEVELOPMENT_TEAM = 6N38VWS5BX;
 				ONLY_ACTIVE_ARCH = NO;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.DocumentFast;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.DocumentFast;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_REFLECTION_METADATA_LEVEL = none;
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
@@ -6882,7 +6882,7 @@
 				VALID_ARCHS = "arm64 x86_64";
 				DEVELOPMENT_TEAM = 6N38VWS5BX;
 				ONLY_ACTIVE_ARCH = NO;
-				PRODUCT_BUNDLE_IDENTIFIER = app.regram.macos.DocumentRecognition;
+				PRODUCT_BUNDLE_IDENTIFIER = app.reza.macos.DocumentRecognition;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_REFLECTION_METADATA_LEVEL = none;
 				MACOSX_DEPLOYMENT_TARGET = 10.13;
@@ -6926,7 +6926,7 @@
 			"CLANG_CXX_LANGUAGE_STANDARD" = "c++20";
 			"GCC_OPTIMIZATION_LEVEL" = "2";
 			"MACOSX_DEPLOYMENT_TARGET" = "10.13";
-			"PRODUCT_BUNDLE_IDENTIFIER" = "app.regram.macos.calls.RemoteVideo";
+			"PRODUCT_BUNDLE_IDENTIFIER" = "app.reza.macos.calls.RemoteVideo";
 			"PRODUCT_NAME" = "$(TARGET_NAME)";
 			"SKIP_INSTALL" = "YES";
 			"INFOPLIST_FILE" = "packages/CallsMediaIsolation/service/RemoteVideo-Info.plist";
@@ -6954,7 +6954,7 @@
 			"CLANG_CXX_LANGUAGE_STANDARD" = "c++20";
 			"GCC_OPTIMIZATION_LEVEL" = "2";
 			"MACOSX_DEPLOYMENT_TARGET" = "10.13";
-			"PRODUCT_BUNDLE_IDENTIFIER" = "app.regram.macos.calls.RemoteVideo";
+			"PRODUCT_BUNDLE_IDENTIFIER" = "app.reza.macos.calls.RemoteVideo";
 			"PRODUCT_NAME" = "$(TARGET_NAME)";
 			"SKIP_INSTALL" = "YES";
 			"INFOPLIST_FILE" = "packages/CallsMediaIsolation/service/RemoteVideo-Info.plist";
@@ -7157,9 +7157,9 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = packages/TelegramUtils;
 		};
-		96295964D06C55868CFC39B7 /* XCLocalSwiftPackageReference "packages/RegramCore" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/RegramCore; };
-		E6847C64125E57E996743CCA /* XCLocalSwiftPackageReference "packages/RegramUI" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/RegramUI; };
-		B7B0E9A52B99523BAB1DFD86 /* XCLocalSwiftPackageReference "packages/RegramServices" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/RegramServices; };
+		96295964D06C55868CFC39B7 /* XCLocalSwiftPackageReference "packages/RezaCore" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/RezaCore; };
+		E6847C64125E57E996743CCA /* XCLocalSwiftPackageReference "packages/RezaUI" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/RezaUI; };
+		B7B0E9A52B99523BAB1DFD86 /* XCLocalSwiftPackageReference "packages/RezaServices" */ = {isa = XCLocalSwiftPackageReference; relativePath = packages/RezaServices; };
 		C21D16A00100000000000004 /* XCLocalSwiftPackageReference "packages/OnDeviceSpeech" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = packages/OnDeviceSpeech;
@@ -7888,7 +7888,7 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = GiftCraftingUI;
 		};
-		84A1701E123256D7A0BC172E /* RegramUI */ = {isa = XCSwiftPackageProductDependency; package = E6847C64125E57E996743CCA; productName = RegramUI; };
+		84A1701E123256D7A0BC172E /* RezaUI */ = {isa = XCSwiftPackageProductDependency; package = E6847C64125E57E996743CCA; productName = RezaUI; };
 		C0DEBACC1000000000000003 /* AccountResetSupport */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = AccountResetSupport;

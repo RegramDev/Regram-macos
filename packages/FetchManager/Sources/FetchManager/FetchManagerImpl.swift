@@ -3,7 +3,7 @@ import IdentifiedEquatable
 import Postbox
 import TelegramCore
 import SwiftSignalKit
-import RegramCore
+import RezaCore
 
 public struct FetchManagerLocationEntryId: ValueEquatable, Hashable {
     public let location: FetchManagerLocation

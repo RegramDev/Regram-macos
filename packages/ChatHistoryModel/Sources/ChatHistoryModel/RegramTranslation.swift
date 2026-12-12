@@ -3,8 +3,8 @@ import Postbox
 import TelegramCore
 import SwiftSignalKit
 import MessageUtils
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 
 public enum ChatHistoryTranslationSource {
     case richMessage(MessageId?, InstantPage?)

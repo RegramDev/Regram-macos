@@ -11,8 +11,8 @@ import InputView
 import LoomCore
 import LoomTelegram
 import LoomUI
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import ChatHistoryModel
 
 private struct OutgoingTranslationState: Equatable {
@@ -113,8 +113,8 @@ public func regramPresentOutgoingTranslation(context: any AccountContextProtocol
     }
     let language = Locale(identifier: appCurrentLanguage.primaryLanguage.languageCode).localizedString(forIdentifier: target) ?? target
     guard let environment = (context as? LoomUIContextProviding)?.loomUI else { return false }
-    let libraries = LoomLibraries([LoomTelegramLibraries.regramChatForms])
-    libraries.implementSource("regramChatForms.outgoingTranslation") { _, _, update in
+    let libraries = LoomLibraries([LoomTelegramLibraries.rezaChatForms])
+    libraries.implementSource("rezaChatForms.outgoingTranslation") { _, _, update in
         let disposable = (combineLatest(promise.get(), appearanceSignal) |> deliverOnMainQueue).startStrict(next: { value, _ in
             update(.record([
                 "targetHeader": .string(outgoingTranslationString("outgoingTranslation.target") + ": " + language),
@@ -129,17 +129,17 @@ public func regramPresentOutgoingTranslation(context: any AccountContextProtocol
         })
         return { disposable.dispose() }
     }
-    libraries.implementAction("regramChatForms.retryOutgoingTranslation") { _, _ in
+    libraries.implementAction("rezaChatForms.retryOutgoingTranslation") { _, _ in
         translate()
     }
-    libraries.implementAction("regramChatForms.acceptOutgoingTranslation") { _, _ in
+    libraries.implementAction("rezaChatForms.acceptOutgoingTranslation") { _, _ in
         accept()
     }
-    libraries.implementAction("regramChatForms.cancelOutgoingTranslation") { _, _ in
+    libraries.implementAction("rezaChatForms.cancelOutgoingTranslation") { _, _ in
         cancel()
     }
     guard let modal = LoomScreens.make(
-        .bundled(id: "regram.outgoingtranslation", bundle: .module),
+        .bundled(id: "reza.outgoingtranslation", bundle: .module),
         environment: environment,
         account: context,
         title: outgoingTranslationString("outgoingTranslation.preview"),

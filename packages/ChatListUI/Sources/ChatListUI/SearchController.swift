@@ -15,8 +15,8 @@ import BasicAlerts
 import ShortPeerRow
 import ChatHistoryModel
 import ChatModeTypes
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import AppAnalytics
 import HiddenChats
 import LoomCore

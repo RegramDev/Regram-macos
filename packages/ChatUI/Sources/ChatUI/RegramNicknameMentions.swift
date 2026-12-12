@@ -6,7 +6,7 @@ import TelegramContext
 import TelegramUtils
 import InputView
 import SwiftSignalKit
-import RegramCore
+import RezaCore
 
 func regramNicknameMentionText(peer: Peer, suffix: String, enabled: Bool) -> NSAttributedString? {
     guard enabled, let user = peer as? TelegramUser else { return nil }

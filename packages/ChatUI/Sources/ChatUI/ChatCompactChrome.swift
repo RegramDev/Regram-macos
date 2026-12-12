@@ -11,7 +11,7 @@ import PremiumStatusViews
 import TelegramContext
 import TelegramCore
 import TelegramUtils
-import RegramCore
+import RezaCore
 
 enum ChatCompactChrome {
     static func isLeftAligned(isIncoming: Bool, isBubbled: Bool, accountId: Int64) -> Bool {

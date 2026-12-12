@@ -10,8 +10,8 @@ import Localization
 import InputDataUI
 import LoomCore
 import InAppSettings
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import SwiftSignalKit
 
 private struct RegramOrderedPeerInfoEntry: PeerInfoEntry {

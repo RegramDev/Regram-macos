@@ -1,6 +1,6 @@
-import RegramCore
-import RegramSignals
-import RegramServices
+import RezaCore
+import RezaSignals
+import RezaServices
 import DocumentXPC
 import Cocoa
 import ImageDecodeXPC

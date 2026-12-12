@@ -22,7 +22,7 @@ let package = Package(
         .library(name: "TranslateUI", targets: ["TranslateUI"]),
     ],
     dependencies: [
-        .package(name: "RegramServices", path: "../RegramServices"),
+        .package(name: "RezaServices", path: "../RezaServices"),
         .package(name: "RichTextEditor", path: "../../submodules/telegram-ios/submodules/TelegramUI/Components/RichTextEditor"),
         .package(name: "Loom", path: "../Loom"),
         .package(name: "LoomTelegram", path: "../LoomTelegram"),
@@ -32,7 +32,7 @@ let package = Package(
         .target(
             name: "TranslateUI",
             dependencies: [
-                .product(name: "RegramServices", package: "RegramServices"),
+                .product(name: "RezaServices", package: "RezaServices"),
                 .product(name: "RichTextEditorCore", package: "RichTextEditor", condition: nil),
                 .product(name: "LoomCore", package: "Loom"),
                 .product(name: "LoomUI", package: "Loom"),

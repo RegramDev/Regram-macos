@@ -1,6 +1,6 @@
 import AppKit
 import Postbox
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 import TelegramCore
 

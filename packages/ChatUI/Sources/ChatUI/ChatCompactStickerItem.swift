@@ -12,7 +12,7 @@ import TelegramMediaUtils
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
-import RegramCore
+import RezaCore
 
 final class ChatCompactStickerItem: ChatCompactStickerLocationRow, ChatReactionsRow {
     let kind: ChatLoomDrawnSticker.Kind

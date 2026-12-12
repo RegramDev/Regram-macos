@@ -2,7 +2,7 @@ import Foundation
 import Postbox
 import TelegramCore
 import ChatHistoryModel
-import RegramCore
+import RezaCore
 
 struct RegramChatListPeerKey: Hashable {
     let accountId: Int64

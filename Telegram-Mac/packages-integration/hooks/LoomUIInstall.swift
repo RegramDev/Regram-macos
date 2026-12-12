@@ -63,21 +63,21 @@ import MonetizationUI
 import DataUsageUI
 import StoriesUI
 import NewsUI
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 private var loomScreenOverrides: URL? {
     #if DEBUG
     if let directory = ProcessInfo.processInfo.environment["TG_LOOM_OVERRIDES"], !directory.isEmpty {
         return URL(fileURLWithPath: directory, isDirectory: true)
     }
-    return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("Regram Loom Screens")
+    return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("Reza Loom Screens")
     #else
     var flavour = Bundle.main.infoDictionary?["TGLoomFlavour"] as? String ?? "app"
     if flavour.isEmpty || !flavour.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
         flavour = "app"
     }
-    return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("Regram Loom Customizations", isDirectory: true).appendingPathComponent(flavour, isDirectory: true)
+    return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("Reza Loom Customizations", isDirectory: true).appendingPathComponent(flavour, isDirectory: true)
     #endif
 }
 

@@ -8,7 +8,7 @@ from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SPEC = importlib.util.spec_from_file_location("regram_install", ROOT / "scripts/install-regram-release.py")
+SPEC = importlib.util.spec_from_file_location("reza_install", ROOT / "scripts/install-reza-release.py")
 INSTALL = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(INSTALL)
 
@@ -19,12 +19,12 @@ class ReleaseInstallTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
 
-    def app(self, name, value, source="STABLE", bundle="app.regram.macos"):
+    def app(self, name, value, source="STABLE", bundle="app.reza.macos"):
         path = self.root / name
         (path / "Contents/MacOS").mkdir(parents=True)
-        (path / "Contents/MacOS/Regram").write_text(value)
+        (path / "Contents/MacOS/Reza").write_text(value)
         (path / "Contents/Info.plist").write_bytes(plistlib.dumps({
-            "CFBundleIdentifier": bundle, "CFBundleExecutable": "Regram", "SOURCE": source
+            "CFBundleIdentifier": bundle, "CFBundleExecutable": "Reza", "SOURCE": source
         }))
         sparkle = path / "Contents/Frameworks/Sparkle.framework/Versions/B"
         sparkle.mkdir(parents=True, exist_ok=True)
@@ -45,8 +45,8 @@ class ReleaseInstallTests(unittest.TestCase):
         return path
 
     def signing_fixture(self, app=None):
-        app = app or self.app("build/Regram.app", "main")
-        self.mach_o(app / "Contents/MacOS/Regram", universal=True)
+        app = app or self.app("build/Reza.app", "main")
+        self.mach_o(app / "Contents/MacOS/Reza", universal=True)
         framework = app / "Contents/Frameworks/Sparkle.framework"
         version = framework / "Versions/B"
         (version / "Resources").mkdir(parents=True, exist_ok=True)
@@ -59,30 +59,30 @@ class ReleaseInstallTests(unittest.TestCase):
         (framework / "Sparkle").symlink_to("Versions/Current/Sparkle")
         updater = self.code_bundle(version / "Resources/Autoupdate.app", "Autoupdate", "org.sparkle-project.Sparkle.Autoupdate")
         fileop = self.mach_o(updater / "Contents/MacOS/fileop")
-        share = self.code_bundle(app / "Contents/PlugIns/TelegramShare.appex", "TelegramShare", "app.regram.macos.share")
-        xpc = self.code_bundle(share / "Contents/XPCServices/ImageDecodeService.xpc", "ImageDecodeService", "app.regram.macos.ImageDecodeService")
+        share = self.code_bundle(app / "Contents/PlugIns/TelegramShare.appex", "TelegramShare", "app.reza.macos.share")
+        xpc = self.code_bundle(share / "Contents/XPCServices/ImageDecodeService.xpc", "ImageDecodeService", "app.reza.macos.ImageDecodeService")
         library = self.mach_o(app / "Contents/Frameworks/Helper.dylib")
         (app / "Contents/Frameworks/Resource.dylib").write_text("not executable code")
-        (app / "Contents/Resources/RegramCore_RegramCore.bundle/Contents/Resources/ReSieve.mlmodelc").mkdir(parents=True, exist_ok=True)
+        (app / "Contents/Resources/RezaCore_RezaCore.bundle/Contents/Resources/ReSieve.mlmodelc").mkdir(parents=True, exist_ok=True)
         return {"app": app, "framework": framework, "updater": updater, "fileop": fileop, "share": share, "xpc": xpc, "library": library}
 
     def test_installs_release_and_removes_previous_bundle(self):
-        source = self.app("build/Regram.app", "new")
-        destination = self.app("Regram.app", "old", source="DEBUG")
+        source = self.app("build/Reza.app", "new")
+        destination = self.app("Reza.app", "old", source="DEBUG")
         INSTALL.install_application(source, destination, INSTALL.validate_release_bundle)
-        self.assertEqual((destination / "Contents/MacOS/Regram").read_text(), "new")
-        self.assertEqual(list(self.root.glob(".Regram-install-*")), [])
+        self.assertEqual((destination / "Contents/MacOS/Reza").read_text(), "new")
+        self.assertEqual(list(self.root.glob(".Reza-install-*")), [])
         self.assertTrue(source.exists())
 
     def test_stop_checks_only_named_candidates_and_matching_bundle(self):
-        target = self.app("Regram.app", "main")
-        other = self.app("Telegram/Regram.app", "main", bundle="org.telegram.desktop")
+        target = self.app("Reza.app", "main")
+        other = self.app("Telegram/Reza.app", "main", bundle="org.telegram.desktop")
         candidates = subprocess.CompletedProcess([], 0, "12\n34\n56\n", "")
-        processes = subprocess.CompletedProcess([], 0, f"12 {target}/Contents/MacOS/Regram\n34 {other}/Contents/MacOS/Regram\n56 /tmp/unrelated\n", "")
+        processes = subprocess.CompletedProcess([], 0, f"12 {target}/Contents/MacOS/Reza\n34 {other}/Contents/MacOS/Reza\n56 /tmp/unrelated\n", "")
         with mock.patch.object(INSTALL.subprocess, "run", side_effect=[candidates, processes]) as run, \
              mock.patch.object(INSTALL.os, "kill", side_effect=[None, ProcessLookupError()]) as kill:
             INSTALL.stop_running_regram()
-        self.assertEqual([call.args[0] for call in run.call_args_list], [["pgrep", "-x", "Regram"], ["ps", "-p", "12,34,56", "-o", "pid=,comm="]])
+        self.assertEqual([call.args[0] for call in run.call_args_list], [["pgrep", "-x", "Reza"], ["ps", "-p", "12,34,56", "-o", "pid=,comm="]])
         self.assertTrue(all(call.kwargs["timeout"] == 3 for call in run.call_args_list))
         self.assertEqual([call.args[0] for call in kill.call_args_list], [12, 12])
 
@@ -102,8 +102,8 @@ class ReleaseInstallTests(unittest.TestCase):
         kill.assert_not_called()
 
     def test_restores_previous_application_when_installed_validation_fails(self):
-        source = self.app("build/Regram.app", "new")
-        destination = self.app("Regram.app", "old", source="DEBUG")
+        source = self.app("build/Reza.app", "new")
+        destination = self.app("Reza.app", "old", source="DEBUG")
 
         def verify(path):
             INSTALL.validate_release_bundle(path)
@@ -112,32 +112,32 @@ class ReleaseInstallTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "signature"):
             INSTALL.install_application(source, destination, verify)
-        self.assertEqual((destination / "Contents/MacOS/Regram").read_text(), "old")
-        self.assertEqual(list(self.root.glob(".Regram-install-*")), [])
+        self.assertEqual((destination / "Contents/MacOS/Reza").read_text(), "old")
+        self.assertEqual(list(self.root.glob(".Reza-install-*")), [])
 
     def test_rejects_debug_build_without_replacing_installed_app(self):
-        source = self.app("build/Regram.app", "new", source="DEBUG")
-        destination = self.app("Regram.app", "old")
+        source = self.app("build/Reza.app", "new", source="DEBUG")
+        destination = self.app("Reza.app", "old")
         with self.assertRaisesRegex(ValueError, "STABLE"):
             INSTALL.install_application(source, destination, INSTALL.validate_release_bundle)
-        self.assertEqual((destination / "Contents/MacOS/Regram").read_text(), "old")
+        self.assertEqual((destination / "Contents/MacOS/Reza").read_text(), "old")
 
     def test_rejects_debug_library_in_release_bundle(self):
-        source = self.app("build/Regram.app", "new")
-        (source / "Contents/MacOS/Regram.debug.dylib").touch()
+        source = self.app("build/Reza.app", "new")
+        (source / "Contents/MacOS/Reza.debug.dylib").touch()
         with self.assertRaisesRegex(ValueError, "Debug library"):
             INSTALL.validate_release_bundle(source)
 
     def test_does_not_replace_another_application_or_a_symlink(self):
-        source = self.app("build/Regram.app", "new")
-        destination = self.app("Regram.app", "other", bundle="com.example.other")
+        source = self.app("build/Reza.app", "new")
+        destination = self.app("Reza.app", "other", bundle="com.example.other")
         with self.assertRaisesRegex(ValueError, "another application"):
             INSTALL.install_application(source, destination, INSTALL.validate_release_bundle)
         symlink = self.root / "Linked.app"
         symlink.symlink_to(destination)
         with self.assertRaisesRegex(ValueError, "symlink"):
             INSTALL.install_application(source, symlink, INSTALL.validate_release_bundle)
-        self.assertEqual((destination / "Contents/MacOS/Regram").read_text(), "other")
+        self.assertEqual((destination / "Contents/MacOS/Reza").read_text(), "other")
 
     def test_signing_targets_include_nested_helpers_without_signing_bundle_executables_twice(self):
         fixture = self.signing_fixture()
@@ -202,12 +202,12 @@ class ReleaseInstallTests(unittest.TestCase):
 
     def test_skip_build_signs_existing_universal_app_without_rebuilding_or_thinning(self):
         derived = self.root / "UniversalDerivedData"
-        app = self.app("UniversalDerivedData/Build/Products/Release/Regram.app", "main")
+        app = self.app("UniversalDerivedData/Build/Products/Release/Reza.app", "main")
         fixture = self.signing_fixture(app)
-        executable = app / "Contents/MacOS/Regram"
+        executable = app / "Contents/MacOS/Reza"
         original = executable.read_bytes()
         settings = self.root / "Signing.local.json"
-        with mock.patch("sys.argv", ["install-regram-release.py", "--skip-build", "--derived-data", str(derived)]), \
+        with mock.patch("sys.argv", ["install-reza-release.py", "--skip-build", "--derived-data", str(derived)]), \
              mock.patch.object(INSTALL, "SIGNING_SETTINGS", settings), \
              mock.patch.object(INSTALL, "signing_identity", return_value="fixed-identity"), \
              mock.patch.object(INSTALL, "stop_running_regram"), \
@@ -227,10 +227,10 @@ class ReleaseInstallTests(unittest.TestCase):
 
     def test_unsigned_uses_adhoc_without_saving_signing_settings(self):
         derived = self.root / "UnsignedDerivedData"
-        app = self.app("UnsignedDerivedData/Build/Products/Release/Regram.app", "main")
+        app = self.app("UnsignedDerivedData/Build/Products/Release/Reza.app", "main")
         fixture = self.signing_fixture(app)
         settings = self.root / "Signing.local.json"
-        with mock.patch("sys.argv", ["install-regram-release.py", "--skip-build", "--unsigned", "--derived-data", str(derived)]), \
+        with mock.patch("sys.argv", ["install-reza-release.py", "--skip-build", "--unsigned", "--derived-data", str(derived)]), \
              mock.patch.object(INSTALL, "SIGNING_SETTINGS", settings), \
              mock.patch.object(INSTALL, "stop_running_regram"), \
              mock.patch.object(INSTALL, "install_application") as install, \

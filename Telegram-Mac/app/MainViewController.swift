@@ -1,5 +1,5 @@
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import Cocoa
 import Localization
 import TGUIKit
@@ -46,7 +46,7 @@ func storeUpdateAvailability() -> Signal<Bool, NoError> {
 }
 
 private func makeStoreMainUpdateContext() -> MainUpdateContext {
-    guard Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true else {
+    guard Bundle.main.object(forInfoDictionaryKey: "RezaUpdatesDisabled") as? Bool != true else {
         return MainUpdateContext(status: .single(.unavailable), install: {}, agesUpdate: false)
     }
     let dismissed = ValuePipe<MainUpdatePhase>()
@@ -280,7 +280,7 @@ class MainViewController: TelegramGenericViewController<MainController_View> {
         }
         genericView.addContentView(self.tabController.view)
 
-        if !context.isSupport && Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true {
+        if !context.isSupport && Bundle.main.object(forInfoDictionaryKey: "RezaUpdatesDisabled") as? Bool != true {
             #if APP_STORE
             updateChrome = makeMainUpdate(context: context, update: makeStoreMainUpdateContext())
             #else

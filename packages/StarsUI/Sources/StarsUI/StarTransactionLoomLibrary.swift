@@ -1,7 +1,7 @@
 import ChatHistoryModel
 import Cocoa
 import Foundation
-import RegramCore
+import RezaCore
 import TGUIKit
 import UniqueGiftBackground
 import TelegramCore

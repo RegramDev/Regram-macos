@@ -15,7 +15,7 @@ import LoomUI
 import LocalAnimations
 import ColorPalette
 import ShortPeerRow
-import RegramCore
+import RezaCore
 
 enum ChatListChromeLoomLibrary {
     struct Folders: Equatable {

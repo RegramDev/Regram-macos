@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 import FeatureNavigation
 import InputDataUI
 import Cocoa

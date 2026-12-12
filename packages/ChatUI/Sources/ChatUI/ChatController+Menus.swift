@@ -12,7 +12,7 @@ import LocalAnimations
 import TelegramContext
 import TelegramUtils
 import Localization
-import RegramCore
+import RezaCore
 
 extension ChatController {
     func buildChatActionsMenu() -> ContextMenu? {

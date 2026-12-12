@@ -7,7 +7,7 @@ import TelegramCore
 import TelegramTheme
 import TelegramContext
 import TGUIKit
-import RegramCore
+import RezaCore
 
 extension ChatCompactChrome {
     private final class CachedThreadDateFormatter {

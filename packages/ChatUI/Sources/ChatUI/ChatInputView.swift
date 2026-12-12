@@ -18,8 +18,8 @@ import TelegramMediaUtils
 import InAppSettings
 import ChatHistoryModel
 import AlertsUI
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import InputTextView
 import FeatureNavigation
 import InputDataUI

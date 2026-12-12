@@ -29,7 +29,7 @@ import TelegramMediaImages
 import MediaFetchPolicy
 import MediaFileSaving
 import ChatHistoryModel
-import RegramCore
+import RezaCore
 
 enum ChatListLoomRows {
     static func key(_ id: UIChatListEntryId) -> String {

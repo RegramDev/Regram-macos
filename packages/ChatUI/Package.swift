@@ -93,7 +93,7 @@ let package = Package(
         .library(name: "ChatUI", targets: ["ChatUI"]),
     ],
     dependencies: [
-        .package(name: "RegramServices", path: "../RegramServices"),
+        .package(name: "RezaServices", path: "../RezaServices"),
         .package(path: "../LottiePlayer"),
         .package(path: "../ChatActivityGeometry"),
         .package(name: "AIAssistantUI", path: "../AIAssistantUI"),
@@ -111,7 +111,7 @@ let package = Package(
         .target(
             name: "ChatUI",
             dependencies: [
-                .product(name: "RegramServices", package: "RegramServices"),
+                .product(name: "RezaServices", package: "RezaServices"),
                 .product(name: "AppTooltips", package: "MediaRecorder"),
                 .product(name: "PeerPresenceRefresh", package: "TelegramUtils"),
                 .product(name: "ChatActivityGeometry", package: "ChatActivityGeometry"),

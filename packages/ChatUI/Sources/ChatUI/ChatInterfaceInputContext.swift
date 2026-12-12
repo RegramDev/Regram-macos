@@ -1,6 +1,6 @@
 import Foundation
 import InputView
-import RegramCore
+import RezaCore
 import ChatHistoryModel
 import ChatModeTypes
 import Strings

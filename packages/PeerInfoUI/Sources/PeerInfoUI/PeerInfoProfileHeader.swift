@@ -26,7 +26,7 @@ import InputDataUI
 import LoomUI
 import LoomCore
 import ChatHistoryModel
-import RegramCore
+import RezaCore
 
 private func profileButtonColor(over background: NSColor, isDark: Bool) -> NSColor {
     let base = background.usingColorSpace(.sRGB) ?? background

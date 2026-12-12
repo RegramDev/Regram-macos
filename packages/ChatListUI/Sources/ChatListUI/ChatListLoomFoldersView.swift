@@ -7,7 +7,7 @@ import TelegramTheme
 import InputDataUI
 import LoomCore
 import LoomUI
-import RegramSignals
+import RezaSignals
 
 final class ChatListLoomFoldersView: View, HorizontalScrollConsuming {
     private(set) var item: ChatListRevealItem?

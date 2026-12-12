@@ -16,7 +16,7 @@ import TelegramTheme
 import TelegramUtils
 import HostedRows
 import TGUIKit
-import RegramCore
+import RezaCore
 import Quartz.ImageKit
 
 final class ChatCompactCardItem: HostedRowItem, ChatHistoryMessageRow, ChatCompactListRow, ChatReactionsRow, ChatCompactVerifiedRow {

@@ -13,7 +13,7 @@ import TelegramUtils
 import Localization
 import HTMLBubbles
 import MessageUtils
-import RegramCore
+import RezaCore
 import ChatHistoryModel
 
 func showCopyRestriction(_ message: Message, chatInteraction: ChatInteraction) -> Bool {

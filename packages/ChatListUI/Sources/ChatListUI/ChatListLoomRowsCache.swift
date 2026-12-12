@@ -3,7 +3,7 @@ import DateUtils
 import Localization
 import LoomCore
 import Postbox
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore

@@ -1,7 +1,7 @@
 import ImageDecodeXPC
 import Cocoa
-import RegramServices
-import RegramCore
+import RezaServices
+import RezaCore
 import BasicAlerts
 import LockdownDialogs
 import SwiftSignalKit

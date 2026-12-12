@@ -15,7 +15,7 @@ import TelegramTheme
 import ChatHistoryModel
 import HostedRows
 import TGUIKit
-import RegramCore
+import RezaCore
 
 protocol ChatLoomRichDocumentHost: HostedRowItem {
     var context: any AccountContextProtocol { get }

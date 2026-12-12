@@ -12,7 +12,7 @@ import TelegramTheme
 import TelegramUtils
 import HostedRows
 import TGUIKit
-import RegramCore
+import RezaCore
 import Quartz.ImageKit
 
 enum ChatServiceClockIcons {

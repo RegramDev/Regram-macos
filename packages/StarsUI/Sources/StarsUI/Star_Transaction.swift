@@ -3,7 +3,7 @@ import Foundation
 import TGUIKit
 import TelegramCore
 import Postbox
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 import TelegramContext
 import InputDataUI

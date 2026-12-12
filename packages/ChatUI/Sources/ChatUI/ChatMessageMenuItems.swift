@@ -22,8 +22,8 @@ import LocalAnimations
 import Localization
 import LoomCore
 import MessageUtils
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import Strings
 import TelegramContext
 import Reactions

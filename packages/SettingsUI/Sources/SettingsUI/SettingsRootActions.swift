@@ -20,8 +20,8 @@ import AlertsUI
 import LocalAnimations
 import ChatModeTypes
 import CurrencyFormat
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import ChatHistoryModel
 
 enum SettingsRootAction {

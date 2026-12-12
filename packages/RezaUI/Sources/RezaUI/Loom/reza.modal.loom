@@ -1,0 +1,34 @@
+meta presentation = "modal"
+meta closeButton = true
+meta width = 360
+meta height = 350
+
+import rezaForm
+import ui
+
+state data = ["sections": []] from rezaForm.state()
+
+on open(id) {
+    rezaForm.open(id)
+    ui.done()
+}
+
+Screen {
+    SectionGap().frame(height: 10)
+    for section in slice(data.sections, 0, 32) key section.id {
+        if section.header != "" {
+            Header(text: section.header)
+        }
+        if count(section.rows) > 0 {
+            Card {
+                for row, i in slice(section.rows, 0, 100) key row.id {
+                    if i > 0 { RowSeparator() }
+                    ActionRow(title: row.title, id: row.id, color: row.color)
+                }
+            }
+        }
+        if section.footer != "" {
+            Footer(text: section.footer, bold: false)
+        }
+    }
+}

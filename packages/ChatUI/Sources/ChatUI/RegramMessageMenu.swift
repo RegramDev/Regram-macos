@@ -14,8 +14,8 @@ import LoomUI
 import Localization
 import AlertsUI
 import LocalAnimations
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import ChatHistoryModel
 import MessageUtils
 
@@ -44,22 +44,22 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
         result.append(ContextMenuItem(menuTitle(bookmark == nil ? "menu.bookmark" : "menu.editBookmark"), handler: {
             guard RegramPreferences.shared.settings(accountId: accountId)["messageBookmarksEnabled"].bool,
                   let environment = (context as? LoomUIContextProviding)?.loomUI else { return }
-            let libraries = LoomLibraries([LoomTelegramLibraries.regramChatForms])
+            let libraries = LoomLibraries([LoomTelegramLibraries.rezaChatForms])
             let initialTags = bookmark?.tags.joined(separator: ", ") ?? ""
-            libraries.implementSource("regramChatForms.bookmarkTags") { _, _, update in
+            libraries.implementSource("rezaChatForms.bookmarkTags") { _, _, update in
                 update(.record([
                     "initialTags": .string(initialTags),
                     "placeholder": .string(menuTitle("tags"))
                 ]))
                 return {}
             }
-            libraries.implementAction("regramChatForms.saveBookmarkTags") { args, _ in
+            libraries.implementAction("rezaChatForms.saveBookmarkTags") { args, _ in
                 guard RegramPreferences.shared.settings(accountId: accountId)["messageBookmarksEnabled"].bool else { return }
                 let raw = args.first?.asString ?? ""
                 RGMessageBookmarks.shared.save(accountId: accountId, messageId: bookmarkId, threadId: message.threadId, tags: raw.components(separatedBy: ","))
             }
             if let controller = LoomScreens.make(
-                .bundled(id: "regram.bookmarktags", bundle: .module),
+                .bundled(id: "reza.bookmarktags", bundle: .module),
                 environment: environment,
                 account: context,
                 title: menuTitle("bookmarks"),

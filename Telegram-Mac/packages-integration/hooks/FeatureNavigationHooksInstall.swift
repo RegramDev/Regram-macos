@@ -1,5 +1,5 @@
-import RegramUI
-import RegramCore
+import RezaUI
+import RezaCore
 import Localization
 import SelectPeersUI
 import AppAnalytics
@@ -106,7 +106,7 @@ func installFeatureNavigationHooks() {
     hooks.makeRegramWebTranslationController = { context, url in RegramWebTranslationController(context: context, url: url) }
     var regramHooks = RegramUIHooks()
     #if !APP_STORE
-    if Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true {
+    if Bundle.main.object(forInfoDictionaryKey: "RezaUpdatesDisabled") as? Bool != true {
         regramHooks.makeUpdateController = { context in RegramAppUpdateViewController(account: context) }
     }
     #endif

@@ -14,8 +14,8 @@ import ChatHistoryModel
 import AlertsUI
 import FeatureNavigation
 import InputDataUI
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 
 private func regramPastedPhotoPath(_ path: String) -> String {
     let source = URL(fileURLWithPath: path)

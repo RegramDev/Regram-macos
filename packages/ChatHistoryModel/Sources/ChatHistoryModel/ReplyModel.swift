@@ -13,7 +13,7 @@ import MediaFetchPolicy
 import MediaSenderTypes
 import MessageUtils
 import InlineStickerLayer
-import RegramSignals
+import RezaSignals
 
 public struct ChatReplyThumbnail {
     static let size = CGSize(width: 30, height: 30)

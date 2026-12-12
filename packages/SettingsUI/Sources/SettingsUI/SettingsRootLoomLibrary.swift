@@ -19,8 +19,8 @@ import ShortPeerRow
 import ChatModeTypes
 import CoreMedia
 import LocalAnimations
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import ChatHistoryModel
 import PhoneNumberUtils
 

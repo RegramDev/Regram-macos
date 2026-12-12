@@ -16,7 +16,7 @@ import ChatModeTypes
 import InlineStickerLayer
 import FeatureNavigation
 import InputDataUI
-import RegramCore
+import RezaCore
 import AppAnalytics
 import LoomCore
 import LoomUI

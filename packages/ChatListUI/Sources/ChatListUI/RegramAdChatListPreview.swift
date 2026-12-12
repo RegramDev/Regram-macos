@@ -1,7 +1,7 @@
 import ChatHistoryModel
 import Foundation
 import Postbox
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 import TelegramCore
 

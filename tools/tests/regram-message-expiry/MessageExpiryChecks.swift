@@ -1,7 +1,7 @@
 import Cocoa
 import Postbox
 import TelegramCore
-import RegramCore
+import RezaCore
 
 enum ExpiryUpdate {
     case skip

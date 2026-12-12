@@ -3,7 +3,7 @@ import TGUIKit
 import InputDataUI
 import TelegramCore
 import Postbox
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 
 extension NativeUIChecks {

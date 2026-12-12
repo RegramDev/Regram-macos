@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 import TGUIKit
 import TelegramCore
 import Postbox

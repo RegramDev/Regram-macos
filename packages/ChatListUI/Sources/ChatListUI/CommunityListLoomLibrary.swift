@@ -12,7 +12,7 @@ import LoomCore
 import LoomTelegram
 import LoomUI
 import Postbox
-import RegramCore
+import RezaCore
 import ShortPeerRow
 import Strings
 import SwiftSignalKit

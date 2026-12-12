@@ -11,7 +11,7 @@ import TelegramUtils
 import MessageUtils
 import MessageTextUtils
 import ChatHistoryModel
-import RegramCore
+import RezaCore
 import HiddenChats
 import InputDataUI
 import PremiumStatusViews

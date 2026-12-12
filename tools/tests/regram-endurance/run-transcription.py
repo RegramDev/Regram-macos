@@ -21,17 +21,17 @@ def declaration(source, anchor):
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--source", type=Path, default=ROOT / "packages/ChatUI/Sources/ChatUI/RegramTranscription.swift")
-parser.add_argument("--products", type=Path, default=ROOT / "packages/RegramCore/.build/release")
+parser.add_argument("--products", type=Path, default=ROOT / "packages/RezaCore/.build/release")
 parser.add_argument("--output", type=Path, default=Path("/tmp/regram-transcription-retention"))
 parser.add_argument("--cycles", type=int, default=300)
 args = parser.parse_args()
 if not 1 <= args.cycles <= 10000:
     parser.error("cycles must be between 1 and 10000")
 args.output.mkdir(parents=True, exist_ok=True)
-paths = [args.source, ROOT / "packages/RegramServices/Sources/RegramServices/RegramTranscriptionTasks.swift", ROOT / "packages/RegramServices/Sources/RegramServices/RegramTaskSupport.swift", ROOT / "packages/RegramServices/Sources/RegramServices/RGOpenAITranscriptionProvider.swift", ROOT / "packages/RegramCore/Sources/RegramCore/MessageBookmarks.swift"]
+paths = [args.source, ROOT / "packages/RezaServices/Sources/RezaServices/RegramTranscriptionTasks.swift", ROOT / "packages/RezaServices/Sources/RezaServices/RegramTaskSupport.swift", ROOT / "packages/RezaServices/Sources/RezaServices/RGOpenAITranscriptionProvider.swift", ROOT / "packages/RezaCore/Sources/RezaCore/MessageBookmarks.swift"]
 sources = [path.read_text() for path in paths]
 entry, tasks, support, provider, bookmarks = sources
-parts = [declaration(entry, "func regramTranscriptionTaskKey("), declaration(entry, "func regramTranscribeMessage("), tasks.replace("import RegramCore\n", ""), declaration(support, "public struct RegramTaskToken:"), declaration(provider, "public enum RGTranscriptionError:"), declaration(bookmarks, "public struct RGBookmarkMessageId:")]
+parts = [declaration(entry, "func regramTranscriptionTaskKey("), declaration(entry, "func regramTranscribeMessage("), tasks.replace("import RezaCore\n", ""), declaration(support, "public struct RegramTaskToken:"), declaration(provider, "public enum RGTranscriptionError:"), declaration(bookmarks, "public struct RGBookmarkMessageId:")]
 generated = args.output / "TranscriptionChecks.swift"
 generated.write_text((HERE / "TranscriptionChecks.swift").read_text() + "\n" + "\n\n".join(parts))
 binary = args.output / "transcription-checks"

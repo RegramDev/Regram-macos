@@ -5,7 +5,7 @@ import InputDataUI
 import InputView
 import LoomUI
 import Postbox
-import RegramCore
+import RezaCore
 import TelegramCore
 import TelegramContext
 import TGUIKit

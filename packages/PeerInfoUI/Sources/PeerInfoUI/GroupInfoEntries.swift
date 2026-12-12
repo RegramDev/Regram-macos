@@ -1,7 +1,7 @@
 import ImageDecodeXPC
 import ChatPermissions
 import Cocoa
-import RegramCore
+import RezaCore
 import Postbox
 import TelegramCore
 

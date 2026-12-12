@@ -23,7 +23,7 @@ import TelegramTheme
 import TelegramUtils
 import FoundationUtils
 import ColorPalette
-import RegramCore
+import RezaCore
 import TGUIKit
 
 final class ChatLoomDrawnAudioLive: NSObject, APDelegate {

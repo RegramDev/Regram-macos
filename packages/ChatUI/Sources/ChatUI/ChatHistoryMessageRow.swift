@@ -6,7 +6,7 @@ import ChatHistoryModel
 import TelegramCore
 import TelegramTheme
 import TelegramContext
-import RegramCore
+import RezaCore
 
 protocol ChatHistoryMessageRow: HostedRowItem, ChatMediaParentRowItem {
     var entry: ChatHistoryEntry { get }

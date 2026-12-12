@@ -1,5 +1,5 @@
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import Localization
 import Cocoa
 import TGUIKit

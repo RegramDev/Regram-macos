@@ -7,8 +7,8 @@ import HiddenChatHooks
 import InputDataUI
 import ChatHistoryModel
 import TelegramLinks
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 func peerMediaAvailableTabs(context: any AccountContextProtocol, peerId: PeerId, threadInfo: ThreadInfo?, isProfileIntended: Bool, hasMembersPage: Bool, hasCommonGroups: Bool, hasSimilarChannels: Bool, hasSimilarBots: Bool, hasSaved: Bool, storyListContext: StoryListContext, archiveStoryListContext: StoryListContext?, tagsList: [PeerMediaCollectionMode]) -> Signal<[(tag: PeerMediaCollectionMode, exists: Bool, hasLoaded: Bool)], NoError> {
         let membersTab:Signal<(tag: PeerMediaCollectionMode, exists: Bool, hasLoaded: Bool), NoError>

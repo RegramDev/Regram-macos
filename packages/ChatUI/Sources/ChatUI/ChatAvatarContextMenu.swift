@@ -17,7 +17,7 @@ import MessageUtils
 import TelegramContext
 import TelegramTheme
 import TelegramUtils
-import RegramCore
+import RezaCore
 
 enum ChatAvatarContextMenu {
     static func photoContextMenu(_ item: any ChatFloatingAvatarRow, peer: Peer, setOpenProgress: @escaping (Signal<Never, NoError>) -> Void) -> () -> ContextMenu? {

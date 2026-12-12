@@ -13,7 +13,7 @@ import TelegramContext
 import TelegramTheme
 import TelegramUtils
 import HiddenChats
-import RegramCore
+import RezaCore
 
 extension ChatControllerView {
     func placeSubview(_ view: NSView, in slot: ChatScreenSlot, positioned place: NSWindow.OrderingMode? = nil, relativeTo other: NSView? = nil) {

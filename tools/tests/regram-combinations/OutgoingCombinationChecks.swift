@@ -3,7 +3,7 @@ import Foundation
 import InputView
 import Postbox
 import TelegramCore
-import RegramCore
+import RezaCore
 
 private func verify(_ value: @autoclosure () -> Bool, _ label: String) {
     if !value() {

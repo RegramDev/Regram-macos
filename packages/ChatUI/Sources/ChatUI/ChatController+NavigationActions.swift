@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 import Cocoa
 import TGUIKit
 import TelegramCore

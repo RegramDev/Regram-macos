@@ -1,5 +1,5 @@
 import Cocoa
-import RegramCore
+import RezaCore
 import ChatPermissions
 import IdentifiedEquatable
 import TGUIKit

@@ -4,7 +4,7 @@ import Postbox
 import TelegramContext
 import WalletContext
 import ChatHistoryModel
-import RegramCore
+import RezaCore
 
 func regramLocalWalletEnabled(accountId: Int64, peerId: Int64, state: RGLocalGiftsState) -> Bool {
     accountId == peerId && state.enabled && state.walletCardEnabled

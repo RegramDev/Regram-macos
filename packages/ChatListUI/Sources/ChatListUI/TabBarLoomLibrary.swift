@@ -13,8 +13,8 @@ import LottiePlayer
 import LocalAnimations
 import HiddenChats
 import TGUIKit
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 public final class MainTabBarMenus {
     fileprivate weak var screen: LoomScreenController?

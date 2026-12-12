@@ -4,8 +4,8 @@ import TGUIKit
 import TelegramCore
 import TelegramContext
 import Postbox
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import SwiftSignalKit
 import TelegramTheme
 import TelegramUtils

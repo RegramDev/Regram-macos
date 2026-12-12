@@ -16,7 +16,7 @@ import ColorPalette
 import MessageUtils
 import FoundationUtils
 import InlineMediaGrid
-import RegramCore
+import RezaCore
 import FetchManager
 
 extension AutoremoveTimeoutMessageAttribute : @retroactive Equatable {
