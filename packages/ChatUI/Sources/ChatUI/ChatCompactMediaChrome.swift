@@ -2,6 +2,7 @@ import Cocoa
 import Postbox
 import TelegramCore
 import TelegramTheme
+import TelegramUtils
 import TGUIKit
 import PremiumStatusViews
 
