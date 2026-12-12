@@ -9,7 +9,7 @@ import TelegramCore
 import TelegramLinks
 import TGUIKit
 
-protocol PeerMediaMyStoriesPage: AnyObject {
+public protocol PeerMediaMyStoriesPage: AnyObject {
     func profileMenuItems(select: @escaping () -> Void) -> [ContextMenuItem]
     func toggleSelection()
     func openArchive()
@@ -22,11 +22,6 @@ enum PeerMediaMyStories {
     static let menuButtonIds = ["more", "select"]
     static var title: String { L.storyMedia.titleMyStories }
 
-    static var initialData: [String: Value] {
-        let id = Value.int(Int(mode.rawValue))
-        return ["ids": .list([id]), "loaded": .bool(true), "initial": id, "myStoriesOnly": .bool(true)]
-    }
-
     static func totalCount(from context: StoryListContext) -> Signal<Int, NoError> {
         context.state |> map { $0.totalCount } |> distinctUntilChanged
     }
@@ -37,10 +32,6 @@ enum PeerMediaMyStories {
 
     static func showsTabs(myStoriesOnly: Bool) -> Bool {
         !myStoriesOnly
-    }
-
-    static func selectionData(selecting: Bool) -> [String: Value] {
-        ["selecting": .bool(selecting)]
     }
 
     static func page(in controllers: [PeerMediaCollectionMode: ViewController]) -> PeerMediaMyStoriesPage? {
@@ -125,15 +116,6 @@ func peerMediaSearchKind(_ mode: PeerMediaCollectionMode?) -> PeerMediaSearchKin
     }
 }
 
-func peerMediaShowsSelectionPanel(_ mode: PeerMediaCollectionMode?) -> Bool {
-    switch mode {
-    case .members?, .stories?, .archiveStories?:
-        return false
-    default:
-        return true
-    }
-}
-
 func peerMediaSelectionSurface(inProfile: Bool, rowTheme: PeerInfoRowTheme?) -> Value {
     guard inProfile, let rowTheme else { return .null }
     return .record([
@@ -141,6 +123,24 @@ func peerMediaSelectionSurface(inProfile: Bool, rowTheme: PeerInfoRowTheme?) -> 
         "foreground": .string(PeerInfoLoomRowsItem.hex(rowTheme.textColor)),
         "secondary": .string(PeerInfoLoomRowsItem.hex(rowTheme.grayTextColor)),
     ])
+}
+
+func peerMediaSupportsSelection(_ mode: PeerMediaCollectionMode) -> Bool {
+    switch mode {
+    case .photoOrVideo, .gifs, .file, .webpage, .music, .voice, .members:
+        return true
+    default:
+        return false
+    }
+}
+
+func peerMediaHasMoreMenu(_ mode: PeerMediaCollectionMode) -> Bool {
+    switch mode {
+    case .stories, .archiveStories, .gifts:
+        return true
+    default:
+        return peerMediaSupportsSelection(mode)
+    }
 }
 
 func peerMediaBasicActions<Item>(_ items: [Item], selectedCount: Int, canDelete: (Item) -> Bool, canForward: (Item) -> Bool) -> (delete: Bool, forward: Bool) {
@@ -308,14 +308,7 @@ struct PeerMediaPendingTab: Equatable {
     let until: Double
 }
 
-func peerMediaInitialTab(_ pending: PeerMediaPendingTab?, now: Double, loaded: Bool, modes: [PeerMediaCollectionMode]) -> (initial: PeerMediaCollectionMode?, pending: PeerMediaPendingTab?) {
-    guard let pending else { return (nil, nil) }
-    guard loaded else { return (pending.mode, pending) }
-    if now > pending.until {
-        return (nil, nil)
-    }
-    if modes.contains(pending.mode) {
-        return (pending.mode, nil)
-    }
-    return (nil, pending)
+func peerMediaPendingInitialTab(_ pending: PeerMediaPendingTab?, now: Double, loaded: Bool, modes: [PeerMediaCollectionMode]) -> PeerMediaPendingTab? {
+    guard let pending, loaded else { return pending }
+    return now > pending.until || modes.contains(pending.mode) ? nil : pending
 }

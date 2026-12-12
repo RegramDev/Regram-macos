@@ -11,11 +11,11 @@ final class InstantViewFlowTests: XCTestCase {
         static let share = "Share sends the loaded article's URL to the share picker in the Instant View window; nothing happens without a loaded URL."
         static let browser = "Open in Safari hands the loaded URL to the external link handler, then pops the stack or closes the window at the root; nothing happens without a loaded URL."
         static let font = "The options menu lists San Francisco and Georgia with the saved font checked and saves the chosen font preference."
-        static let keys = "Up and Down scroll the article; Space and Shift-Space scroll down and up outside full screen when scrolling by space is on, and close the window otherwise."
+        static let keys = "Up and Down scroll the article; Space and Shift-Space scroll down and up, in full screen too, when scrolling by space is on, and close the window otherwise."
         static let escape = "Escape leaves full screen, or closes the window when not in full screen."
         static let close = "Closing the window in full screen leaves full screen first and closes after the transition; closeInstantView closes at once."
         static let stack = "Pushing slides the new article in from the right edge while the previous one moves a third of the width to the left (0.4 s spring); going back reverses it and the page above leaves at the right edge."
-        static let browserKeys = "In the browser tab Escape goes back through the article history and closes the tab at the root; Space and Shift-Space always scroll outside full screen and never close."
+        static let browserKeys = "In the browser tab Escape goes back through the article history and closes the tab at the root; Space and Shift-Space always scroll, in full screen too, and never close."
         static let chrome = "The title follows the article, the border shows once the article scrolls, and the progress line shows while the article loads."
     }
 
@@ -28,11 +28,11 @@ final class InstantViewFlowTests: XCTestCase {
         view.handle("openPage", [.string("0:2")])
         XCTAssertEqual(view.calls, [.init("push", [.string("0:2")])], LegacyBehavior.open)
 
-        view.update(["id": .string("0:2"), "title": .string("Second site"), "canBack": .bool(true)])
+        view.update(["id": .string("0:2"), "websiteName": .string("Second site"), "stackDepth": .int(2)])
         XCTAssertEqual(view.element("title")?.style.text, "Second site")
         try view.tap("back")
         XCTAssertEqual(view.calls.last, .init("back"), LegacyBehavior.back)
-        view.update(["id": .string("0:1"), "title": .string("First site"), "canBack": .bool(false)])
+        view.update(["id": .string("0:1"), "websiteName": .string("First site"), "stackDepth": .int(1)])
         XCTAssertNil(view.element("back"))
         XCTAssertEqual(view.element("title")?.style.text, "First site")
     }
@@ -54,14 +54,14 @@ final class InstantViewFlowTests: XCTestCase {
         XCTAssertEqual(view.calls, [])
 
         view.url = "https://example.com/second"
-        view.update(["id": .string("0:2"), "canBack": .bool(true)])
+        view.update(["id": .string("0:2"), "stackDepth": .int(2)])
         try view.tap("browser")
         view.runReplies()
         XCTAssertEqual(view.calls, [.init("browser", [.string("https://example.com/second")]), .init("back")])
 
         view.calls.removeAll()
         view.url = "https://example.com/first"
-        view.update(["id": .string("0:1"), "canBack": .bool(false)])
+        view.update(["id": .string("0:1"), "stackDepth": .int(1)])
         try view.tap("browser")
         view.runReplies()
         XCTAssertEqual(view.calls, [.init("browser", [.string("https://example.com/first")]), .init("done")], LegacyBehavior.browser)
@@ -71,7 +71,7 @@ final class InstantViewFlowTests: XCTestCase {
         let view = try Reader()
         view.url = "https://example.com/first"
         try view.tap("browser")
-        view.update(["id": .string("0:2"), "canBack": .bool(true)])
+        view.update(["id": .string("0:2"), "stackDepth": .int(2)])
         view.runReplies()
         XCTAssertEqual(view.calls, [.init("browser", [.string("https://example.com/first")])])
     }
@@ -110,7 +110,10 @@ final class InstantViewFlowTests: XCTestCase {
         for key in ["up", "down", "space", "shiftSpace"] {
             view.handle("key", [.string(key)])
         }
-        XCTAssertEqual(view.calls, [.init("scroll", [.string("up")]), .init("scroll", [.string("down")])])
+        XCTAssertEqual(view.calls, [
+            .init("scroll", [.string("up")]), .init("scroll", [.string("down")]),
+            .init("scroll", [.string("down")]), .init("scroll", [.string("up")])
+        ], LegacyBehavior.keys)
 
         view.calls.removeAll()
         view.update(["spaceScroll": .bool(false)])
@@ -184,15 +187,20 @@ final class InstantViewFlowTests: XCTestCase {
         XCTAssertNil(view.element("gutterLeading"))
         XCTAssertEqual(view.element("pages")?.style.offsetX, 0)
         XCTAssertEqual(view.element("pages")?.style.offsetY, 0)
-        view.update(["canBack": .bool(true)])
+        view.update(["stackDepth": .int(2)])
         view.handle("key", [.string("escape")])
         XCTAssertEqual(view.calls, [.init("back")])
         view.calls.removeAll()
-        view.update(["canBack": .bool(false)])
+        view.update(["stackDepth": .int(1)])
         view.handle("key", [.string("escape")])
         XCTAssertEqual(view.calls, [.init("done")])
         view.calls.removeAll()
         view.update(["spaceScroll": .bool(true), "fullScreen": .bool(false)])
+        view.handle("key", [.string("space")])
+        view.handle("key", [.string("shiftSpace")])
+        XCTAssertEqual(view.calls, [.init("scroll", [.string("down")]), .init("scroll", [.string("up")])], LegacyBehavior.browserKeys)
+        view.calls.removeAll()
+        view.update(["fullScreen": .bool(true)])
         view.handle("key", [.string("space")])
         view.handle("key", [.string("shiftSpace")])
         XCTAssertEqual(view.calls, [.init("scroll", [.string("down")]), .init("scroll", [.string("up")])], LegacyBehavior.browserKeys)
@@ -219,7 +227,7 @@ final class InstantViewFlowTests: XCTestCase {
     func testHeaderUsesLegacyButtonPositionsAndProgressBand() throws {
         let view = try Reader()
         let layout = LayoutEngine(measurer: FixedMeasurer())
-        view.update(["canBack": .bool(true), "progress": .double(0.4)])
+        view.update(["stackDepth": .int(2), "progress": .double(0.4)])
         for width in [500, 720, 901] {
             view.runtime.set("width", .int(width))
             _ = view.runtime.flush()
@@ -233,6 +241,56 @@ final class InstantViewFlowTests: XCTestCase {
             let marker = try XCTUnwrap(indicator.children.last)
             XCTAssertEqual(marker.frame.width, CGFloat(width) * 0.4, accuracy: 0.5)
         }
+    }
+
+    func testFindBarSearchesTheArticleBelowTheHeaderAndKeepsTypingKeysInTheField() throws {
+        let view = try Reader()
+        XCTAssertNil(view.element("findBar"))
+        XCTAssertEqual(view.element("pages")?.style.offsetY, 50)
+
+        view.handle("key", [.string("search")])
+        XCTAssertEqual(view.calls, [.init("focus", [.string("findField"), .bool(true)])])
+        XCTAssertNotNil(view.element("findBar"))
+        XCTAssertEqual(view.element("findBar")?.style.offsetY, 50)
+        XCTAssertEqual(view.element("pages")?.style.offsetY, 94)
+        view.calls.removeAll()
+
+        let field = try XCTUnwrap(view.element("findField"))
+        view.runtime.set("findQuery", .string("loom"))
+        view.runtime.perform(action: try XCTUnwrap(field.style.onChange), on: field, arguments: [.string("loom")])
+        _ = view.runtime.flush()
+        view.handle("findFocus", [.bool(true)])
+        for key in ["space", "shiftSpace", "up", "down", "findReturn", "findShiftReturn", "findNext", "findPrevious"] {
+            view.handle("key", [.string(key)])
+        }
+        XCTAssertEqual(view.calls, [
+            .init("find", [.string("loom")]),
+            .init("pass"), .init("pass"), .init("pass"), .init("pass"),
+            .init("findNext", [.bool(false)]), .init("findNext", [.bool(true)]),
+            .init("findNext", [.bool(false)]), .init("findNext", [.bool(true)])
+        ])
+        view.calls.removeAll()
+
+        view.found("complete", index: 1, count: 3)
+        XCTAssertEqual(view.element("findSummary")?.style.text, "Chat.SearchCount")
+        view.found("complete", count: 0)
+        XCTAssertEqual(view.element("findSummary")?.style.text, "PageFind.NoResults")
+        view.found("incomplete")
+        XCTAssertEqual(view.element("findSummary")?.style.text, "PageFind.Unavailable")
+
+        view.handle("key", [.string("escape")])
+        XCTAssertEqual(view.calls, [.init("closeFind")])
+        XCTAssertNil(view.element("findBar"))
+        XCTAssertEqual(view.element("pages")?.style.offsetY, 50)
+        XCTAssertEqual(view.runtime.value(of: "closing"), .bool(false))
+        view.calls.removeAll()
+
+        view.handle("key", [.string("findNext")])
+        XCTAssertNotNil(view.element("findBar"))
+        view.calls.removeAll()
+        view.update(["id": .string("0:2"), "stackDepth": .int(2)])
+        XCTAssertEqual(view.calls, [.init("closeFind")])
+        XCTAssertNil(view.element("findBar"))
     }
 
     private func frameInHeader(_ element: Element) -> CGRect {
@@ -264,12 +322,13 @@ final class InstantViewFlowTests: XCTestCase {
         var menuEvent = ""
         var cancellations: [String] = []
         private var reader: [String: Value] = [
-            "id": .string("0:1"), "title": .string("First site"), "canBack": .bool(false),
+            "id": .string("0:1"), "websiteName": .string("First site"), "stackDepth": .int(1),
             "scrolled": .bool(false), "progress": .int(0), "fullScreen": .bool(false), "spaceScroll": .bool(true)
         ]
         private var updateReader: ((Value) -> Void)?
         private var updatePages: ((Value) -> Void)?
         private var updateSerif: ((Value) -> Void)?
+        private var updateFound: ((Value) -> Void)?
 
         init() throws {
             let libraries = LoomTelegramLibraries.registry()
@@ -290,10 +349,16 @@ final class InstantViewFlowTests: XCTestCase {
                 update(.bool(false))
                 return { [weak self] in self?.cancellations.append("serif") }
             }
+            libraries.implementSource("instantView.findResult") { [weak self] _, _, update in
+                self?.updateFound = update
+                update(.record(["status": .string("idle"), "index": .null, "count": .int(0)]))
+                return {}
+            }
             for (capability, name) in [
                 ("instantView.push", "push"), ("instantView.back", "back"),
                 ("instantView.scroll", "scroll"), ("instantView.exitFullScreen", "exitFullScreen"),
-                ("ui.done", "done"), ("ui.pass", "pass")
+                ("instantView.find", "find"), ("instantView.findNext", "findNext"), ("instantView.closeFind", "closeFind"),
+                ("ui.focus", "focus"), ("ui.done", "done"), ("ui.pass", "pass")
             ] {
                 libraries.implementAction(capability) { [weak self] args, _ in self?.calls.append(.init(name, args)) }
             }
@@ -346,6 +411,11 @@ final class InstantViewFlowTests: XCTestCase {
         func update(_ values: [String: Value]) {
             reader.merge(values) { _, next in next }
             updateReader?(.record(reader))
+            _ = runtime.flush()
+        }
+
+        func found(_ status: String, index: Int? = nil, count: Int = 0) {
+            updateFound?(.record(["status": .string(status), "index": index.map { .int($0) } ?? .null, "count": .int(count)]))
             _ = runtime.flush()
         }
 

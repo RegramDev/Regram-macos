@@ -3,14 +3,13 @@ import TGUIKit
 import SwiftSignalKit
 import TelegramCore
 import TelegramContext
-import PhoneNumberUtils
 import LoomCore
 import LoomTelegram
 import LoomUI
 
 public enum CancelResetAccountLoom {
     public static func state(phone: String) -> [String: Value] {
-        ["phone": .string(formatPhoneNumber(phone.hasPrefix("+") ? phone : "+\(phone)"))]
+        ["phone": .string(SettingsHooks.shared.formatPhoneNumber(phone.hasPrefix("+") ? phone : "+\(phone)"))]
     }
 
     public static func libraries(context: any AccountContextProtocol, phone: String, data: CancelAccountResetData) -> LoomLibraries {
@@ -31,6 +30,33 @@ public enum CancelResetAccountLoom {
             }
         }
         return libraries
+    }
+
+    static func codeRecord(_ data: CancelAccountResetData, now: Double) -> Value {
+        let length: Value
+        let type: String
+        switch data.type {
+        case let .sms(value):
+            length = .int(Int(value))
+            type = "sms"
+        case let .call(value):
+            length = .int(Int(value))
+            type = "call"
+        case let .otherSession(value):
+            length = .int(Int(value))
+            type = "otherSession"
+        default:
+            length = .null
+            type = "other"
+        }
+
+        return .record([
+            "length": length,
+            "type": .string(type),
+            "next": data.nextType.map { .int(Int($0.rawValue)) } ?? .null,
+            "timeout": data.timeout.map { .int(Int($0)) } ?? .null,
+            "receivedAt": .double(now),
+        ])
     }
 }
 
@@ -99,38 +125,6 @@ private final class CancelResetAccountLoomStore {
     }
 
     private func publish() {
-        var length = 0
-        var type = "other"
-        switch data.type {
-        case let .sms(value):
-            length = Int(value)
-            type = "sms"
-        case let .call(value):
-            length = Int(value)
-            type = "call"
-        case let .otherSession(value):
-            length = Int(value)
-            type = "otherSession"
-        default:
-            break
-        }
-        var next = ""
-        if let nextType = data.nextType {
-            switch nextType {
-            case .sms:
-                next = "sms"
-            case .call:
-                next = "call"
-            default:
-                next = "other"
-            }
-        }
-        var timeout = -1
-        var countdownStart = 0.0
-        if data.nextType != nil, let value = data.timeout {
-            timeout = Int(max(0, value))
-            countdownStart = Date().timeIntervalSince1970
-        }
-        update?(.record(["length": .int(length), "type": .string(type), "next": .string(next), "timeout": .int(timeout), "countdownStart": .double(countdownStart)]))
+        update?(CancelResetAccountLoom.codeRecord(data, now: Date().timeIntervalSince1970))
     }
 }

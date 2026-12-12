@@ -41,12 +41,7 @@ If Gatekeeper blocks the first launch, first confirm that the download came from
   ```
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
   ```
-- Git access to `github.com` and `gitlab.com` for the submodules. The `.gitmodules`
-  URLs use SSH. If you only have HTTPS access, add rewrites before cloning:
-  ```
-  git config --global url."https://github.com/".insteadOf "git@github.com:"
-  git config --global url."https://gitlab.com/".insteadOf "git@gitlab.com:"
-  ```
+- Git access over HTTPS for the submodules and their dependencies.
 
 ## 1. Clone with submodules
 
@@ -58,6 +53,7 @@ cd Regram-macos
 For an existing checkout:
 
 ```
+git submodule sync
 git submodule update --init --recursive
 ```
 
@@ -70,13 +66,16 @@ For this Regram checkout, initialize the app dependencies explicitly if the opti
 
 ```
 git submodule update --init --recursive -- submodules/libtgvoip submodules/Sparkle submodules/telegram-ios submodules/tgcalls submodules/tg_owt submodules/libprisma submodules/regex submodules/tlottie submodules/nova submodules/tinyasr packages/Loom
+sh scripts/prepare-telegram-ios.sh
 bash scripts/prepare-regram-core.sh
 ```
 
-The two widget repositories are not dependencies of the native app. Apply the
-[tracked core patch](patches/README.md) before opening the workspace; native-library
-preparation also applies it. Regram uses its own bundle identifiers and data paths.
-Updates are checked and downloaded from GitHub Releases for the current architecture, with digest and signing identity validation; manual installation is also available.
+The Telegram-iOS submodule is pinned to the public GitHub release. `prepare-telegram-ios.sh`
+applies the macOS shared-core patch for API layer 237 and checks out the matching public MTProto
+engine revision; `prepare-regram-core.sh` then applies the [tracked Regram core patch](patches/README.md).
+Native-library preparation runs both scripts automatically. Regram uses its own bundle identifiers
+and data paths. Updates are checked and downloaded from GitHub Releases for the current
+architecture, with digest and signing identity validation; manual installation is also available.
 
 Configure the Telegram API credentials before building Regram:
 

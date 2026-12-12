@@ -6,9 +6,8 @@ import TelegramCore
 import Postbox
 import InAppSettings
 import HotKey
-import AlertsUI
+import BasicAlerts
 import CallCaptions
-import CallsUI
 import InputDataUI
 import ShortPeerRow
 import TelegramCallsCore
@@ -30,7 +29,7 @@ public enum GroupCallSettingsLoomLibrary {
             context.theme.colors["purple"] = GroupCallTheme.purple.cgColor
             let fallback = context.theme.images
             let avatar = TelegramThemeHooks.shared.image(.iconGroupCallRecordAvatar1)._cgImage
-            let inactiveLevelBar = CallSettingsLoom.levelBar(GroupCallTheme.grayStatusColor)
+            let inactiveLevelBar = GroupCallScreenUIHooks.shared.makeCallLevelBarImage(GroupCallTheme.grayStatusColor)
             context.theme.images = { name in
                 switch name {
                 case "icon.callLevelOff": return inactiveLevelBar
@@ -54,14 +53,6 @@ public enum GroupCallSettingsLoomLibrary {
 
     public static func record(state: GroupCallUIState, settings: VoiceCallSettings, peer: Peer?, accountPeer: Peer, joinAs: PeerId, list: [FoundPeer]?, permission: Bool?, credentials: GroupCallStreamCredentials?, revision: Int, timeOffset: Int32) -> Value {
         let call = state.state
-        let recordKind: String
-        if let chat = state.peer, chat.isChannel || chat.isGigagroup {
-            recordKind = "live"
-        } else if !state.videoActive(.list).isEmpty {
-            recordKind = "video"
-        } else {
-            recordKind = "audio"
-        }
         let muted: Value
         switch call.defaultParticipantMuteState {
         case .muted?: muted = .bool(true)
@@ -73,18 +64,17 @@ public enum GroupCallSettingsLoomLibrary {
             "title": call.title.map { .string($0) } ?? .null,
             "canManage": .bool(call.canManageCall),
             "isStream": .bool(call.isStream),
-            "scheduled": .bool(call.scheduleTimestamp != nil),
-            "hasPeer": .bool(peer != nil),
-            "recordable": .bool(call.canManageCall && call.scheduleTimestamp == nil && peer != nil && state.peer != nil),
-            "creator": .bool(peer?.groupAccess.isCreator ?? false),
-            "recordKind": .string(recordKind),
-            "recordingStart": call.recordingStartTimestamp.map { .int(Int($0 - timeOffset)) } ?? .null,
+            "scheduledAt": call.scheduleTimestamp.map { .int(Int($0)) } ?? .null,
+            "peer": peer.map { .record(["isCreator": .bool($0.groupAccess.isCreator)]) } ?? .null,
+            "callPeer": state.peer.map { .record(["isChannel": .bool($0.isChannel), "isGigagroup": .bool($0.isGigagroup)]) } ?? .null,
+            "hasActiveVideo": .bool(!state.videoActive(.list).isEmpty),
+            "recordingStart": call.recordingStartTimestamp.map { .int(Int($0)) } ?? .null,
+            "timeOffset": .int(Int(timeOffset)),
             "mutedByDefault": muted,
-            "canComments": .bool(state.canManageComments),
-            "comments": .bool(state.commentsEnabled),
+            "messagesEnabled": call.messagesEnabled.map { .record(["canChange": .bool($0.canChange), "isEnabled": .bool($0.isEnabled)]) } ?? .null,
             "joinAs": .string(String(joinAs.toInt64())),
-            "account": GroupCallDisplayAsLoomLibrary.peerRecord(accountPeer, subscribers: nil),
-            "peers": list.map { .list($0.map { GroupCallDisplayAsLoomLibrary.peerRecord($0.peer._asPeer(), subscribers: $0.subscribers) }) } ?? .null,
+            "account": peerRecord(accountPeer, subscribers: nil),
+            "peers": list.map { .list($0.map { peerRecord($0.peer._asPeer(), subscribers: $0.subscribers) }) } ?? .null,
             "mode": .string(mode(settings.mode)),
             "shortcut": settings.pushToTalk.map { .string($0.string) } ?? .null,
             "noise": .bool(settings.noiseSuppression),
@@ -93,9 +83,18 @@ public enum GroupCallSettingsLoomLibrary {
         ])
     }
 
+    private static func peerRecord(_ peer: Peer, subscribers: Int32?) -> Value {
+        .record([
+            "id": .string(String(peer.id.toInt64())),
+            "title": .string(peer.displayTitle),
+            "avatar": .string(LoomPeerAvatars.name(peer.id)),
+            "kind": .string(peer.isChannel ? "channel" : (peer.isSupergroup || peer.isGroup ? "group" : "")),
+            "subscribers": subscribers.map { .int(Int($0)) } ?? .null,
+        ])
+    }
+
     public static func make(sharedContext: any SharedAccountContextProtocol, context: any AccountContextProtocol, callState: Signal<GroupCallUIState, NoError>, call: PresentationGroupCall, captions: CallCaptionsSession? = nil) -> (libraries: LoomLibraries, avatars: LoomPeerAvatars) {
         let libraries = LoomLibraries([LoomTelegramLibraries.groupcall, LoomTelegramLibraries.calls])
-        GroupCallDisplayAsLoomLibrary.implementCountdown(libraries)
         let avatars = LoomPeerAvatars(account: context.account)
         let permission = ValuePromise<Bool?>(nil, ignoreRepeated: true)
         let credentials = Promise<GroupCallStreamCredentials?>(nil)
@@ -231,7 +230,7 @@ public enum GroupCallSettingsLoomLibrary {
         libraries.implementSource("groupcall.captions") { [weak captions] _, _, update in
             guard let captions else { return {} }
             let state = combineLatest(captions.isAvailable, captions.state)
-                |> map { available, state -> Value in available ? .bool(state.isEnabled) : .null }
+                |> map { available, state -> Value in .record(["available": .bool(available), "enabled": .bool(state.isEnabled)]) }
                 |> distinctUntilChanged
                 |> deliverOnMainQueue
             let disposable = state.start(next: update)

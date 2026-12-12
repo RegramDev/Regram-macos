@@ -1,4 +1,4 @@
-import AlertsUI
+import ModalAlerts
 import AppAnalytics
 import Cocoa
 import ColorPalette
@@ -6,20 +6,16 @@ import Foundation
 import FoundationUtils
 import InAppSettings
 import InputDataUI
-import LocalAnimations
+import KeyboardKey
 import Localization
 import LockdownMode
 import LoomCore
 import LoomTelegram
 import LoomUI
 import Postbox
-import PremiumStatusUI
-import ShortPeerRow
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramLinks
-import TelegramMedia
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
@@ -246,7 +242,7 @@ enum WebappBrowserLoomLibrary {
         let libraries: LoomLibraries
         let media: LoomNativeControlFactory
         let layers: LoomHostedLayerFactory
-        let images: LoomPeerAvatars
+        let images: any BrowserPeerAvatars
     }
 
     static func make(context: any AccountContextProtocol, session: WebappBrowserSession) -> Capabilities {
@@ -283,6 +279,19 @@ enum WebappBrowserLoomLibrary {
         }
         libraries.implementAction("webBrowser.tabMenu") { args, call in
             session.showTabMenu(id: args[0].text, call: call)
+        }
+        libraries.implementSource("webBrowser.findResult") { [weak session] _, _, update in
+            let disposable = session?.pageFind.result.get().start(next: update)
+            return { disposable?.dispose() }
+        }
+        libraries.implementAction("webBrowser.find") { args, _ in
+            session.find(args.first?.asString ?? "")
+        }
+        libraries.implementAction("webBrowser.findNext") { args, _ in
+            session.pageFind.navigate(backwards: args.first?.isTruthy ?? false)
+        }
+        libraries.implementAction("webBrowser.closeFind") { _, _ in
+            session.pageFind.close()
         }
         return Capabilities(
             libraries: libraries,
@@ -383,8 +392,8 @@ final class WebappBrowserSession {
     }
 
     let context: any AccountContextProtocol
-    let images: LoomPeerAvatars
-    private var lottieSurfaces: [String: WebappBrowserLottieSlot] = [:]
+    let images: any BrowserPeerAvatars
+    private let toolbarLottieHost: (any BrowserToolbarLottieHost)?
     private let siteImages: WebappBrowserSiteImages
     private weak var window: WebappBrowser?
     private weak var owner: WebappBrowserController?
@@ -400,6 +409,8 @@ final class WebappBrowserSession {
     private var started = false
 
     private var pages: [BrowserTabData.Unique: WebappBrowserPageEntry] = [:]
+    let pageFind = BrowserPageFind()
+    private let findKeys = NSObject()
     private var uniqueById: [String: BrowserTabData.Unique] = [:]
     private var idByUnique: [BrowserTabData.Unique: String] = [:]
     private var nextTabKey: Int = 1
@@ -411,7 +422,7 @@ final class WebappBrowserSession {
     var recordSignal: Signal<Value, NoError> {
         return statePromise.get() |> deliverOnMainQueue |> map { [weak self] snapshot in
             guard let self else {
-                return .record(["fullscreen": .bool(false), "selectedId": .string(""), "shakeId": .string(""), "shakeSeq": .int(0), "tabs": .list([])])
+                return .record(["fullscreen": .bool(false), "shakeId": .string(""), "shakeSeq": .int(0), "tabs": .list([])])
             }
             return self.makeRecord(snapshot)
         }
@@ -425,7 +436,8 @@ final class WebappBrowserSession {
         self.initialAnalyticsOrigin = initialAnalyticsOrigin
         let siteImages = WebappBrowserSiteImages(fallback: (context as? LoomUIContextProviding)?.loomImages)
         self.siteImages = siteImages
-        self.images = LoomPeerAvatars(account: context.account, fallback: siteImages, placeholderFont: { _ in .avatar(8) })
+        self.images = BrowserHooks.shared.makePeerAvatars(context.account, siteImages, { _ in .avatar(8) })
+        self.toolbarLottieHost = BrowserHooks.shared.makeToolbarLottieHost()
     }
 
     deinit {
@@ -435,6 +447,30 @@ final class WebappBrowserSession {
     func attach(owner: WebappBrowserController, screen: LoomScreenController) {
         self.owner = owner
         self.screen = screen
+        installFindKeys()
+    }
+
+    func find(_ query: String) {
+        let selected = stateValue.with { $0.selected }
+        pageFind.find(query, in: selected.flatMap { pages[$0.unique]?.findWebView })
+    }
+
+    private func installFindKeys() {
+        guard let window else { return }
+        window.removeAllHandlers(for: findKeys)
+        let route: (String) -> KeyHandlerResult = { [weak self] name in
+            self?.screen?.loomView?.handleTaking("key", [.string(name)]) == true ? .invoked : .rejected
+        }
+        window.set(handler: { event in
+            route(event.modifierFlags.contains(.shift) ? "findPrevious" : "findNext")
+        }, with: findKeys, for: .G, priority: .medium, modifierFlags: [.command])
+        window.set(handler: { event in
+            route(event.modifierFlags.contains(.shift) ? "findShiftReturn" : "findReturn")
+        }, with: findKeys, for: .Return, priority: .modal)
+        window.set(escape: { [weak window] _ in
+            if (window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return .invokeNext }
+            return route("escape")
+        }, with: findKeys, priority: .modal)
     }
 
     func start() {
@@ -463,6 +499,8 @@ final class WebappBrowserSession {
     }
 
     func teardown() {
+        window?.removeAllHandlers(for: findKeys)
+        pageFind.close()
         actionsDisposable.dispose()
         for page in pages.values {
             page.dispose()
@@ -687,7 +725,7 @@ final class WebappBrowserSession {
         if window?.isFullScreen == false {
             items.append(ContextMenuItem(L.webApp.close, handler: { [weak self] in
                 self?.requestCloseTab(unique, checkConfirm: true)
-            }, itemImage: MenuAnimation.menu_clear_history.value))
+            }, itemImage: BrowserHooks.shared.menuIcon(.clearHistory)))
         }
         return items
     }
@@ -741,7 +779,7 @@ final class WebappBrowserSession {
 
             if !submenu.items.isEmpty {
                 menu.addItem(ContextSeparatorItem())
-                let item = ContextMenuItem(L.chatList.appsPopular, itemImage: MenuAnimation.menu_apps.value)
+                let item = ContextMenuItem(L.chatList.appsPopular, itemImage: BrowserHooks.shared.menuIcon(.apps))
                 item.submenu = submenu
                 menu.addItem(item)
             }
@@ -749,7 +787,7 @@ final class WebappBrowserSession {
             if !menu.items.isEmpty, self.stateValue.with({ $0.tabs.count > 1 }) {
                 menu.addItem(ContextMenuItem(L.chatList.appsCloseAll, handler: {
                     BrowserStateContext.get(self.context).hide()
-                }, itemMode: .destruct, itemImage: MenuAnimation.menu_close_multiple.value))
+                }, itemMode: .destruct, itemImage: BrowserHooks.shared.menuIcon(.closeMultiple)))
             }
 
             if !menu.items.isEmpty {
@@ -788,30 +826,7 @@ final class WebappBrowserSession {
     }
 
     func hostedLayer(_ element: Element) -> LoomHostedLayer? {
-        let source = element.style.image
-        let kind: WebappBrowserLottieSurface.Kind
-        let prefix: String
-        if source.hasPrefix("webBrowser:backClose:") {
-            kind = .backClose
-            prefix = "backClose"
-        } else if source.hasPrefix("webBrowser:more:") {
-            kind = .more
-            prefix = "more"
-        } else {
-            return nil
-        }
-        var anchor = element.parent
-        while let candidate = anchor, candidate.style.id.isEmpty {
-            anchor = candidate.parent
-        }
-        let slot = prefix + ":" + (anchor?.style.id ?? "")
-        if let existing = lottieSurfaces[slot]?.surface {
-            return WebappBrowserLottieLayer(surface: existing)
-        }
-        lottieSurfaces = lottieSurfaces.filter { $0.value.surface != nil }
-        let surface = WebappBrowserLottieSurface(kind: kind)
-        lottieSurfaces[slot] = WebappBrowserLottieSlot(surface)
-        return WebappBrowserLottieLayer(surface: surface)
+        toolbarLottieHost?.hostedLayer(element)
     }
 
     private func makeRecord(_ snapshot: Snapshot) -> Value {
@@ -819,14 +834,9 @@ final class WebappBrowserSession {
         if !peers.isEmpty {
             images.update(peers)
         }
-        var selectedId = ""
         let tabValues: [Value] = snapshot.tabs.map { tab in
             let id = tabId(for: tab.unique)
-            if tab.selected {
-                selectedId = id
-            }
             let peer = tab.peer?._asPeer()
-            let avatar = peer.map { LoomPeerAvatars.name($0.id) } ?? ""
             let siteIcon: String
             if tab.external?.isSite == true {
                 let key = "browserSite:\(id):\(tab.selected ? 1 : 0):\(snapshot.themeVersion):\(snapshot.faviconVersion)"
@@ -845,122 +855,89 @@ final class WebappBrowserSession {
                 siteIcon = ""
             }
 
-            let marks = Self.peerMarks(peer)
-            let subtitle = tab.external?.subtitle ?? ""
-            let urlSpans: Value
-            if subtitle.isEmpty, let rawUrl = tab.external?.url, let parsed = URL(string: rawUrl),
-               let (result, host) = urlWithoutScheme(from: parsed), tab.external?.title != host {
-                urlSpans = .list(Self.makeUrlSpans(result: result, host: host))
-            } else {
-                urlSpans = .null
-            }
-
-            let spinnerOverlay: Bool
-            let hasLoadError: Bool
+            let page = tab.external
+            let loadingState: String
             switch tab.loadingState {
-            case .loading:
-                spinnerOverlay = true
-                hasLoadError = false
-            case .error:
-                spinnerOverlay = false
-                hasLoadError = true
-            case .none:
-                spinnerOverlay = false
-                hasLoadError = false
+            case .none: loadingState = "none"
+            case .loading: loadingState = "loading"
+            case .error: loadingState = "error"
             }
-            let hasError = hasLoadError || tab.external?.error != nil
-            let bgColor = tab.external?.backgroundColor.flatMap(Self.hexString) ?? "card"
-
             return .record([
                 "id": .string(id),
-                "title": .string(tab.titleText),
-                "subtitle": .string(subtitle),
-                "urlSpans": urlSpans,
-                "url": .string(tab.external?.url ?? ""),
-                "avatar": .string(avatar),
+                "selected": .bool(tab.selected),
+                "origin": Self.originRecord(tab.data),
+                "pageTitle": page?.title.map(Value.string) ?? .null,
+                "subtitle": page?.subtitle.map(Value.string) ?? .null,
+                "pageURL": Self.urlRecord(page?.url),
+                "peer": peer.map(Self.peerRecord) ?? .null,
                 "siteIcon": .string(siteIcon),
-                "isPeer": .bool(peer != nil),
-                "badge": .string(marks.badge),
-                "mark": .string(marks.mark),
-                "markWidth": .int(marks.markWidth),
-                "leftMark": .string(marks.leftMark),
-                "badgeWidth": .int(marks.badgeWidth),
-                "isLoading": .bool(tab.isLoading),
-                "spinnerOverlay": .bool(spinnerOverlay),
-                "hasError": .bool(hasError),
+                "loadingState": .string(loadingState),
+                "pageLoading": .bool(page?.isLoading == true),
+                "pageError": .bool(page?.error != nil),
                 "pageReady": .bool(snapshot.pageReadyIds.contains(id)),
-                "isBackButton": .bool(tab.external?.isBackButton == true),
-                "needConfirmation": .bool(tab.external?.needConfirmation == true),
-                "bgColor": .string(bgColor),
+                "isBackButton": .bool(page?.isBackButton == true),
+                "needConfirmation": .bool(page?.needConfirmation == true),
+                "backgroundColor": page?.backgroundColor.flatMap(Self.colorComponents) ?? .null,
             ])
         }
 
         return .record([
             "fullscreen": .bool(snapshot.fullscreen),
-            "selectedId": .string(selectedId),
             "shakeId": .string(snapshot.shakeId),
             "shakeSeq": .int(snapshot.shakeSeq),
             "tabs": .list(tabValues),
         ])
     }
 
-    private static func peerMarks(_ peer: Peer?) -> (badge: String, mark: String, markWidth: Int, leftMark: String, badgeWidth: Int) {
-        guard let peer else { return ("", "", 16, "", 0) }
-        let id = String(peer.id.toInt64())
-        var badge = ""
-        var mark = ""
-        var markWidth = 16
-        var leftMark = ""
-        if PremiumStatusControl.hasControl(peer, left: false) {
-            if peer.emojiStatus != nil, !peer.isScam, !peer.isFake {
-                mark = "peerStatus:\(id)"
-                markWidth = Int(PremiumStatusControl.controlSize(peer, false, left: false)?.width ?? 16)
-            } else if peer.isVerified {
-                badge = "icon.peerVerified"
-            } else if peer.isScam {
-                badge = "icon.peerScam"
-            } else if peer.isFake {
-                badge = "icon.peerFake"
-            } else if peer.isPremium {
-                badge = "icon.peerPremium"
-            }
+    private static func originRecord(_ data: BrowserTabData.Data) -> Value {
+        switch data {
+        case let .mainapp(peer, _), let .simple(peer, _, _, _), let .webapp(peer, _, _, _, _, _, _, _):
+            return ["kind": "bot", "title": .string(peer._asPeer().displayTitle)]
+        case let .straight(_, _, title, _):
+            return ["kind": "straight", "title": .string(title)]
+        case let .tonsite(url):
+            let host = URL(string: url).map { $0.host ?? "" }
+            return ["kind": "tonsite", "url": .string(url), "host": host.map(Value.string) ?? .null]
+        case .instantView:
+            return ["kind": "instantView"]
+        case .game:
+            return ["kind": "game"]
         }
-        if PremiumStatusControl.hasControl(peer, left: true) {
-            leftMark = "peerStatus:\(id):left"
-        }
-        let verificationSize = PremiumStatusControl.controlSize(peer, false, left: true)
-        let statusSize = PremiumStatusControl.controlSize(peer, false, left: false)
-        let reserved = Int(ceil(WebAppTitleLayout.reservedWidth(verificationSize: verificationSize, statusSize: statusSize, statusSpacing: 3)))
-        return (badge, mark, markWidth, leftMark, reserved)
     }
 
-    private static func makeUrlSpans(result: String, host: String) -> [Value] {
-        guard let range = result.range(of: host) else {
-            return [.record(["text": .string(result), "color": .string("secondary")])]
+    private static func urlRecord(_ raw: String?) -> Value {
+        guard let raw, let url = URL(string: raw), let parts = BrowserHooks.shared.urlWithoutScheme(url) else { return .null }
+        guard let match = parts.url.range(of: parts.host) else {
+            return ["host": .string(parts.host), "text": .string(parts.url)]
         }
-        var spans: [Value] = []
-        let prefix = String(result[..<range.lowerBound])
-        if !prefix.isEmpty {
-            spans.append(.record(["text": .string(prefix), "color": .string("secondary")]))
-        }
-        spans.append(.record(["text": .string(host), "color": .string("text")]))
-        let suffix = String(result[range.upperBound...])
-        if !suffix.isEmpty {
-            spans.append(.record(["text": .string(suffix), "color": .string("secondary")]))
-        }
-        return spans
+        return [
+            "host": .string(parts.host),
+            "prefix": .string(String(parts.url[..<match.lowerBound])),
+            "suffix": .string(String(parts.url[match.upperBound...])),
+        ]
     }
 
-    private static func hexString(_ color: NSColor) -> String? {
+    private static func peerRecord(_ peer: Peer) -> Value {
+        let verification = BrowserHooks.shared.premiumStatusControlSize(peer, false, true)
+        let status = BrowserHooks.shared.premiumStatusControlSize(peer, false, false)
+        return [
+            "id": .string(String(peer.id.toInt64())),
+            "emojiStatus": .bool(peer.emojiStatus != nil),
+            "verified": .bool(peer.isVerified),
+            "scam": .bool(peer.isScam),
+            "fake": .bool(peer.isFake),
+            "premium": .bool(peer.isPremium),
+            "verificationWidth": verification.map { .double(Double($0.width)) } ?? .null,
+            "statusWidth": status.map { .double(Double($0.width)) } ?? .null,
+        ]
+    }
+
+    private static func colorComponents(_ color: NSColor) -> Value? {
         guard let srgb = color.usingColorSpace(.sRGB) else { return nil }
-        let r = Int(round(min(max(srgb.redComponent, 0), 1) * 255))
-        let g = Int(round(min(max(srgb.greenComponent, 0), 1) * 255))
-        let b = Int(round(min(max(srgb.blueComponent, 0), 1) * 255))
-        let a = Int(round(min(max(srgb.alphaComponent, 0), 1) * 255))
-        if a < 255 {
-            return String(format: "#%02x%02x%02x%02x", r, g, b, a)
-        }
-        return String(format: "#%02x%02x%02x", r, g, b)
+        return [
+            .double(Double(srgb.redComponent)), .double(Double(srgb.greenComponent)),
+            .double(Double(srgb.blueComponent)), .double(Double(srgb.alphaComponent)),
+        ]
     }
 }
 
@@ -971,6 +948,7 @@ final class WebappBrowserPageEntry {
     private weak var session: WebappBrowserSession?
     private(set) var controller: ViewController?
     private var page: BrowserPage?
+    var findWebView: WKWebView? { page?.findWebView }
     private let disposable = MetaDisposable()
     private let externalStateDisposable = MetaDisposable()
     private var appeared: Bool = false
@@ -1156,13 +1134,13 @@ private func makeWebViewController(context: any AccountContextProtocol, data: Br
             let attach = values.1
             let settings = values.2
 
-            var thumbFile: TelegramMediaFile = MenuAnimation.menu_folder_bot.file
+            var thumbFile: TelegramMediaFile? = BrowserHooks.shared.folderBotThumbFile()
             let hasSettings = attach?.flags.contains(.hasSettings) ?? false
             if canBeAttach, let attach {
                 if let file = attach.icons[.macOSAnimated] {
                     thumbFile = file
                 } else {
-                    thumbFile = MenuAnimation.menu_folder_bot.file
+                    thumbFile = BrowserHooks.shared.folderBotThumbFile()
                 }
             }
             if let entry = analyticsMiniAppEntry(data) {
@@ -1312,96 +1290,5 @@ private final class WebappBrowserPageControl: LoomNativeControl {
             currentPageView = nil
         }
         previousEntry?.didDisappear(animated)
-    }
-}
-
-private final class WebappBrowserLottieSurface {
-    enum Kind {
-        case backClose
-        case more
-    }
-
-    let layer = CALayer()
-    private let kind: Kind
-    private var context: AnimationPlayerContext?
-    private var generation = 0
-    private var value = ""
-    private var color: NSColor?
-    private var size = CGSize.zero
-    private var scale = 0
-    private var restAnimation: LottieAnimation?
-
-    init(kind: Kind) {
-        self.kind = kind
-        layer.contentsGravity = .resize
-        layer.actions = ["contents": NSNull()]
-    }
-
-    func apply(source: String, color: NSColor, size: CGSize, scale: CGFloat) {
-        guard size.width > 0, size.height > 0 else { return }
-        let parts = source.split(separator: ":")
-        let next = parts.count >= 3 ? String(parts[2]) : ""
-        let backing = max(1, Int(scale))
-        let restyled = self.color != color || self.size != size || self.scale != backing
-        let changed = next != value
-        let first = value.isEmpty
-        self.color = color
-        self.size = size
-        self.scale = backing
-        layer.contentsScale = CGFloat(backing)
-        switch kind {
-        case .backClose:
-            guard changed || restyled else { return }
-            let animation: LocalAnimatedSticker = next == "back" ? .browser_close_to_back : .browser_back_to_close
-            guard let data = animation.data else { return }
-            let animates = !first && !restyled
-            let policy: LottiePlayPolicy = animates ? .toEnd(from: 0) : .toEnd(from: .max)
-            start(LottieAnimation(compressed: data, key: .init(key: .bundle(animation.rawValue), size: size, backingScale: backing), cachePurpose: .none, playPolicy: policy, maximumFps: 60, colors: [.init(keyPath: "", color: color)], runOnQueue: .mainQueue()))
-        case .more:
-            if restyled, let data = LocalAnimatedSticker.browser_more.data {
-                let built = LottieAnimation(compressed: data, key: .init(key: .bundle(LocalAnimatedSticker.browser_more.rawValue), size: size, backingScale: backing), cachePurpose: .none, playPolicy: .toEnd(from: .max), maximumFps: 60, colors: [.init(keyPath: "", color: color)], runOnQueue: .mainQueue())
-                restAnimation = built
-                start(built)
-            }
-            if !first && changed, let rest = restAnimation {
-                start(rest.withUpdatedPolicy(.onceEnd))
-            }
-        }
-        value = next
-    }
-
-    private func start(_ animation: LottieAnimation) {
-        generation &+= 1
-        let current = generation
-        context = AnimationPlayerContext(animation, displayFrame: { [weak self] frame, _ in
-            let image = frame.image
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.generation == current else { return }
-                self.layer.contents = image
-            }
-        }, release: {}, updateState: { _ in })
-    }
-}
-
-private final class WebappBrowserLottieLayer: LoomHostedLayer {
-    private let surface: WebappBrowserLottieSurface
-
-    init(surface: WebappBrowserLottieSurface) {
-        self.surface = surface
-    }
-
-    var layer: CALayer { surface.layer }
-
-    func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {
-        let color = NSColor(cgColor: theme.color(element.style.foreground, default: "text")) ?? NSColor.labelColor
-        surface.apply(source: element.style.image, color: color, size: size, scale: scale)
-    }
-}
-
-private final class WebappBrowserLottieSlot {
-    weak var surface: WebappBrowserLottieSurface?
-
-    init(_ surface: WebappBrowserLottieSurface) {
-        self.surface = surface
     }
 }

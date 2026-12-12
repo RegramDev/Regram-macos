@@ -7,12 +7,10 @@ import LoomTelegram
 import LoomUI
 import Postbox
 import ShortPeerRow
-import StarsUI
-import StatisticsUI
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramMediaUtils
+import TelegramMediaImages
 import TelegramUtils
 import TGUIKit
 
@@ -40,7 +38,7 @@ enum FragmentStarMonetizationLoomLibrary {
             let prefix = "starsTransactionGift:"
             let name = element.style.image
             guard let session, name.hasPrefix(prefix), let file = session.gift(String(name.dropFirst(prefix.count))) else { return nil }
-            return GiftStickerHost(account: session.context.account, file: file, playPolicy: .onceEnd)
+            return AppActions.perform(.monetizationMakeGiftStickerLayer, session.context, file)
         }
         return (libraries, layers, session.images)
     }
@@ -51,7 +49,7 @@ enum FragmentStarMonetizationLoomLibrary {
         let revenue: StarsRevenueStatsContext
         let pages: [String: StarsTransactionsContext]
         let images: LoomPeerAvatars
-        let charts: StatisticsLoomCharts
+        let charts: (any MonetizationChartBuilder)?
         private let photos: LoomMediaImages
         private let withdrawalCheck = MetaDisposable()
         private var stats: StarsRevenueStats?
@@ -74,7 +72,7 @@ enum FragmentStarMonetizationLoomLibrary {
             ]
             photos = LoomMediaImages(fallback: (context as? LoomUIContextProviding)?.loomImages)
             images = LoomPeerAvatars(account: context.account, fallback: photos, placeholderFont: { _ in .avatar(20) })
-            charts = StatisticsLoomCharts()
+            charts = AppActions.perform(.monetizationMakeChartBuilder, context)
         }
 
         deinit {
@@ -94,7 +92,7 @@ enum FragmentStarMonetizationLoomLibrary {
             let disposable = signal.start(next: { [weak self] revenue, all, incoming, outgoing, url in
                 guard let self else { return }
                 guard let stats = revenue.stats ?? self.stats else {
-                    let skeleton = self.skeletonChart ?? self.charts.set("revenue", .skeleton(seriesCount: 1))
+                    let skeleton = self.skeletonChart ?? self.charts?.setSkeleton("revenue", seriesCount: 1) ?? .record(["id": .string("revenue"), "state": .string("skeleton"), "seriesCount": .int(1)])
                     self.skeletonChart = skeleton
                     update(.record(["loaded": .bool(false), "showAds": .bool(showAds), "chart": skeleton]))
                     return
@@ -105,9 +103,9 @@ enum FragmentStarMonetizationLoomLibrary {
                     let graph = stats.revenueGraph
                     if !graph.isEmpty {
                         let revenue = self.revenue
-                        self.chart = self.charts.update("revenue", graph: graph, type: .currency(XTR), seriesCount: 1, rate: stats.usdRate, loadDetails: { graph, x in
+                        self.chart = self.charts?.update("revenue", graph: graph, kind: .currency(XTR), seriesCount: 1, rate: stats.usdRate, loadDetails: { graph, x in
                             revenue.loadDetailedGraph(graph, x: x)
-                        })
+                        }) ?? .record(["id": .string("revenue"), "state": .string("unavailable")])
                     } else {
                         self.chart = .null
                     }
@@ -147,7 +145,7 @@ enum FragmentStarMonetizationLoomLibrary {
         func openTransaction(_ id: String, call: LoomCall) {
             guard let transaction = transactions[id] else { return }
             let view = call.origin as? LoomView
-            guard let modal = Star_TransactionScreen(context: context, fromPeerId: peerId, peer: transaction.peer, transaction: transaction.native) else { return }
+            guard let modal = AppActions.perform(.monetizationMakeStarTransactionModal, context, (peerId, transaction.peer, transaction.native)) ?? nil else { return }
             showModal(with: modal, for: (view?.window as? Window) ?? context.window, morphSource: { [weak view] in view?.interactionView(id: id) })
         }
 

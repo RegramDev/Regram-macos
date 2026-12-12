@@ -1,0 +1,21 @@
+meta presentation = "modal"
+meta titleState = "heading"
+meta closeButton = true
+meta button = "Plugins.UseUpdate"
+meta width = 380
+
+state heading = ""
+state detail = ""
+
+on primary() { emit("switch") }
+
+Screen {
+    Text(detail).font(.body).color(.text).textAlign(.center).padding(h: pageInset, top: 4).fillWidth().id("detail")
+    SectionGap()
+    Card {
+        ActionRow(title: l10n("Plugins.ShowChanges"), id: "changes", color: "accent").onTap { emit("changes") }
+        RowSeparator()
+        ActionRow(title: l10n("Plugins.KeepEditing"), id: "keep", color: "accent").onTap { emit("keep") }
+    }
+    SectionGap()
+}

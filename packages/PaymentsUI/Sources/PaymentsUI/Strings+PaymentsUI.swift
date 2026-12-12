@@ -4,7 +4,12 @@ import Localization
 enum L {
     enum checkout {
         static var _2FAText: String { Localization.translate(key: "Checkout.2FA.Text", hash: 0x4c328f5ddbed749c) }
+        static var email: String { Localization.translate(key: "Checkout.Email", hash: 0x5b2d91ce3da8c023) }
         static var errorGeneric: String { Localization.translate(key: "Checkout.ErrorGeneric", hash: 0xae83b39dabb06db7) }
+        static var errorInvoiceAlreadyPaid: String { Localization.translate(key: "Checkout.ErrorInvoiceAlreadyPaid", hash: 0xc58701b7c88a091c) }
+        static var errorPaymentFailed: String { Localization.translate(key: "Checkout.ErrorPaymentFailed", hash: 0x50a4238577427f0f) }
+        static var errorPrecheckoutFailed: String { Localization.translate(key: "Checkout.ErrorPrecheckoutFailed", hash: 0xcc78bec02ca2b541) }
+        static var name: String { Localization.translate(key: "Checkout.Name", hash: 0xf3e4e9e3fb648f02) }
         static var newCardCardholderNamePlaceholder: String { Localization.translate(key: "Checkout.NewCard.CardholderNamePlaceholder", hash: 0x1e112a0d96cb136a) }
         static var newCardCardholderNameTitle: String { Localization.translate(key: "Checkout.NewCard.CardholderNameTitle", hash: 0x9cd6e05203f2d85e) }
         static var newCardPaymentCard: String { Localization.translate(key: "Checkout.NewCard.PaymentCard", hash: 0xb552fec4506ab79f) }
@@ -16,9 +21,12 @@ enum L {
         static var passwordEntryTitle: String { Localization.translate(key: "Checkout.PasswordEntry.Title", hash: 0x7be82f417d0a6e03) }
         static var payNone: String { Localization.translate(key: "Checkout.PayNone", hash: 0x9b29d8f7cc42c46e) }
         static func payPrice(_ p1: String) -> String { Localization.translate(key: "Checkout.PayPrice", hash: 0x1018189cf0f2d1c2, [p1]) }
+        static var paymentMethod: String { Localization.translate(key: "Checkout.PaymentMethod", hash: 0xc908d798e4d9c205) }
         static var paymentMethodNew: String { Localization.translate(key: "Checkout.PaymentMethod.New", hash: 0xfe31f152c558b981) }
         static var paymentMethodTitle: String { Localization.translate(key: "Checkout.PaymentMethod.Title", hash: 0x92eb10ae54edf7e7) }
+        static var phone: String { Localization.translate(key: "Checkout.Phone", hash: 0x4df69700b1a440a9) }
         static var receiptTitle: String { Localization.translate(key: "Checkout.Receipt.Title", hash: 0xa43d665e1ce925b5) }
+        static var shippingAddress: String { Localization.translate(key: "Checkout.ShippingAddress", hash: 0x12f0f4fcf8286897) }
         static var shippingMethod: String { Localization.translate(key: "Checkout.ShippingMethod", hash: 0x30792633b1e67ce3) }
         static var title: String { Localization.translate(key: "Checkout.Title", hash: 0xc645ae5cec07cd0d) }
         static var totalAmount: String { Localization.translate(key: "Checkout.TotalAmount", hash: 0xb0766c15bc76baca) }
@@ -47,6 +55,12 @@ enum L {
         static var shippingInfoStatePlaceholder: String { Localization.translate(key: "CheckoutInfo.ShippingInfoStatePlaceholder", hash: 0x5bb9f41cd683bf31) }
         static var shippingInfoTitle: String { Localization.translate(key: "CheckoutInfo.ShippingInfoTitle", hash: 0x202ca302089786a2) }
         static var title: String { Localization.translate(key: "CheckoutInfo.Title", hash: 0x164ac09ca1e94d1b) }
+    }
+
+    enum gift {
+        static var optionsGiftBuyLimitReached: String { Localization.translate(key: "Gift.Options.Gift.BuyLimitReached", hash: 0xad821925a9ad8fe7) }
+        static var sendDisallowError: String { Localization.translate(key: "Gift.Send.Disallow.Error", hash: 0x79a21fcec4a0ad55) }
+        static var soldOutError: String { Localization.translate(key: "Gift.SoldOut.Error", hash: 0x8fbba32b7282abd3) }
     }
 
     enum inApp {

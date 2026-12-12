@@ -14,7 +14,7 @@ import PhoneNumberUtils
 import LocalAnimations
 import ChatHistoryModel
 import RichTextEditorCore
-import RichTextEditorUI
+import RichTextEditorViews
 import ChatModeTypes
 import SceneEffects
 
@@ -175,15 +175,18 @@ public protocol ChatWalletCardView: View {
 public struct ChatHistoryWalletHooks {
     public let withWalletAvailability: (any AccountContextProtocol, @escaping (Bool) -> Void) -> Void
     public let walletContext: (any AccountContextProtocol) -> (any ChatWalletContext)?
+    public let makeWalletTransactionController: (any AccountContextProtocol, any ChatWalletContext, ChatServicePayloads.WalletTransferData, Int32, Bool) -> ModalViewController?
     public let makeCardView: (NSRect) -> any ChatWalletCardView
     public let resolveTonAddress: (any AccountContextProtocol, any ChatWalletContext, String) -> Signal<ChatWalletTonAddress?, NoError>
 
     public init(withWalletAvailability: @escaping (any AccountContextProtocol, @escaping (Bool) -> Void) -> Void,
                 walletContext: @escaping (any AccountContextProtocol) -> (any ChatWalletContext)?,
+                makeWalletTransactionController: @escaping (any AccountContextProtocol, any ChatWalletContext, ChatServicePayloads.WalletTransferData, Int32, Bool) -> ModalViewController?,
                 makeCardView: @escaping (NSRect) -> any ChatWalletCardView,
                 resolveTonAddress: @escaping (any AccountContextProtocol, any ChatWalletContext, String) -> Signal<ChatWalletTonAddress?, NoError>) {
         self.withWalletAvailability = withWalletAvailability
         self.walletContext = walletContext
+        self.makeWalletTransactionController = makeWalletTransactionController
         self.makeCardView = makeCardView
         self.resolveTonAddress = resolveTonAddress
     }
@@ -472,6 +475,20 @@ public struct ChatHistoryUIHooks {
     @available(macOS 10.15, *)
     public var walletHooks: ChatHistoryWalletHooks {
         return wallet as! ChatHistoryWalletHooks
+    }
+
+    public static func makeRichTextHooks() -> Any? {
+        guard #available(macOS 12, *) else { return nil }
+        return ChatHistoryRichTextHooks(
+            blocksFromInAppPasteboard: richTextBlocksFromInAppPasteboard,
+            installSyntaxHighlighter: RichTextEditorCoordinator.installSyntaxHighlighter,
+            makeMediaContentView: RichTextEditorCoordinator.makeMediaContentView,
+            makeCollageTileView: RichTextEditorCoordinator.makeCollageTileView,
+            makeSliderView: { mediaIDs, width, media, context in
+                RichTextEditorCoordinator.makeSliderView(mediaIDs: mediaIDs, width: width, media: media, context: context)
+            },
+            makeSpoilerEffect: RichEditorSpoilerEffect.init
+        )
     }
 
     @available(macOS 12, *)

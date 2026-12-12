@@ -12,13 +12,16 @@ enum L {
         static var loading: String { Localization.translate(key: "ChannelVisibility.Loading", hash: 0x182941fab3e4c7fb) }
     }
 
+    enum chatList {
+        static var authorHidden: String { Localization.translate(key: "ChatList.AuthorHidden", hash: 0x5ec9c8052bb4b61d) }
+    }
+
     enum context {
         static var alertCopied: String { Localization.translate(key: "Context.Alert.Copied", hash: 0x62453beeeb0a5baf) }
         static var menuSearch: String { Localization.translate(key: "Context.Menu.Search", hash: 0x3862edfd22edbf02) }
     }
 
     enum editInvitation {
-        static var editTitle: String { Localization.translate(key: "EditInvitation.EditTitle", hash: 0xc23606887a8fae46) }
         static var enterNumber: String { Localization.translate(key: "EditInvitation.EnterNumber", hash: 0x723eb2014b8d9485) }
         static var expiryDate: String { Localization.translate(key: "EditInvitation.ExpiryDate", hash: 0x9b3346c98942592e) }
         static var expiryDesc: String { Localization.translate(key: "EditInvitation.ExpiryDesc", hash: 0xee701608874a7015) }
@@ -29,7 +32,6 @@ enum L {
         static var newTitle: String { Localization.translate(key: "EditInvitation.NewTitle", hash: 0x3e193acead929f01) }
         static var numberOfUsers: String { Localization.translate(key: "EditInvitation.NumberOfUsers", hash: 0xc57697cc7f393852) }
         static var okCreate: String { Localization.translate(key: "EditInvitation.OK.Create", hash: 0x9e3c74cbafb67d93) }
-        static var okSave: String { Localization.translate(key: "EditInvitation.OK.Save", hash: 0x58c7f17dbc4108fd) }
         static var requestApproval: String { Localization.translate(key: "EditInvitation.RequestApproval", hash: 0x2ef14568df27f1a1) }
         static var requestApprovalChannelOff: String { Localization.translate(key: "EditInvitation.RequestApproval.Channel.Off", hash: 0xc3ed1a519cca158f) }
         static var requestApprovalChannelOn: String { Localization.translate(key: "EditInvitation.RequestApproval.Channel.On", hash: 0x79a3609af487bd4a) }
@@ -146,6 +148,8 @@ enum L {
     }
 
     enum peer {
+        static var deletedUser: String { Localization.translate(key: "Peer.DeletedUser", hash: 0x156478dca6a4dab2) }
+        static var reportStory: String { Localization.translate(key: "Peer.ReportStory", hash: 0xee11e438f93230e7) }
         static func statusMember(_ p1: Int) -> String { Localization.translate(key: "Peer.Status.Member_other", pluralHashes: .init(zeroHolder: 0x4e0c89800fd4169b, zero: 0x6eb098fbe0a7be4a, one: 0x7486ce378d6dc15c, two: 0x388c5d3ea2598cfc, few: 0xfca0c9f78d108f47, many: 0x58dcfb977a561624, other: 0x5f16edc4826ee504), [p1]) }
         static func statusSubscribers(_ p1: Int) -> String { Localization.translate(key: "Peer.Status.Subscribers_other", pluralHashes: .init(zeroHolder: 0x51ffd89af6903239, zero: 0x34b0744ba286f3b8, one: 0xdcd3e4d5bfc80ef9, two: 0x8cd04b2ea8e06ca4, few: 0xf1b07391d470a8a6, many: 0xea3a47c88d6708be, other: 0xc6b95ad054d0551f), [p1]) }
     }

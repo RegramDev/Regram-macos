@@ -6,11 +6,11 @@ import TelegramCore
 import TelegramContext
 import TelegramTheme
 import TelegramUtils
+import SceneEffectHooks
+import FeatureNavigation
 import InputDataUI
 import Localization
-import SceneEffects
 import ShortPeerRow
-import SelectPeersUI
 import LoomCore
 import LoomTelegram
 import LoomUI
@@ -80,7 +80,7 @@ enum GiveawayLoomLibrary {
             session.purchase(args[1], window: window(call, context)) { call.send(args[0].text, [.string($0)]) }
         }
         libraries.implementAction("giveaway.celebrate") { _, call in
-            PlayConfetti(for: window(call, context))
+            FeatureSceneEffectsHooks.playConfetti(for: window(call, context))
         }
         return (libraries, avatars)
     }
@@ -91,12 +91,11 @@ enum GiveawayLoomLibrary {
     }
 
     private final class SceneView: View {
-        let scene = PremiumStarSceneView(frame: NSMakeRect(0, 0, 340, 180))
+        let scene = FeatureSceneEffectsHooks.makePremiumStarSceneView(frame: NSMakeRect(0, 0, 340, 180))
 
         required init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
             addSubview(scene)
-            scene.updateLayout(size: scene.frame.size, transition: .immediate)
         }
 
         required init?(coder: NSCoder) {
@@ -302,25 +301,24 @@ enum GiveawayLoomLibrary {
 
         func pickRecipients(_ values: Value, window: Window, reply: @escaping (Value) -> Void) {
             let selected = Set(peerIds(values))
-            let behavior = SelectChannelMembersBehavior(peerId: peerId, peerChannelMemberContextsManager: context.peerChannelMemberCategoriesContextsManager, limit: 10, settings: [.remote, .excludeBots])
-            if !selected.isEmpty {
-                behavior.additionTopItem = .init(title: L.giveaway.starChooseRandomly, color: theme.colors.accent, icon: BoostHooks.shared.iconGiveawayRandomResult().precomposed(theme.colors.accent), callback: {
+            let chooseRandomly: BoostGiveawayChooseRandomlyItem? = selected.isEmpty ? nil : BoostGiveawayChooseRandomlyItem(
+                title: L.giveaway.starChooseRandomly,
+                color: theme.colors.accent,
+                icon: BoostHooks.shared.iconGiveawayRandomResult().precomposed(theme.colors.accent),
+                action: {
                     reply(.list([]))
-                    closeSelectModalPeers(in: window)
-                })
-            }
+                }
+            )
             let postbox = context.account.postbox
-            let selection = selectModalPeers(window: window, context: context, title: L.giveaway.typeSpecificModalSelectUsers, behavior: behavior, selectedPeerIds: selected)
+            let selection = BoostHooks.shared.selectGiveawayRecipients(window, context, peerId, L.giveaway.typeSpecificModalSelectUsers, selected, chooseRandomly)
             |> mapToSignal { ids in postbox.transaction { transaction in ids.compactMap { transaction.getPeer($0) } } }
             |> deliverOnMainQueue
             picker.set(selection.start(next: { reply(.list($0.map(peerRecord))) }))
         }
 
         func pickChannel(_ values: Value, window: Window, reply: @escaping (Value) -> Void) {
-            let settings: SelectPeerSettings = isGroup ? [.channels, .groups] : [.channels]
-            let behavior = SelectChatsBehavior(settings: settings, excludePeerIds: peerIds(values), limit: 1)
             let postbox = context.account.postbox
-            let selection = selectModalPeers(window: window, context: context, title: L.giveaway.channelsAddSelectChannel, behavior: behavior)
+            let selection = BoostHooks.shared.selectGiveawayChannel(window, context, isGroup, peerIds(values), L.giveaway.channelsAddSelectChannel)
             |> mapToSignal { ids in postbox.transaction { transaction in ids.first.flatMap(transaction.getPeer) } }
             |> deliverOnMainQueue
             picker.set(selection.start(next: { [weak self] peer in

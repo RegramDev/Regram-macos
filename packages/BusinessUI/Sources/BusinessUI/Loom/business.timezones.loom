@@ -14,9 +14,9 @@ import ui
 state data = ["ready": false, "timezones": [], "selected": nil] from businessTimezones.state()
 state query = ""
 
-func utc(zone) = l10n("Business.Hours.UTC") + (zone.offset >= 0 ? "+" : "") + replace(replace(str(zone.offset / 60 / 60), ".5", ":30"), ".0", "")
+func utc(zone) = l10n("Business.Hours.UTC") + (zone.utcOffset >= 0 ? "+" : "") + replace(replace(str(zone.utcOffset / 60 / 60), ".5", ":30"), ".0", "")
 
-func result(zone) = [...zone, "utc": utc(zone)]
+func result(zone) = ["id": zone.id, "title": zone.title, "offset": zone.utcOffset, "utc": utc(zone)]
 
 on key(name) {
     if name == "return" {
@@ -37,7 +37,7 @@ component TimezoneRow(zone, checked) {
             }
             Spacer()
             if checked { Image("icon.pollSelected") }
-        }.padding(h: 20).margin(h: 20).pixelCenter("round")
+        }.padding(h: pageInset).margin(h: pageInset).pixelCenter("round")
             .accessibility(zone.title, role: "radioButton", value: checked, help: offset)
             .onTap { ui.done(result(zone)) }
     }

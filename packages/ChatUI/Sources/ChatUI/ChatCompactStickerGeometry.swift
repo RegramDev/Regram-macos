@@ -79,6 +79,7 @@ struct ChatCompactStickerGeometry {
         var sideAction = false
         var bubbleShift: CGFloat = 0
         var commentsHeight: CGFloat = 0
+        var centeredThread = false
 
         var alignedLeft: Bool { isLeftAligned ?? isIncoming }
     }
@@ -104,10 +105,11 @@ struct ChatCompactStickerGeometry {
         let inlineHeight = chrome.isBubbled ? 0 : (reply.map { $0.contentInset + listMediaInset } ?? 0)
         let top = chrome.contentTop + chrome.headerHeight + inlineHeight - (fullBleed ? ChatHistoryMetrics.defaultContentInnerInset : 0)
         let bottom = fullBleed ? ChatHistoryMetrics.defaultContentInnerInset - 2 * cornerInset - 2 : chrome.contentTop
+        let outsideReactionsHeight = reactionsOutOfBounds ? reactionsHeight : 0
         height = max(chrome.stampSize.height + 8, size.height + top + bottom + extraHeight + reactionsHeight) + chrome.commentsHeight
-        let localBubble = CGRect(x: chrome.contentLeft - chrome.bubbleShift, y: 2, width: bubbleWidth, height: height - 4 - (reactionsOutOfBounds ? reactionsHeight : 0))
+        let localBubble = CGRect(x: chrome.contentLeft - chrome.bubbleShift, y: 2, width: bubbleWidth, height: height - 4 - outsideReactionsHeight)
         bubble = ChatRowGeometry.bubbleFrame(.init(rowWidth: width, layoutFrame: localBubble, leftInset: layout.leftInset,
-                                                  isIncoming: alignedLeft, isCenteredThread: false))
+                                                  isIncoming: alignedLeft, isCenteredThread: chrome.centeredThread))
         let base = ChatRowGeometry.contentFrame(.init(offset: CGPoint(x: chrome.contentLeft, y: top), size: size, bubbleFrame: bubble,
                                                      isBubbled: chrome.isBubbled, isIncoming: alignedLeft,
                                                      bubbleInset: bubbleInset, additionInset: layout.additionInset))
@@ -125,8 +127,8 @@ struct ChatCompactStickerGeometry {
             reply.place(content: content, incoming: alignedLeft, bubbled: chrome.isBubbled,
                         headerHeight: authorHeight, top: chrome.contentTop, sideAction: chrome.isBubbled && chrome.sideAction)
             if chrome.isBubbled && reply.model.isSideAccessory {
-                height = max(height, 48, reply.frame.maxY + chrome.contentTop)
-                bubble.size.height = height - 4
+                height = max(height - outsideReactionsHeight, 48, reply.frame.maxY + chrome.contentTop) + outsideReactionsHeight
+                bubble.size.height = height - 4 - outsideReactionsHeight
             }
         }
         stamp = ChatRowGeometry.timestampFrame(.init(rowWidth: width, size: chrome.stampSize, rightInset: layout.rightInset,

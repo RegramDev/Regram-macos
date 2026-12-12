@@ -22,7 +22,7 @@ state navigationBackdrop = nil
 state topicBackdrop = nil
 state inlineHeaderIdentity = nil
 state pinnedHeaderIdentity = nil
-state hasPinnedHeader = false
+state hasPinnedHeader = nil
 state pinnedHeaderVisible = true
 state reduceMotion = false from motion.reduced()
 state edit = nil from peerEdit.state()
@@ -36,6 +36,22 @@ state namesSession = nil
 state noteSession = nil
 state titleSession = nil
 state aboutSession = nil
+
+func editDraftSeed(source) {
+    let cards = map(source.cards, card => [
+        "session": card.session,
+        "fields": reduce(card.fieldGroups, [], (fields, group) => fields + group)
+    ])
+    let first = find(cards, card => count(card.fields) > 0)
+    return source.cards == nil ? source : first == nil ? nil : [
+        "session": first.session,
+        "fields": reduce(cards, [], (fields, card) => fields + card.fields)
+    ]
+}
+
+func editCardAccessibility(ax) = ax.role != nil ? ax : ax.rowCount == 1 && !ax.includesChildren ? ax.footer : nil
+
+func pageCardInset(row, width) = row.viewportWidth == nil ? row.x : headerPixel((row.viewportWidth - width) / 2, row.backingScale)
 
 on updatePage(nextRows, nextHeader) {
     if header != nil && nextHeader != nil && header.editing != nextHeader.editing && !reduceMotion {
@@ -51,30 +67,32 @@ on updatePage(nextRows, nextHeader) {
 
 on change(name) {
     if name == "edit" && edit != nil {
-        let first = findIndex(edit.fields, f => f.id == "firstName")
-        let last = findIndex(edit.fields, f => f.id == "lastName")
-        let notes = findIndex(edit.fields, f => f.id == "note")
-        let titleField = findIndex(edit.fields, f => f.id == "title")
-        let aboutField = findIndex(edit.fields, f => f.id == "about")
-        if (first >= 0 || last >= 0) && edit.session != namesSession {
-            firstName = first >= 0 ? edit.fields[first].text : ""
-            lastName = last >= 0 ? edit.fields[last].text : ""
+        let seed = editDraftSeed(edit)
+        let fields = groupBy(seed.fields, f => f.id)
+        let first = fields.firstName[0]
+        let last = fields.lastName[0]
+        if (first != nil || last != nil) && seed.session != namesSession {
+            firstName = first.text ?? ""
+            lastName = last.text ?? ""
             note = ""
             noteEntities = []
-            namesSession = edit.session
+            namesSession = seed.session
         }
-        if notes >= 0 && edit.session != noteSession {
-            note = edit.fields[notes].text
-            noteEntities = edit.fields[notes].entities ?? []
-            noteSession = edit.session
+        let notes = fields.note[0]
+        if notes != nil && seed.session != noteSession {
+            note = notes.text ?? ""
+            noteEntities = notes.entities ?? []
+            noteSession = seed.session
         }
-        if titleField >= 0 && edit.session != titleSession {
-            title = edit.fields[titleField].text
-            titleSession = edit.session
+        let titleField = fields.title[0]
+        if titleField != nil && seed.session != titleSession {
+            title = titleField.text ?? titleField.peerTitle
+            titleSession = seed.session
         }
-        if aboutField >= 0 && edit.session != aboutSession {
-            about = edit.fields[aboutField].text
-            aboutSession = edit.session
+        let aboutField = fields.about[0]
+        if aboutField != nil && seed.session != aboutSession {
+            about = aboutField.text
+            aboutSession = seed.session
         }
     }
 }
@@ -93,7 +111,8 @@ on submit(id) {}
 on shake(id) { ui.shake(id) }
 
 on headerMore(index) {
-    let menu = header.actions.buttons[index].menu
+    let button = header.actions.buttons[index]
+    let menu = button == nil ? nil : headerActionMenu(button.subItems)
     peerActions.menuOpened(index)
     ui.menu("headerPick", menu)
 }
@@ -113,16 +132,32 @@ on scrollEnd() {
 component InfoCard(row) {
     ZStack(alignment: .topLeading) {
         VStack(spacing: 0, justify: .start) {
-            InfoCardRows(data: row.card)
-        }.frame(width: row.card.width).margin(leading: row.x)
+            let card = row.card
+            let animation = card.resizeAnimation
+            let data = animation.requested ? [...card, "resizeDuration": animation.duration] : card
+            InfoCardRows(data: data)
+        }.frame(width: row.card.width).margin(leading: pageCardInset(row, row.card.width))
     }.frame(height: row.height).fillWidth().id(row.media)
 }
 
 component PageEditCard(row) {
     ZStack(alignment: .topLeading) {
         EditCard(data: row.edit, firstName: $firstName, lastName: $lastName, note: $note, noteEntities: noteEntities, title: $title, about: $about)
-            .frame(width: row.edit.width).margin(leading: row.x)
+            .frame(width: row.edit.width).margin(leading: pageCardInset(row, row.edit.width))
     }.frame(height: row.height).fillWidth().id(row.media)
+}
+
+component AccessibleEditCard(row, ax) {
+    PageEditCard(row: row)
+        .accessibility(ax.label ?? "", role: ax.role ?? (ax.nativeRole == "AXLink" ? "link" : "staticText"),
+            value: ax.role == nil ? nil : ax.value)
+        .onAccessibilityPress { peerEdit.tap(-1, row.edit.key) }
+}
+
+component AccessibleInfoCard(row, ax) {
+    InfoCard(row: row)
+        .accessibility(ax.label ?? "", role: ax.role ?? (ax.nativeRole == "AXButton" ? "button" : "staticText"), value: ax.value)
+        .onAccessibilityPress { peerRows.button(-1, "accessibilityPress", row.card.key) }
 }
 
 ZStack(alignment: .topLeading) {
@@ -136,26 +171,22 @@ ZStack(alignment: .topLeading) {
             for row in rows key row.id {
                 if header != nil && row.media == header.media {
                     ProfileHeader(row: header, avatar: headerAvatar, pills: headerPills, topicBackdrop: topicBackdrop, tooltip: headerTooltip, overlays: headerOverlays)
-                } else if row.edit != nil {
-                    if row.ax == nil {
-                        PageEditCard(row: row)
-                    } else {
-                        PageEditCard(row: row)
-                            .accessibility(row.ax.label, role: row.ax.role, value: row.ax.value)
-                            .onAccessibilityPress { peerEdit.tap(-1, row.edit.key) }
-                    }
-                } else if row.card == nil {
-                    if row.gap {
+                } else if row.edit == nil && row.card == nil {
+                    if row.gap ?? (row.separator && row.clearBackground) {
                         Spacer().frame(height: row.height).fillWidth().id(row.media)
                     } else {
                         Media(row.media).frame(height: row.height).fillWidth().id(row.media)
                     }
+                } else if row.edit != nil {
+                    if row.ax == nil || editCardAccessibility(row.ax) == nil {
+                        PageEditCard(row: row)
+                    } else {
+                        AccessibleEditCard(row: row, ax: editCardAccessibility(row.ax))
+                    }
                 } else if row.ax == nil {
                     InfoCard(row: row)
                 } else {
-                    InfoCard(row: row)
-                        .accessibility(row.ax.label, role: row.ax.role, value: row.ax.value)
-                        .onAccessibilityPress { peerRows.button(-1, "accessibilityPress", row.card.key) }
+                    AccessibleInfoCard(row: row, ax: row.ax.warning ?? row.ax.personalChannel ?? row.ax)
                 }
             }
         }.fillWidth()
@@ -163,8 +194,9 @@ ZStack(alignment: .topLeading) {
     if navigationBackdrop != nil {
         ProfileNavigationBackdrop(d: navigationBackdrop)
     }
-    if header != nil && (hasPinnedHeader ? pinnedHeaderIdentity != nil && pinnedHeaderVisible : inlineHeaderIdentity != nil) {
-        HeaderIdentity(d: hasPinnedHeader ? pinnedHeaderIdentity : inlineHeaderIdentity, width: header.width,
-                       height: header.viewportH ?? header.height, visible: hasPinnedHeader || headerOverlays).aboveNatives()
+    let hasPinned = hasPinnedHeader ?? (pinnedHeaderIdentity != nil)
+    if header != nil && (hasPinned ? pinnedHeaderIdentity != nil && pinnedHeaderVisible : inlineHeaderIdentity != nil) {
+        HeaderIdentity(d: hasPinned ? pinnedHeaderIdentity : inlineHeaderIdentity, width: header.width,
+                       height: header.viewportH ?? header.height, visible: hasPinned || headerOverlays).aboveNatives()
     }
 }.fillWidth().fillHeight()

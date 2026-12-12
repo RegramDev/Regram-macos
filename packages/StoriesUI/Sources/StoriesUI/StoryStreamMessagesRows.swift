@@ -2,20 +2,15 @@ import Cocoa
 import CoreText
 import TelegramCallsCore
 import TGUIKit
-import TelegramMedia
 import SwiftSignalKit
 import TelegramCore
 import Postbox
 import AvatarUI
-import ChatUI
-import LocalAnimations
 import Localization
 import ShortPeerRow
-import StarsUI
 import TelegramContext
 import TelegramTheme
 import TelegramUtils
-import EmojiReplacements
 import Strings
 import InlineStickerLayer
 import InputDataUI
@@ -184,11 +179,15 @@ final class StoryStreamRowFactory {
         let adminText: StoryStreamCaption? = isAdmin ? StoryStreamCaption(.initialize(string: L.story.liveStreamMessageAdmin, color: darkAppearance.colors.grayText, font: .normal(.small))) : nil
         let positionText: StoryStreamCaption? = position.map { StoryStreamCaption(.initialize(string: "\($0)", color: .black, font: .normal(10))) }
 
-        let attributed = ChatMessageEntities.applyMessageEntities(with: [TextEntitiesMessageAttribute(entities: entities)], for: text, message: nil, context: context, fontSize: 13, openInfo: { _, _, _, _ in }, textColor: darkAppearance.colors.text, linkColor: darkAppearance.colors.accent, isDark: true, bubbled: false)
+        let attributed = StoriesHooks.shared.applyMessageEntities(entities, text, context, StoryMessageEntitiesOptions(
+            fontSize: 13,
+            textColor: darkAppearance.colors.text,
+            linkColor: darkAppearance.colors.accent
+        ))
         let textAttr = attributed.mutableCopy() as! NSMutableAttributedString
         let noMedia: [MediaId: Media] = [:]
         InlineStickerItem.apply(to: textAttr, associatedMedia: noMedia, entities: entities, isPremium: true, playPolicy: .onceEnd)
-        textAttr.fixUndefinedEmojies()
+        StoriesHooks.shared.fixUndefinedEmojies(textAttr)
 
         let title = peerName(message).prefixWithDots(20, mode: .middle)
         let nameAttr = NSAttributedString.initialize(string: (position != nil ? "     " : "") + title, color: darkAppearance.colors.text, font: .medium(.text))

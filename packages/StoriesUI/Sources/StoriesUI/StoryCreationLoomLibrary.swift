@@ -1,14 +1,12 @@
-import AlertsUI
+import ModalAlerts
 import AppKit
 import AVFoundation
-import ChatUI
 import ColorPalette
-import FilePanels
-import HiddenChats
+import HiddenChatHooks
+import FeatureNavigation
 import InputDataUI
 import InputTextView
 import InputView
-import LocalAnimations
 import Localization
 import LoomCore
 import LoomTelegram
@@ -17,16 +15,23 @@ import Postbox
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramMedia
-import TelegramMediaUtils
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
+import MediaSenderTypes
+import VideoTrimming
 import TelegramTheme
 import TGUIKit
+
+enum StoryCreationCameraStatus: String {
+    case idle, opening, accessDenied, unavailable
+}
 
 #if DEBUG || LOOM_BENCH
 struct StoryCreationLabSnapshot {
     var mode: String
     var previewImage: CGImage?
-    var cameraMessage: String = L.storyCreationController.enableCameraOrChooseMedia
+    var cameraStatus: StoryCreationCameraStatus = .idle
     var period: Int = 24
     var caption: String = ""
     var adjustmentSection: Int = 0
@@ -1192,8 +1197,7 @@ private final class StoryCreationSession {
     private let captionMentionSearch = MetaDisposable()
     private let renderQueue = Queue(name: "StoryCreationImport")
 
-    private var captionInteraction: ChatInteraction?
-    private var captionSuggestions: InputContextHelper?
+    private var captionSuggestions: (any StoryCaptionSuggestionsHost)?
     private var captionMention: StoryCaptionMention?
     private var captionMentionPeers = Set<PeerId>()
 
@@ -1256,7 +1260,7 @@ private final class StoryCreationSession {
 
     private var cameraReady = false
     private var cameraCapabilities = StoryCreationCamera.Capabilities()
-    private var cameraMessage = L.storyCreationController.enableCameraOrChooseMedia
+    private var cameraStatus: StoryCreationCameraStatus = .idle
 
     private var collage: StoryPhotoCollage?
     private var collageTiles: [StoryCollageTile] = []
@@ -1292,7 +1296,7 @@ private final class StoryCreationSession {
     private var enhanceGestureStart: CGFloat?
     private var resumeAfterEnhance = false
     private var enhanceVisible = false
-    private var enhanceLabel = ""
+    private var enhancePercent = 0
     private var hideEnhanceWork: DispatchWorkItem?
     private var resumeAfterTimelineEdit = false
     private weak var previewHandoff: StoryPreviewHandoffView?
@@ -1372,7 +1376,7 @@ private final class StoryCreationSession {
         self.init(context: context, initialSize: initialSize, draftStore: nil)
         self.labSnapshot = lab
         configureNativeControls()
-        cameraMessage = lab.cameraMessage
+        cameraStatus = lab.cameraStatus
         storyPeriod = lab.period
         adjustments.caption = lab.caption
         adjustments.colors = lab.colors
@@ -1401,19 +1405,14 @@ private final class StoryCreationSession {
         captionView.inputView.setAccessibilityLabel(L.story.creationViewStoryCaption)
         if let context {
             captionView.context = context
-            let interaction = ChatInteraction(chatLocation: .peer(context.peerId), context: context)
-            interaction.movePeerToInput = { [weak self] peer in
-                self?.insertCaptionMention(peer)
-            }
-            let helper = InputContextHelper(chatInteraction: interaction)
-            helper.getHeight = { [weak self] in
+            captionSuggestions = StoriesHooks.shared.makeStoryCaptionSuggestions(context, { [weak self] in
                 guard let self else { return 0 }
                 let stage = self.currentStageFrame
                 let captionTop = stage.maxY - 14 - self.captionHeight
                 return min(168, max(0, captionTop - 10))
-            }
-            captionInteraction = interaction
-            captionSuggestions = helper
+            }, { [weak self] peer in
+                self?.insertCaptionMention(peer)
+            })
         }
         captionView.interactions.responderDidUpdate = { [weak self] in
             guard let self else { return }
@@ -1599,9 +1598,7 @@ private final class StoryCreationSession {
         if hostView?.window?.firstResponder === captionView.inputView, textHeight > size.height {
             captionView.scrollToCursor()
         }
-        if captionSuggestions?.accessoryView != nil {
-            captionSuggestions?.updateLayout(animated: false)
-        }
+        captionSuggestions?.updateLayoutIfVisible(animated: false)
     }
 
     private func syncTimelineControls() {
@@ -1743,16 +1740,6 @@ private final class StoryCreationSession {
 
         let activeCollageGrid = (hasMedia ? source?.collage?.grid : nil) ?? collage
         let collageRowsKey = (activeCollageGrid ?? StoryPhotoCollage(rows: StoryPhotoCollage.defaultRows)).rows.map(String.init).joined(separator: "-")
-        let collageTooltip = (hasMedia && source?.collage != nil) ? L.story.creationViewEditCollage : L.story.creationViewCollage
-        let cameraHintText: String
-        if trimmingCollage {
-            cameraHintText = L.story.creationViewPositionAndZoom
-        } else if let collage {
-            cameraHintText = collageTiles.count == collage.count ? L.story.creationViewDragTilesToReorder : L.story.creationViewCollageProgress(collageTiles.count, collage.count)
-        } else {
-            cameraHintText = L.story.creationViewDropMediaToImport
-        }
-
         let linkURL = canvasEdits?.mediaAreas.reversed().compactMap { area -> String? in
             if case let .link(_, url) = area { return url }
             return nil
@@ -1774,7 +1761,6 @@ private final class StoryCreationSession {
             let formatted: String = abs(val) < 0.005 ? "" : String(format: "%+.2f", val)
             let fields: [String: Value] = [
                 "id": .string(tool.rawValue),
-                "title": .string(tool.title),
                 "min": .double(tool.minimum),
                 "value": .double(val),
                 "formatted": .string(formatted),
@@ -1783,25 +1769,13 @@ private final class StoryCreationSession {
         }
 
         let tint = colorSettings.tint(tintBand)
-        let swatchNames: [String] = [
-            L.storyCreationAdjustmentsView.none,
-            L.storyCreationAdjustmentsView.red,
-            L.storyCreationAdjustmentsView.orange,
-            L.storyCreationAdjustmentsView.yellow,
-            L.storyCreationAdjustmentsView.green,
-            L.storyCreationAdjustmentsView.cyan,
-            L.storyCreationAdjustmentsView.blue,
-            L.storyCreationAdjustmentsView.purple,
-        ]
-        let swatchRecords: [Value] = zip(swatchNames, tintBand.palette).enumerated().map { idx, pair -> Value in
-            let (name, rgb) = pair
+        let swatchRecords: [Value] = tintBand.palette.enumerated().map { idx, rgb -> Value in
             let rgbValue: Int = rgb.map(Int.init) ?? -1
             let hex: String = rgb.map(Self.hexString) ?? "#1c1f22"
             let fields: [String: Value] = [
                 "index": .int(idx),
                 "rgb": .int(rgbValue),
                 "hex": .string(hex),
-                "name": .string(name),
                 "selected": .bool(rgb == tint.color),
             ]
             return .record(fields)
@@ -1831,8 +1805,8 @@ private final class StoryCreationSession {
         fields.merge(stateCameraFields(canSwitchCamera: canSwitchCamera, canUseDualCamera: canUseDualCamera, canChangeCamera: canChangeCamera,
                                        canPhotosPicker: canPhotosPicker, draftRecords: draftRecords)) { _, new in new }
         fields.merge(stateCollageFields(hasMedia: hasMedia, trimmingCollage: trimmingCollage, canChangeCamera: canChangeCamera,
-                                        collageRowsKey: collageRowsKey, collageTooltip: collageTooltip)) { _, new in new }
-        fields.merge(stateTileFields(cameraHintText: cameraHintText, editingVideoTile: editingVideoTile,
+                                        collageRowsKey: collageRowsKey)) { _, new in new }
+        fields.merge(stateTileFields(editingVideoTile: editingVideoTile,
                                      editingAudibleTile: editingAudibleTile, tileVolume: tileVolume)) { _, new in new }
         fields.merge(statePlaybackFields(hasMedia: hasMedia, isVideo: isVideo, canEdit: canEdit)) { _, new in new }
         fields.merge(stateNoteFields(hasNoteTimeline: hasNoteTimeline, noteStartFrac: noteStartFrac, noteWidthFrac: noteWidthFrac)) { _, new in new }
@@ -1892,13 +1866,13 @@ private final class StoryCreationSession {
             "cameraActive": .bool(cameraActive),
             "cameraReady": .bool(cameraReady),
             "requestingCamera": .bool(requestingCamera),
-            "cameraMessage": .string(cameraMessage),
+            "cameraStatus": .string(cameraStatus.rawValue),
             "videoMode": .bool(videoMode),
             "recording": .bool(recording),
             "recordingLocked": .bool(recordingLocked),
             "recordingHolding": .bool(holding),
             "recordingClock": .string(recordingClockLabel),
-            "recordingHint": .string(recordingHint.title),
+            "recordingHint": .string(recordingHint.rawValue),
             "recordingLockReady": .bool(lockReady),
             "capturePending": .bool(capturePending),
         ]
@@ -1908,22 +1882,17 @@ private final class StoryCreationSession {
     private func stateShutterFields() -> [String: Value] {
         let enabled: Bool = canStartCameraCapture && !busy && !capturePending
         let state: String
-        let label: String
         if recording {
             state = recordingLocked ? "handsFree" : "holding"
-            label = L.storyCreationCamera.stopRecording
         } else if videoMode {
             state = "video"
-            label = L.storyCreationCamera.recordVideo
         } else {
             state = "photo"
-            label = L.storyCreationCamera.takePhoto
         }
         let fields: [String: Value] = [
             "shutterEnabled": .bool(enabled),
             "shutterState": .string(state),
             "shutterProgress": .double(shutterProgress),
-            "shutterLabel": .string(label),
         ]
         return fields
     }
@@ -1931,14 +1900,13 @@ private final class StoryCreationSession {
     private func stateCameraFields(canSwitchCamera: Bool, canUseDualCamera: Bool, canChangeCamera: Bool, canPhotosPicker: Bool, draftRecords: [Value]) -> [String: Value] {
         let flipEnabled: Bool = canStartCameraCapture && canSwitchCamera && !busy && !capturePending && !switchingCamera
         let dualEnabled: Bool = canUseDualCamera && canChangeCamera && !switchingCamera
-        let dualTooltip: String = cameraCapabilities.alternateDeviceID == nil ? L.storyCreationController.connectDualCamera : L.storyCreationController.dualCamera
+
         let fields: [String: Value] = [
             "canSwitchCamera": .bool(canSwitchCamera),
             "flipEnabled": .bool(flipEnabled),
             "canUseDualCamera": .bool(canUseDualCamera),
             "dualEnabled": .bool(dualEnabled),
             "dualReady": .bool(dualReady),
-            "dualTooltip": .string(dualTooltip),
             "canChooseMedia": .bool(canChooseMedia),
             "canPhotosPicker": .bool(canPhotosPicker),
             "drafts": .list(draftRecords),
@@ -1946,7 +1914,7 @@ private final class StoryCreationSession {
         return fields
     }
 
-    private func stateCollageFields(hasMedia: Bool, trimmingCollage: Bool, canChangeCamera: Bool, collageRowsKey: String, collageTooltip: String) -> [String: Value] {
+    private func stateCollageFields(hasMedia: Bool, trimmingCollage: Bool, canChangeCamera: Bool, collageRowsKey: String) -> [String: Value] {
         let hasEditorCollage: Bool = source?.collage != nil
         let buttonVisible: Bool = !recording && (!hasMedia || (hasEditorCollage && !showAdjustment))
         let buttonEnabled: Bool = canChangeCamera && !trimmingCollage && noteCamera == nil
@@ -1962,15 +1930,13 @@ private final class StoryCreationSession {
             "collageButtonEnabled": .bool(buttonEnabled),
             "collageButtonSelected": .bool(buttonSelected),
             "collageIsEditorMode": .bool(isEditorCollage),
-            "collageTooltip": .string(collageTooltip),
         ]
         return fields
     }
 
-    private func stateTileFields(cameraHintText: String, editingVideoTile: Bool, editingAudibleTile: Bool, tileVolume: Double) -> [String: Value] {
+    private func stateTileFields(editingVideoTile: Bool, editingAudibleTile: Bool, tileVolume: Double) -> [String: Value] {
         let volumeLabel: String = "\(Int((tileVolume * 100).rounded()))%"
         let fields: [String: Value] = [
-            "cameraHint": .string(cameraHintText),
             "editingVideoTile": .bool(editingVideoTile),
             "editingAudibleTile": .bool(editingAudibleTile),
             "collageTilePlaying": .bool(collageTilePlaying),
@@ -1989,7 +1955,6 @@ private final class StoryCreationSession {
             "canPlay": .bool(canPlay),
             "isMuted": .bool(isMuted),
             "period": .int(storyPeriod),
-            "periodLabel": .string(L.timer.hours(storyPeriod)),
             "captionHeight": .double(Double(captionHeight)),
         ]
         return fields
@@ -2017,18 +1982,16 @@ private final class StoryCreationSession {
         let hasSoundtrack: Bool = soundtrack != nil
         let soundtrackTitle: String = soundtrack?.title ?? ""
         let soundtrackVolume: Double = Double(soundtrack?.volume ?? 1)
-        let linkTooltip: String = linkURL ?? L.storyCreationController.link
         let fields: [String: Value] = [
             "hasSoundtrack": .bool(hasSoundtrack),
             "editingSoundtrack": .bool(editingSoundtrack),
             "soundtrackTitle": .string(soundtrackTitle),
             "soundtrackVolume": .double(soundtrackVolume),
-            "linkSelected": .bool(linkURL != nil),
-            "linkTooltip": .string(linkTooltip),
+            "linkURL": linkURL.map(Value.string) ?? .null,
             "clipIndex": .int(clipIndex),
             "clipCount": .int(clips.count),
             "enhanceVisible": .bool(enhanceVisible),
-            "enhanceLabel": .string(enhanceLabel),
+            "enhancePercent": .int(enhancePercent),
         ]
         return fields
     }
@@ -2131,15 +2094,14 @@ private final class StoryCreationSession {
             }
         }
 
-        let visiblePeers = combineLatest(peers, HiddenChatsContext.context(for: context.account).visibility) |> map { peers, visibility in
+        let visiblePeers = combineLatest(peers, FeatureHiddenChatsHooks.context(for: context.account).visibility) |> map { peers, visibility in
             peers.filter { visibility.isVisible($0.id) }
         }
 
         captionMentionSearch.set((visiblePeers |> deliverOnMainQueue).start(next: { [weak self, weak hostView] peers in
             guard let self, let hostView, self.canSuggestCaptionMentions, self.captionMention == mention else { return }
             self.captionMentionPeers = Set(peers.map(\.id))
-            self.captionSuggestions?.context(with: peers.isEmpty ? nil : .mentions(peers), for: hostView,
-                                             relativeView: self.captionView, animated: false)
+            self.captionSuggestions?.showMentions(peers, in: hostView, relativeView: self.captionView, animated: false)
         }))
     }
 
@@ -2148,10 +2110,7 @@ private final class StoryCreationSession {
         captionMention = nil
         captionMentionPeers.removeAll()
         captionMentionSearch.set(nil)
-        captionSuggestions?.viewWillRemove()
-        if let hostView {
-            captionSuggestions?.context(with: nil, for: hostView, relativeView: captionView, animated: false)
-        }
+        captionSuggestions?.dismiss(in: hostView, relativeView: captionView)
     }
 
     private func insertCaptionMention(_ peer: Peer) {
@@ -2177,7 +2136,7 @@ private final class StoryCreationSession {
         guard canChooseMedia, let window else { return }
         setChoosingMedia(true)
         let allowMultiple = collage.map { $0.count - collageTiles.count > 1 } ?? true
-        filePanel(with: photoExts + videoExts + ["webp"], allowMultiple: allowMultiple, for: window) { [weak self] paths in
+        StoriesHooks.shared.openFilePanel(StoriesHooks.shared.fileExtensions(.photo) + StoriesHooks.shared.fileExtensions(.video) + ["webp"], allowMultiple, false, window, nil, nil, nil) { [weak self] paths in
             guard let self else { return }
             self.setChoosingMedia(false)
             if let paths {
@@ -3153,7 +3112,7 @@ private final class StoryCreationSession {
                     self.resumePreview(playback)
                     switch result {
                     case .success:
-                        FilePanelsHooks.shared?.showSavedPathSuccess(url.path)
+                        StoriesHooks.shared.showSavedPathSuccess(url.path)
                     case .failure:
                         showModalText(for: window, text: L.unscoped.unknownError)
                     }
@@ -3350,7 +3309,7 @@ private final class StoryCreationSession {
 
     private func showEnhanceBadge(_ value: CGFloat) {
         hideEnhanceWork?.cancel()
-        enhanceLabel = L.story.creationViewEnhanceValue(Int(abs(value) * 100))
+        enhancePercent = Int(abs(value) * 100)
         enhanceVisible = true
         publishState()
         let work = DispatchWorkItem { [weak self] in
@@ -3571,7 +3530,7 @@ private final class StoryCreationSession {
         let playback = suspendPreview()
         choosing = true
         publishState()
-        filePanel(with: audioExts + ["aac", "aiff", "flac", "caf"], allowMultiple: false, for: window) { [weak self] paths in
+        StoriesHooks.shared.openFilePanel(StoriesHooks.shared.fileExtensions(.audio) + ["aac", "aiff", "flac", "caf"], false, false, window, nil, nil, nil) { [weak self] paths in
             guard let self else { return }
             self.choosing = false
             guard !self.closing else { return }
@@ -3843,14 +3802,14 @@ private final class StoryCreationSession {
         }
         guard !busy, !closing, !requestingCamera else { return }
         requestingCamera = true
-        cameraMessage = L.storyCreationController.openingCamera
+        cameraStatus = .opening
         publishState()
         StoryCreationCamera.requestAccess(for: .video) { [weak self] allowed in
             Queue.mainQueue().async {
                 guard let self, !self.closing else { return }
                 self.requestingCamera = false
                 guard allowed else {
-                    self.cameraMessage = L.storyCreationController.cameraAccessOff
+                    self.cameraStatus = .accessDenied
                     self.publishState()
                     if let window = self.window {
                         alert(for: window, info: L.storyCreationController.cameraAccessRequired)
@@ -3869,7 +3828,7 @@ private final class StoryCreationSession {
     private func startCamera() {
         player?.pause()
         stageLayer.playerLayer.isHidden = true
-        cameraMessage = L.storyCreationController.openingCamera
+        cameraStatus = .opening
         let capture = StoryCreationCamera()
         self.capture = capture
         stageLayer.cameraLayer = capture.previewLayer
@@ -3884,7 +3843,7 @@ private final class StoryCreationSession {
                 }
                 self.publishState()
             } else {
-                self.cameraMessage = L.storyCreationController.noCameraAvailable
+                self.cameraStatus = .unavailable
                 if self.dualTake != nil {
                     self.endRecording()
                     self.awaitDualCapture()
@@ -4725,7 +4684,7 @@ private final class StoryCreationSession {
         showAdjustment = false
         storyPeriod = 24
         drafts = draftStore?.list() ?? []
-        cameraMessage = L.storyCreationController.enableCameraOrChooseMedia
+        cameraStatus = .idle
         if StoryCreationCamera.isAuthorized(for: .video) {
             startCamera()
         } else {
@@ -4819,7 +4778,7 @@ extension StoryCreationSession: StoryScrollSwipeHost {
         }, with: windowHandlerOwner, for: .Space, priority: .modal)
         window.set(handler: { [weak self] event in
             guard let self, self.isEditingCaption else { return .rejected }
-            return event.modifierFlags.contains(.shift) || self.captionView.inputView.hasMarkedText() ? .invokeNext : .rejected
+            return event.modifierFlags.contains(.shift) ? .invokeNext : .rejected
         }, with: windowHandlerOwner, for: .Return, priority: .supreme)
         window.set(escape: { [weak self] _ in
             guard let self, self.isEditingCaption, self.hasCaptionMention else { return .rejected }

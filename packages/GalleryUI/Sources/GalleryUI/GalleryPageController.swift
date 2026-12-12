@@ -17,12 +17,10 @@ import TelegramUtils
 import ChatModeTypes
 import ChatHistoryModel
 import LocalAnimations
-import TelegramMediaUtils
-import TelegramMedia
-import AvatarUI
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import MessageUtils
-import InstantPageUI
-import SecureIdUtils
 import ColorPalette
 import InAppSettings
 import FoundationUtils
@@ -260,6 +258,15 @@ private final class PageController : NSPageController {
     
     public override func scrollWheel(with event: NSEvent) {
         super.scrollWheel(with: event)
+    }
+}
+
+enum GalleryControlsOverlayLayout {
+    static func place(badge: NSView?, caption: NSView?, in pager: GalleryPageView, above controls: NSView?) {
+        let spacing: CGFloat = 10
+        let bottom = controls.map { $0.convert($0.bounds, to: pager).maxY + spacing } ?? 100
+        badge?.centerX(y: bottom)
+        caption?.centerX(y: badge.map { $0.frame.maxY + spacing } ?? bottom)
     }
 }
 
@@ -583,6 +590,23 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
         }))
     }
     
+    private var isClosing: Bool = false
+
+    public func prepareForShow() {
+        isClosing = false
+    }
+
+    public func prepareForClose() {
+        isClosing = true
+    }
+
+    private func appearSelectedItem(for view: NSView?) {
+        guard !isClosing else {
+            return
+        }
+        selectedItem?.appear(for: view)
+    }
+
     public var items: [MGalleryItem] {
         return controller.arrangedObjects.map {$0 as! MGalleryItem}
     }
@@ -727,7 +751,7 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
                             if startItem === previousSelected {
                                 startItem = self.selectedItem
                             }
-                            self.selectedItem?.appear(for: contentView)
+                            self.appearSelectedItem(for: contentView)
                         }
                     }
                 }
@@ -856,7 +880,7 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
         
         _ = enqueueTransitions()
         
-        if queuedTransitions.isEmpty {
+        if queuedTransitions.isEmpty, !self.controller.arrangedObjects.isEmpty {
             let controller = self.controller
             let index = min(max(0,index),controller.arrangedObjects.count - 1)
             
@@ -943,7 +967,7 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
             if  let controllerView = pageController.selectedViewController?.view as? GMagnifyView, previousView != controllerView || force {
                 controllerView.hideOrShowControls(hasPrev: hasPrev, hasNext: hasNext, animated: !force)
                 if hasInited {
-                    self.selectedItem?.appear(for: controllerView.contentView)
+                    self.appearSelectedItem(for: controllerView.contentView)
                 }
                 controllerView.frame = view.focus(contentFrame.size, inset:contentInset)
                 magnifyDisposable.set(controllerView.magnifyUpdaterValue.start(next: { [weak self] value in
@@ -964,6 +988,7 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
         }
         let panel: GalleryCaptionPanel? = item.caption != nil || item.photoCaption != nil ? ensureCaptionPanel(context: item.context) : captionPanel
         var captionSize: CGSize?
+        var photoCaptionView: NSView?
         if let panel, let text = item.caption {
             text.measure(width: captionWidth(item))
             panel.show(message: text, animated: false)
@@ -972,11 +997,14 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
             caption.measure(width: captionWidth(item))
             panel.show(photo: caption)
             captionSize = caption.size
+            photoCaptionView = panel.view
         }
         if let panel, let captionSize {
             controller.view.addSubview(panel.view)
             panel.view.setFrameSize(GalleryCaptionScroll.panelSize(content: captionSize))
-            panel.view.centerX(y: 100)
+            if photoCaptionView == nil {
+                panel.view.centerX(y: 100)
+            }
         } else if let panel {
             panel.view.removeFromSuperview()
             panel.clear()
@@ -997,14 +1025,12 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
             } else {
                 current = nil
             }
-            if let current {
-                current.update(image: photo.image, peer: photo.peer)
-                current.view.centerX(y: 100)
-            }
+            current?.update(image: photo.image, peer: photo.peer)
         } else if let badge = self.publicPhotoBadge {
             performSubviewRemoval(badge.view, animated: true)
             self.publicPhotoBadge = nil
         }
+        GalleryControlsOverlayLayout.place(badge: publicPhotoBadge?.view, caption: photoCaptionView, in: view, above: controlsView)
         
         if let message = item.entry.message, let adAttribute = message.adAttribute {
             if adButton == nil, !adAttribute.buttonText.isEmpty, let button = GallerySponsoredButton(context: item.context) {
@@ -1314,13 +1340,13 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
                             self?.animate(oldRect: oldRect, newRect: newRect, newAlphaFrom: 0, newAlphaTo:1, oldAlphaFrom: 1, oldAlphaTo:0, contents: value, oldView: oldView, completion: { [weak strongSelf, weak selectedView] in
                                 selectedView?.isHidden = false
                                 strongSelf?.hasInited = true
-                                strongSelf?.selectedItem?.appear(for: selectedView?.contentView)
+                                strongSelf?.appearSelectedItem(for: selectedView?.contentView)
                                 strongSelf?.lockedTransition = false
                             }, stableId: item.stableId, addAccesoryOnCopiedView: addAccesoryOnCopiedView)
                         } else {
                             selectedView?.isHidden = false
                             self?.hasInited = true
-                            self?.selectedItem?.appear(for: selectedView?.contentView)
+                            self?.appearSelectedItem(for: selectedView?.contentView)
                             self?.lockedTransition = false
                         }
                         if let selectedView = selectedView {
@@ -1340,7 +1366,7 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
                         selectedView.swapView(selectedView.contentView)
                         self?.lockedTransition = false
                         self?.hasInited = true
-                        self?.selectedItem?.appear(for: selectedView.contentView)
+                        self?.appearSelectedItem(for: selectedView.contentView)
                         if let completion = completion {
                             completion()
                             self?.window.applyResponderIfNeeded()

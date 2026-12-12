@@ -9,9 +9,7 @@ import Localization
 import TelegramContext
 import TelegramUtils
 import TelegramTheme
-import AvatarUI
 import ShortPeerRow
-import MessageTextUtils
 import AppAnalytics
 import LoomCore
 import LoomTelegram
@@ -37,7 +35,7 @@ enum MessageStatsLoomLibrary {
     struct Graph {
         let id: String
         let titleKey: String
-        let graph: StatsGraph
+        let graph: StatsGraph?
         let type: ChartItemType
     }
 
@@ -155,7 +153,7 @@ enum MessageStatsLoomLibrary {
                 case let .some(.Failed(error)):
                     return Graph(id: id, titleKey: titleKey, graph: .Failed(error: error), type: type)
                 default:
-                    return Graph(id: id, titleKey: titleKey, graph: .Failed(error: L.unscoped.unknownError), type: type)
+                    return Graph(id: id, titleKey: titleKey, graph: nil, type: type)
                 }
             }
         return .single(current) |> then(request)
@@ -198,7 +196,7 @@ enum MessageStatsLoomLibrary {
                 let post = message._asMessage()
                 peer = post.effectiveAuthor
                 timestamp = message.timestamp
-                views = Int(post.channelViewsCount ?? 0)
+                views = Int(post.statsChannelViewsCount ?? 0)
                 shares = 0
                 reactions = post.reactionsAttribute?.reactions.reduce(0) { $0 + Int($1.count) } ?? 0
                 kind = "message"
@@ -220,7 +218,7 @@ enum MessageStatsLoomLibrary {
                 "avatar": .string(peer.map { LoomPeerAvatars.name($0.id) } ?? ""),
                 "kind": .string(kind),
                 "live": .bool(live),
-                "views": .string(L.channelStats.viewsCount(views).replacingOccurrences(of: String(views), with: views.formattedWithSeparator)),
+                "views": .int(views),
                 "shares": .int(shares),
                 "reactions": .int(reactions),
             ])
@@ -242,25 +240,9 @@ enum MessageStatsLoomLibrary {
 
     static let storyRings: LoomHostedLayerFactory = { element in
         switch element.style.image {
-        case "statistics:story": return StoryRing(live: false)
-        case "statistics:liveStory": return StoryRing(live: true)
+        case "statistics:story": return StatisticsBoostHooks.shared.makeStoryRingLayer(false)
+        case "statistics:liveStory": return StatisticsBoostHooks.shared.makeStoryRingLayer(true)
         default: return nil
-        }
-    }
-
-    private final class StoryRing: LoomHostedLayer {
-        private let ring = AvatarStoryIndicatorComponent.IndicatorLayer()
-        private let live: Bool
-
-        init(live: Bool) {
-            self.live = live
-        }
-
-        var layer: CALayer { ring }
-
-        func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme _: LoomTheme) {
-            let component = AvatarStoryIndicatorComponent(stats: .init(totalCount: 1, unseenCount: 1, hasUnseenCloseFriends: false, hasLiveItems: live), presentation: theme)
-            ring.update(component: component, availableSize: size, transition: .immediate)
         }
     }
 

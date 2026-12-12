@@ -1,4 +1,5 @@
 import Cocoa
+import MessageDateFormatting
 import TGUIKit
 import TelegramCore
 import Postbox
@@ -7,6 +8,7 @@ import ColorPalette
 import ChatHistoryModel
 import ChatModeTypes
 import LocalAnimations
+import LoomNative
 import MessageUtils
 import TelegramContext
 import TelegramTheme
@@ -57,7 +59,7 @@ public enum ChatMessageEntities {
                 break
             }
         }
-        let (text, resolvedEntities) = resolveFormattedDateEntities(sourceText, entities: sourceEntities)
+        let (text, resolvedEntities) = resolveFormattedDateEntities(sourceText.normalizedMarkOrder, entities: sourceEntities)
         var entities = resolvedEntities
 
         var fontAttributes: [(NSRange, ChatTextFontAttributes)] = []

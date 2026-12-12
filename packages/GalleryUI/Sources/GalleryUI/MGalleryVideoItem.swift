@@ -8,7 +8,8 @@ import SwiftSignalKit
 import TGUIKit
 import AVFoundation
 import AVKit
-import TelegramMedia
+import VideoPreload
+import LottiePlayer
 import Localization
 import TelegramTheme
 import TelegramContext
@@ -16,11 +17,10 @@ import TelegramUtils
 import ChatModeTypes
 import ChatHistoryModel
 import LocalAnimations
-import TelegramMediaUtils
-import AvatarUI
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import MessageUtils
-import InstantPageUI
-import SecureIdUtils
 import ColorPalette
 import InAppSettings
 import FoundationUtils

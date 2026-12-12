@@ -1647,6 +1647,8 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
     private var hostFacts = UpdateArchitecture.HostFacts.unknown
     private var cancelDownload: (() -> Void)?
     private var installReply: ((SPUUserUpdateChoice) -> Void)?
+    private var awaitingConfirmation: (() -> Void)?
+    private var confirmedByUser = false
     private var retryTermination: (() -> Void)?
     private var received: UInt64 = 0
     private var expected: UInt64 = 0
@@ -1952,6 +1954,19 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
     func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
         updateItem = appcastItem
         checkInProgress = false
+        if !confirmedByUser && updateInstallNeedsAuthorization() {
+            if isStaging {
+                reply(.dismiss)
+                dropStagedUpdate(self)
+                return
+            }
+            awaitingConfirmation = { [weak self] in self?.proceedWithFoundUpdate(appcastItem, state: state, reply: reply) }
+            updateSharedState { $0.withUpdatedLoadingState(.readyToInstall(appcastItem)) }
+            return
+        }
+        proceedWithFoundUpdate(appcastItem, state: state, reply: reply)
+    }
+    private func proceedWithFoundUpdate(_ appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
         if state.stage == .notDownloaded {
             if expectedSHA256 != nil && !(requestedDownload || RegramUpdateSettings().automaticDownload) {
                 pendingDownloadReply = reply
@@ -2003,6 +2018,10 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
         }
         #endif
         installReply = reply
+        if confirmedByUser {
+            install(withToolAndRelaunch: true)
+            return
+        }
         if isStaging { promoteStagedUpdate(self, prepared: true) }
         else { updateSharedState { $0.withUpdatedLoadingState(.readyToInstall(self.updateItem)) } }
     }
@@ -2017,6 +2036,7 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
     }
     func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
         acknowledgement()
+        removeUpdateDownloads(createdBefore: Date(), keepingNewest: false)
         #if DEBUG
         UpdateArchive.labReport?("installation-finished")
         #endif
@@ -2033,6 +2053,13 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
         }
     }
     func install(withToolAndRelaunch relaunch: Bool, displayingUserInterface: Bool = true) {
+        if let confirm = awaitingConfirmation {
+            awaitingConfirmation = nil
+            confirmedByUser = true
+            updateSharedState { $0.withUpdatedLoadingState(.loading(item: self.updateItem, current: 0, total: 0)) }
+            confirm()
+            return
+        }
         if isCurrentDriver { cancelStagedUpdate() }
         if let updater = modernUpdater { UpdateAppcast.factory?.setRelaunch(relaunch, forUpdater: updater) }
         if let reply = installReply {
@@ -2043,7 +2070,7 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
         } else { retryTermination?() }
     }
     func installAtTermination(completion: @escaping () -> Void) -> Bool {
-        guard !installHandoffReceived else { return false }
+        guard !installHandoffReceived, awaitingConfirmation == nil else { return false }
         if terminationCompletion != nil { return true }
         terminationCompletion = completion
         let timeout = DispatchWorkItem { [weak self] in
@@ -2091,6 +2118,8 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
     }
     func abortUpdateWithError(_ error: Error) {
         guard !aborted else { return }
+        confirmedByUser = false
+        awaitingConfirmation = nil
         installHandoffReceived = true
         #if DEBUG
         if updateItem != nil { UpdateArchive.labReport?("rejected \(selectedDelta ? "delta" : "archive"): \(error.localizedDescription)") }
@@ -2169,6 +2198,34 @@ private var updateFeedURL: URL {
     URL(string: "https://api.github.com/repos/RegramDev/Regram-macos/releases/latest")!
 }
 
+private let managedDisableUpdatesKey = "TelegramDisableUpdates"
+
+private func updateInstallNeedsAuthorization() -> Bool {
+    let manager = FileManager.default
+    let bundlePath = Bundle.main.bundlePath
+    guard manager.isWritableFile(atPath: bundlePath), manager.isWritableFile(atPath: (bundlePath as NSString).deletingLastPathComponent),
+          let attributes = try? manager.attributesOfItem(atPath: bundlePath),
+          let owner = attributes[.ownerAccountID] as? NSNumber, let group = attributes[.groupOwnerAccountID] as? NSNumber else {
+        return true
+    }
+    let probe = (NSTemporaryDirectory() as NSString).appendingPathComponent("tg-update-permission-" + UUID().uuidString)
+    guard manager.createFile(atPath: probe, contents: Data()) else {
+        return true
+    }
+    defer { try? manager.removeItem(atPath: probe) }
+    do {
+        try manager.setAttributes([.ownerAccountID: owner, .groupOwnerAccountID: group], ofItemAtPath: probe)
+        return false
+    } catch {
+        return true
+    }
+}
+
+private var updatesManagedByAdministrator: Bool {
+    let defaults = UserDefaults.standard
+    return defaults.objectIsForced(forKey: managedDisableUpdatesKey) && defaults.bool(forKey: managedDisableUpdatesKey)
+}
+
 private func makeUpdateDriver() -> ExternalUpdateDriver {
     ExternalUpdateDriver(updater: updater)
 }
@@ -2178,7 +2235,7 @@ private var stagedStartedAt: CFAbsoluteTime = 0
 private let stagedUpdateTimeout: CFAbsoluteTime = 60 * 60
 
 private func stageNewerUpdate(manual: Bool, download: Bool) {
-    guard case let .readyToInstall(item) = stateValue.with({ $0.loadingState }) else {
+    guard case let .readyToInstall(item) = stateValue.with({ $0.loadingState }), !updateInstallNeedsAuthorization() else {
         return
     }
     if stagedDriver != nil {
@@ -2210,29 +2267,33 @@ private func promoteStagedUpdate(_ staged: ExternalUpdateDriver, prepared: Bool)
     }
     stagedDriver = nil
     staged.stagedOver = nil
+    let previous = driver
     driver = staged
     updateState { _ in
         AppUpdateState(items: [staged.updateItem], loadingState: prepared ? .readyToInstall(staged.updateItem) : .hasUpdate(staged.updateItem))
     }
+    previous?.cleanUpDownload()
     removeUnusedUpdateDownloads(keeping: staged)
 }
 
-private func removeUnusedUpdateDownloads(keeping ready: ExternalUpdateDriver) {
-    guard let bundleIdentifier = Bundle.main.bundleIdentifier, let cachesURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first, let downloadPath = ready.downloadPath else {
+private let updaterLaunchDate = Date()
+private var sweptUpdateDownloadsAtLaunch = false
+
+private func removeUpdateDownloadsFromEarlierLaunches() {
+    guard !sweptUpdateDownloadsAtLaunch else {
         return
     }
-    let root = cachesURL.appendingPathComponent(bundleIdentifier).appendingPathComponent("org.sparkle-project.Sparkle").appendingPathComponent("PersistentDownloads").standardizedFileURL.path
-    let readyComponents = (downloadPath as NSString).standardizingPath.components(separatedBy: "/")
-    let rootComponents = root.components(separatedBy: "/")
-    guard readyComponents.count > rootComponents.count, Array(readyComponents.prefix(rootComponents.count)) == rootComponents else {
+    sweptUpdateDownloadsAtLaunch = true
+    removeUpdateDownloads(createdBefore: updaterLaunchDate, keepingNewest: false)
+}
+
+private func removeUpdateDownloads(createdBefore cutoff: Date, keepingNewest: Bool) {
+    guard let bundleIdentifier = Bundle.main.bundleIdentifier, let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
         return
     }
-    let readyDirectory = readyComponents[rootComponents.count]
+    let root = UpdateDownloadsSweep.directory(bundleIdentifier: bundleIdentifier, caches: caches)
     resourcesQueue.async {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
-        for name in names where name != readyDirectory {
-            try? FileManager.default.removeItem(atPath: (root as NSString).appendingPathComponent(name))
-        }
+        UpdateDownloadsSweep.sweep(root, createdBefore: cutoff, keepingNewest: keepingNewest)
     }
 }
 
@@ -2253,7 +2314,7 @@ private func cancelStagedUpdate() {
 }
 
 private func resetUpdater(manual: Bool = false, download: Bool = false) {
-    guard Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true else { return }
+    guard Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true, !updatesManagedByAdministrator else { return }
     let check: (Bool, Bool) -> Void = { manual, download in
         switch stateValue.with({ $0.loadingState }) {
         case .readyToInstall:
@@ -2296,6 +2357,12 @@ private var updaterStarted = false
 func startRegramUpdater() {
     guard !updaterStarted else { return }
     updaterStarted = true
+    removeUpdateDownloadsFromEarlierLaunches()
+    if updatesManagedByAdministrator {
+        cancelStagedUpdate()
+        updateState { $0.withUpdatedLoadingState(.uptodate) }
+        return
+    }
     resetUpdater()
 }
 

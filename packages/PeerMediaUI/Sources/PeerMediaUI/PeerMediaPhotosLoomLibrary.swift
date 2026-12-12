@@ -5,15 +5,15 @@ import TelegramCore
 import TGUIKit
 import ChatHistoryModel
 import ChatModeTypes
-import ChatUI
-import GalleryUI
 import InlineMediaGrid
 import InputDataUI
 import Localization
 import MessageUtils
 import TelegramContext
-import TelegramMedia
-import TelegramMediaUtils
+import VideoPreload
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import TelegramTheme
 import TelegramUtils
 import LoomCore
@@ -53,7 +53,7 @@ enum PeerMediaPhotosLoomLibrary {
         let meta: [String: Value]
     }
 
-    static func make(context: any AccountContextProtocol, chatInteraction: ChatInteraction, threadInfo: ThreadInfo?, peerId: PeerId, tags: MessageTags, isEmbeddedInProfile: Bool, page: PeerMediaPhotosPage, profileTheme: Signal<PeerMediaProfileColors?, NoError>) -> Screen {
+    static func make(context: any AccountContextProtocol, chatInteraction: any PeerMediaChatInteraction, threadInfo: ThreadInfo?, peerId: PeerId, tags: MessageTags, isEmbeddedInProfile: Bool, page: PeerMediaPhotosPage, profileTheme: Signal<PeerMediaProfileColors?, NoError>) -> Screen {
         let images = LoomMediaImages(fallback: (context as? LoomUIContextProviding)?.loomImages)
         let history = PeerMediaPhotosHistory(context: context, chatInteraction: chatInteraction, threadInfo: threadInfo, peerId: peerId, tags: tags, isEmbeddedInProfile: isEmbeddedInProfile, page: page, profileTheme: profileTheme, images: images)
         let libraries = LoomLibraries([LoomTelegramLibraries.peerMediaPhotos])
@@ -94,7 +94,7 @@ enum PeerMediaPhotosLoomLibrary {
         }
         libraries.implementAction("peerMediaPhotos.showMessage") { args, _ in
             guard let message = history.message(args.first?.text) else { return }
-            chatInteraction.focusMessageId(nil, .init(messageId: message.id, string: nil), .center(id: 0, innerId: nil, animated: false, focus: .init(focus: true), inset: 0))
+            chatInteraction.focusMessageId(message.id, state: .center(id: 0, innerId: nil, animated: false, focus: .init(focus: true), inset: 0))
         }
         libraries.implementAction("peerMediaPhotos.save") { args, _ in
             guard let message = history.message(args.first?.text) else { return }
@@ -102,7 +102,7 @@ enum PeerMediaPhotosLoomLibrary {
         }
         libraries.implementAction("peerMediaPhotos.delete") { args, _ in
             guard let message = history.message(args.first?.text) else { return }
-            chatInteraction.deleteMessages([message.id], nil)
+            chatInteraction.deleteMessages([message.id])
         }
         let analytics = tags.contains(.gif) ? "peer_info.media.gifs" : "peer_info.media.photos"
         return Screen(libraries: libraries, images: images, media: media(history, context: context, hostsSensitiveCaption: isEmbeddedInProfile && tags.contains(.photoOrVideo)), meta: ["analytics": .string(analytics)])
@@ -124,18 +124,21 @@ enum PeerMediaPhotosLoomLibrary {
         ])
     }
 
-    static func qualities(_ message: Message, file: TelegramMediaFile, context: any AccountContextProtocol) -> [Value]? {
-        guard isHLSVideo(file: file), let quality = HLSQualitySet(baseFile: .message(message: MessageReference(message), media: file)) else { return nil }
-        var result: [Value] = []
-        if context.isPremium, let size = file.size {
-            result.append(.record(["index": .int(-1), "title": .string(L.gallery.contextOriginal + " (\(String.prettySized(with: size)))")]))
+    static func qualities(_ message: Message, file: TelegramMediaFile, context: any AccountContextProtocol) -> Value {
+        guard isHLSVideo(file: file), let quality = HLSQualitySet(baseFile: .message(message: MessageReference(message), media: file)) else { return .null }
+        let variants = quality.qualityFiles.map { height, reference -> Value in
+            guard let bytes = reference.media.size else { return .record(["height": .int(height)]) }
+            return .record([
+                "height": .int(height),
+                "standardHeight": .int(PeerMediaUIHooks.shared.roundToStandardQuality(height)),
+                "bytes": .int(Int(bytes)),
+            ])
         }
-        for (index, entry) in quality.qualityFiles.sorted(by: { $0.key < $1.key }).enumerated() {
-            guard let size = entry.value.media.size else { continue }
-            let title = "\(ChatNavigationHooks.shared.roundToStandardQuality(entry.key))p (\(String.prettySized(with: size)))"
-            result.append(.record(["index": .int(index), "title": .string(title)]))
-        }
-        return result
+        return .record([
+            "premium": .bool(context.isPremium),
+            "originalBytes": file.size.map { .int(Int($0)) } ?? .null,
+            "variants": .list(variants),
+        ])
     }
 
     private static func save(_ message: Message, quality: Int?, context: any AccountContextProtocol) {
@@ -171,7 +174,7 @@ enum PeerMediaPhotosLoomLibrary {
                 if status == .Local {
                     showInFinder(target, account: context.account)
                 } else {
-                    ChatHistoryUIHooks.shared.makeDownloadSearch(context)
+                    PeerMediaUIHooks.shared.makeDownloadSearch(context)
                 }
             })
         })
@@ -201,7 +204,7 @@ final class PeerMediaPhotosHistory {
     }
 
     private let context: any AccountContextProtocol
-    private let chatInteraction: ChatInteraction
+    private let chatInteraction: any PeerMediaChatInteraction
     private let threadInfo: ThreadInfo?
     private let peerId: PeerId
     private let tags: MessageTags
@@ -232,7 +235,7 @@ final class PeerMediaPhotosHistory {
     private weak var view: LoomView?
     private var galleryContent: InteractionContentViewProtocol?
 
-    init(context: any AccountContextProtocol, chatInteraction: ChatInteraction, threadInfo: ThreadInfo?, peerId: PeerId, tags: MessageTags, isEmbeddedInProfile: Bool, page: PeerMediaPhotosPage, profileTheme: Signal<PeerMediaProfileColors?, NoError>, images: LoomMediaImages) {
+    init(context: any AccountContextProtocol, chatInteraction: any PeerMediaChatInteraction, threadInfo: ThreadInfo?, peerId: PeerId, tags: MessageTags, isEmbeddedInProfile: Bool, page: PeerMediaPhotosPage, profileTheme: Signal<PeerMediaProfileColors?, NoError>, images: LoomMediaImages) {
         self.context = context
         self.chatInteraction = chatInteraction
         self.threadInfo = threadInfo
@@ -292,10 +295,9 @@ final class PeerMediaPhotosHistory {
         let disposables = DisposableSet()
         var previous = chatInteraction.presentation
         cachedData = previous.cachedData
-        disposables.add((chatInteraction.presentationUpdates |> deliverOnMainQueue).start(next: { [weak self] update in
+        disposables.add((chatInteraction.presentationUpdates |> deliverOnMainQueue).start(next: { [weak self] value in
             guard let self else { return }
-            let value = update.value
-            let selectionChanged = value.state != previous.state || value.selectionState?.selectedIds != previous.selectionState?.selectedIds
+            let selectionChanged = value.isSelecting != previous.isSelecting || value.selectionState?.selectedIds != previous.selectionState?.selectedIds
             let dataChanged = value.cachedData !== previous.cachedData
             previous = value
             guard selectionChanged || dataChanged else { return }
@@ -433,6 +435,16 @@ final class PeerMediaPhotosHistory {
         }
     }
 
+    private func isLocationAtUpperBound(_ location: ChatHistoryLocation) -> Bool {
+        switch location {
+        case .Navigation(index: .upperBound, anchorIndex: .upperBound, count: _, side: _),
+             .Scroll(index: .upperBound, anchorIndex: .upperBound, sourceIndex: _, scrollPosition: _, count: _, animated: _):
+            return true
+        default:
+            return false
+        }
+    }
+
     func page(_ direction: Direction) {
         guard searchState.request.isEmpty, let view = historyView else { return }
         var index: MessageIndex?
@@ -440,7 +452,7 @@ final class PeerMediaPhotosHistory {
         case .newer:
             if view.laterId != nil {
                 index = lines.first?.items.first.map(MessageIndex.init)
-            } else if !view.holeLater, let current = locationValue, !current.isAtUpperBound, view.anchorIndex != .upperBound {
+            } else if !view.holeLater, let current = locationValue, !isLocationAtUpperBound(current), view.anchorIndex != .upperBound {
                 index = .upperBound(peerId: chatInteraction.peerId)
             }
         case .older:
@@ -465,7 +477,7 @@ final class PeerMediaPhotosHistory {
 
     func toggle(_ key: String) {
         guard let message = indexed[key], chatInteraction.presentation.isSelecting else { return }
-        chatInteraction.update { $0.withToggledSelectedMessage(message.id) }
+        chatInteraction.toggleSelectedMessage(message.id)
     }
 
     func drag(selected: Bool, in view: LoomView) {
@@ -481,7 +493,7 @@ final class PeerMediaPhotosHistory {
             let column = Int((point.x - frame.minX) / tile) - line.gap
             guard line.items.indices.contains(column) else { return }
             let id = line.items[column].id
-            chatInteraction.update { selected ? $0.withUpdatedSelectedMessage(id) : $0.withRemovedSelectedMessage(id) }
+            chatInteraction.setSelectedMessage(id, selected: selected)
             return
         }
     }
@@ -504,11 +516,12 @@ final class PeerMediaPhotosHistory {
             return "art.\(LoomMediaImages.key(message.id))"
         }
         galleryContent = supplyment
-        let parameters = ChatMediaGalleryParameters(showMedia: { _ in }, showMessage: { [weak chatInteraction] message in
-            chatInteraction?.focusMessageId(nil, .init(messageId: message.id, string: nil), .center(id: 0, innerId: nil, animated: false, focus: .init(focus: true), inset: 0))
-        }, isWebpage: false, media: message.anyMedia!, automaticDownload: true)
+        let parameters = PeerMediaUIHooks.shared.makeGalleryParameters(message.anyMedia!, { [weak chatInteraction] message in
+            chatInteraction?.focusMessageId(message.id, state: .center(id: 0, innerId: nil, animated: false, focus: .init(focus: true), inset: 0))
+        })
         let type = sharedMediaGalleryType(for: message, fallback: .history, preparedMessages: self.messages)
-        showChatGallery(context: context, message: message, supplyment, parameters, type: type, reversed: true, chatMode: mode, chatLocation: chatInteraction.chatLocation, contextHolder: contextHolder, cachedPeerData: chatInteraction.presentation.cachedData)
+        let galleryLocation: ChatLocation = threadInfo.map { .thread($0.message) } ?? chatInteraction.chatLocation
+        PeerMediaUIHooks.shared.showChatGallery(context, message, supplyment, parameters, type, true, mode, galleryLocation, contextHolder, chatInteraction.presentation.cachedData)
     }
 
     private func publish() {
@@ -527,7 +540,7 @@ final class PeerMediaPhotosHistory {
         for entry in entries {
             switch entry {
             case let .date(index):
-                let text = DateSelectorUtil.mediaDate.string(from: Date(timeIntervalSince1970: TimeInterval(index.timestamp))).uppercased()
+                let text = DateSelectorUtil.mediaDate.string(from: Date(timeIntervalSince1970: TimeInterval(index.timestamp)))
                 rows.append(.record(["id": .string("date.\(index.timestamp)"), "date": .string(text), "items": .list([])]))
             case let .line(_, stableId, items, _, gap):
                 var records: [Value] = []
@@ -564,25 +577,22 @@ final class PeerMediaPhotosHistory {
         lines = nextLines
 
         let presentation = chatInteraction.presentation
-        let selecting = presentation.isSelecting
-        var selected: [String: Value] = [:]
-        if selecting {
-            for (key, message) in nextIndexed where presentation.isSelectedMessageId(message.id) {
-                selected[key] = .bool(true)
+        let selected = presentation.selectionState.map { selection in
+            var ids: [String: Value] = [:]
+            for (key, message) in nextIndexed where selection.selectedIds.contains(message.id) {
+                ids[key] = .bool(true)
             }
+            return Value.record(LoomRecord(ids))
         }
         update(.record([
             "ready": .bool(received),
             "loading": .bool(isLoading),
-            "searching": .bool(!searchState.request.isEmpty),
-            "external": .bool(false),
-            "selecting": .bool(selecting),
-            "selected": .record(LoomRecord(selected)),
+            "query": .string(searchState.request),
+            "selected": selected ?? .null,
             "tile": .int(tile),
             "columns": .int(columns),
-            "transparent": .bool(isEmbeddedInProfile || theme != nil),
-            "custom": .bool(theme != nil),
-            "dateColor": .string(theme.map { PeerMediaPhotosLoomLibrary.hex($0.grayTextColor) } ?? ""),
+            "embedded": .bool(isEmbeddedInProfile),
+            "dateColor": theme.map { .string(PeerMediaPhotosLoomLibrary.hex($0.grayTextColor)) } ?? .null,
             "rows": .list(rows),
         ]))
     }
@@ -591,65 +601,50 @@ final class PeerMediaPhotosHistory {
         let layout = MediaCellLayoutItem(message: message, frame: .zero, viewType: MediaCell.self, corners: ImageCorners(), context: context)
         let file = layout.fileMedia?.media
         let image = layout.imageMedia?.media
-        let kind: String
-        if let file {
-            kind = file.isAnimated && file.isVideo ? "gif" : "video"
-        } else if let image, largestImageRepresentation(image.representations) != nil {
-            kind = "photo"
-        } else {
-            kind = "unsupported"
-        }
-        let native = kind == "gif" || (kind != "unsupported" && layout.isSpoiler)
-        let title: String
-        if let file, file.isAnimated {
-            title = L.chat.listGIF
-        } else if file?.isVideo == true {
-            title = L.voiceOver.commonVideo
-        } else {
-            title = L.voiceOver.commonPhoto
-        }
+        let dimensions = image.flatMap { largestImageRepresentation($0.representations)?.dimensions }
         let date = PeerMediaPhotosHistory.dateFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(message.timestamp)))
         let isCopyProtected = message.isCopyProtected() || message.peers[message.id.peerId]?.isCopyProtected(cachedData: cachedData) == true
         let canSave = regramCanSaveMessage(message, accountId: context.peerId.toInt64(), cachedData: cachedData)
-        let save: String
-        var qualities: [Value] = []
-        if !canSave || message.pendingProcessingAttribute != nil {
-            save = ""
-        } else if let saved = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile {
-            save = "file"
-            qualities = PeerMediaPhotosLoomLibrary.qualities(message, file: saved, context: context) ?? []
-        } else if message.media.contains(where: { $0 is TelegramMediaImage }) {
-            save = "image"
-        } else {
-            save = ""
-        }
         let sensitive = message.isSensitiveContent(platform: "ios", contentSettings: context.contentSettings)
+        let gif = file?.isAnimated == true && file?.isVideo == true
+        let obscured = layout.isSpoiler
+        let spoilerThumbnail = file == nil && isEmbeddedInProfile && message.isMediaSpoilered && !message.containsSecretMedia
+            && !sensitive && !isCopyProtected && image?.video == nil
+        let thumbnail = (file != nil || dimensions != nil) && !gif && (!obscured || spoilerThumbnail)
+        let processing = message.pendingProcessingAttribute != nil
         var fields: [String: Value] = [
             "id": .string(key),
-            "art": .string(LoomMediaImages.name(key)),
-            "kind": .string(kind),
-            "native": .bool(native),
-            "duration": .string(kind == "video" ? String.durationTransformed(elapsed: Int(file?.videoDuration ?? 0)) : ""),
-            "streamable": .bool(file?.isStreamable == true),
-            "live": .bool(image?.video != nil && !layout.isSecret && !layout.isSpoiler),
-            "title": .string(title),
+            "thumbnail": .bool(thumbnail),
             "date": .string(date),
             "sensitive": .bool(sensitive),
             "forward": .bool(canForwardMessage(message, chatInteraction: chatInteraction)),
-            "save": .string(save),
-            "qualities": .list(qualities),
-            "delete": .bool(canDeleteMessage(message, account: context.account, chatLocation: chatInteraction.chatLocation, mode: .history)),
+            "delete": .bool(canDeleteMessage(message, account: context.account, chatLocation: chatInteraction.chatLocation, mode: .history) && !isRichSharedMediaItem(message)),
+            "copyProtected": .bool(!canSave),
+            "processing": .bool(processing),
         ]
-        let eligibleSpoiler = native && isEmbeddedInProfile && kind == "photo" && message.isMediaSpoilered
-            && !message.containsSecretMedia && !sensitive && !isCopyProtected && image?.video == nil
-        let spoilerDimensions = eligibleSpoiler ? image.flatMap { largestImageRepresentation($0.representations)?.dimensions } : nil
-        if let spoilerDimensions {
-            fields["spoiler"] = .bool(true)
-            if spoilerDimensions.width != spoilerDimensions.height {
-                fields["fullTileSpoiler"] = .bool(true)
-            }
+        if let file {
+            fields["seconds"] = .int(Int(exactly: file.videoDuration.rounded(.towardZero)) ?? 0)
+            fields["animated"] = .bool(file.isAnimated)
+            fields["video"] = .bool(file.isVideo)
+            fields["streamable"] = .bool(file.isStreamable)
         }
-        return Cached(message: message, record: .record(LoomRecord(fields)), thumbnail: (!native || spoilerDimensions != nil) && kind != "unsupported")
+        if image?.video != nil {
+            fields["imageVideo"] = .bool(true)
+            fields["secret"] = .bool(layout.isSecret)
+        }
+        if obscured, let dimensions {
+            fields["spoilerWidth"] = .int(Int(dimensions.width))
+            fields["spoilerHeight"] = .int(Int(dimensions.height))
+        }
+        if let saved = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile {
+            fields["media"] = .string("file")
+            if canSave && !processing {
+                fields["qualities"] = PeerMediaPhotosLoomLibrary.qualities(message, file: saved, context: context)
+            }
+        } else if message.media.contains(where: { $0 is TelegramMediaImage }) {
+            fields["media"] = .string("image")
+        }
+        return Cached(message: message, record: .record(LoomRecord(fields)), thumbnail: thumbnail)
     }
 
     private static let dateFormatter: DateFormatter = {

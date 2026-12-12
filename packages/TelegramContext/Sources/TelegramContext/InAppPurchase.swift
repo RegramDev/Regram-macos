@@ -1,26 +1,11 @@
 import Foundation
+import IdentifiedEquatable
 import StoreKit
 import SwiftSignalKit
 import TelegramCore
 import CurrencyFormat
 
-private func isSubscriptionProductId(_ id: String) -> Bool {
-    return id.hasSuffix(".monthly") || id.hasSuffix(".annual") || id.hasSuffix(".semiannual")
-}
-
-private extension NSDecimalNumber {
-    func round(_ decimals: Int) -> NSDecimalNumber {
-        return self.rounding(accordingToBehavior:
-                            NSDecimalNumberHandler(roundingMode: .down,
-                                   scale: Int16(decimals),
-                                   raiseOnExactness: false,
-                                   raiseOnOverflow: false,
-                                   raiseOnUnderflow: false,
-                                   raiseOnDivideByZero: false))
-    }
-}
-
-public final class InAppPurchaseProduct: Equatable {
+public final class InAppPurchaseProduct: ValueEquatable {
     private lazy var numberFormatter: NumberFormatter = {
         let numberFormatter = NumberFormatter()
         numberFormatter.numberStyle = .currency
@@ -45,7 +30,8 @@ public final class InAppPurchaseProduct: Equatable {
             if #available(macOS 10.13.2, *) {
                 return self.skProduct.subscriptionPeriod != nil
             } else {
-                return isSubscriptionProductId(self.skProduct.productIdentifier)
+                let id = self.skProduct.productIdentifier
+                return id.hasSuffix(".monthly") || id.hasSuffix(".annual") || id.hasSuffix(".semiannual")
             }
         }
     }
@@ -55,7 +41,18 @@ public final class InAppPurchaseProduct: Equatable {
     }
     
     public func multipliedPrice(count: Int) -> String {
-        let price = self.skProduct.price.multiplying(by: NSDecimalNumber(value: count)).round(2)
+        let price = self.skProduct.price
+            .multiplying(by: NSDecimalNumber(value: count))
+            .rounding(accordingToBehavior:
+                NSDecimalNumberHandler(
+                    roundingMode: .down,
+                    scale: 2,
+                    raiseOnExactness: false,
+                    raiseOnOverflow: false,
+                    raiseOnUnderflow: false,
+                    raiseOnDivideByZero: false
+                )
+            )
         let prettierPrice = price
             .multiplying(by: NSDecimalNumber(value: 2))
             .rounding(accordingToBehavior:
@@ -86,7 +83,8 @@ public final class InAppPurchaseProduct: Equatable {
         }
     }
     
-    public static func ==(lhs: InAppPurchaseProduct, rhs: InAppPurchaseProduct) -> Bool {
+    public func isValueEqual(to rhs: InAppPurchaseProduct) -> Bool {
+        let lhs = self
         if lhs.id != rhs.id {
             return false
         }

@@ -1,3 +1,4 @@
+import IdentifiedEquatable
 import Cocoa
 import CoreMedia
 import SwiftSignalKit
@@ -63,7 +64,7 @@ public enum AppearanceThumbSource : Int32 {
     case widget
 }
 
-public enum PhotoCacheKeyEntry : Hashable {
+public enum PhotoCacheKeyEntry : Hashable, ValueEquatable {
     case avatar(PeerId, TelegramMediaImageRepresentation, PeerNameColor?, NSSize, CGFloat, Bool, Bool)
     case emptyAvatar(PeerId, String, NSColor, NSSize, CGFloat, Bool, Bool)
     case media(Media, TransformImageArguments, CGFloat, LayoutPositionFlags?)
@@ -88,9 +89,8 @@ public enum PhotoCacheKeyEntry : Hashable {
                 hasher.combine("nameColor")
                 hasher.combine(nameColor.rawValue)
             }
-        case let .emptyAvatar(peerId, letters, color, size, scale, isForum, isMonoforum):
+        case let .emptyAvatar(_, letters, color, size, scale, isForum, isMonoforum):
             hasher.combine("emptyAvatar")
-            hasher.combine(peerId.toInt64())
             hasher.combine(color.hashValue)
             hasher.combine(letters)
             hasher.combine(size.width)
@@ -233,7 +233,8 @@ public enum PhotoCacheKeyEntry : Hashable {
         }
     }
     
-    public static func ==(lhs:PhotoCacheKeyEntry, rhs: PhotoCacheKeyEntry) -> Bool {
+    public func isValueEqual(to rhs: PhotoCacheKeyEntry) -> Bool {
+        let lhs = self
         switch lhs {
         case let .avatar(lhsPeerId, lhsRepresentation, lhsNameColor, lhsSize, lhsScale, lhsIsForum, lhsIsMonoforum):
             if case let .avatar(rhsPeerId, rhsRepresentation, rhsNameColor, rhsSize, rhsScale, rhsIsForum, rhsIsMonoforum) = rhs {
@@ -262,8 +263,8 @@ public enum PhotoCacheKeyEntry : Hashable {
             } else {
                 return false
             }
-        case let .emptyAvatar(peerId, symbol, color, size, scale, isForum, isMonoforum):
-            if case .emptyAvatar(peerId, symbol, color, size, scale, isForum, isMonoforum) = rhs {
+        case let .emptyAvatar(_, symbol, color, size, scale, isForum, isMonoforum):
+            if case .emptyAvatar(_, symbol, color, size, scale, isForum, isMonoforum) = rhs {
                 return true
             } else {
                 return false
@@ -462,9 +463,13 @@ public func purgeImageCachesForMemoryPressure() {
     #endif
 }
 
-public func cachedPeerPhoto(_ peerId:PeerId, representation: TelegramMediaImageRepresentation, peerNameColor: PeerNameColor?, size: NSSize, scale: CGFloat, isForum: Bool, isMonoforum: Bool) -> Signal<CGImage?, NoError> {
+public func cachedPeerPhotoImage(_ peerId:PeerId, representation: TelegramMediaImageRepresentation, peerNameColor: PeerNameColor?, size: NSSize, scale: CGFloat, isForum: Bool, isMonoforum: Bool) -> CGImage? {
     let entry:PhotoCacheKeyEntry = .avatar(peerId, representation, peerNameColor, size, scale, isForum, isMonoforum)
-    return .single(peerPhotoCache.cachedImage(for: entry)?.0)
+    return peerPhotoCache.cachedImage(for: entry)?.0
+}
+
+public func cachedPeerPhoto(_ peerId:PeerId, representation: TelegramMediaImageRepresentation, peerNameColor: PeerNameColor?, size: NSSize, scale: CGFloat, isForum: Bool, isMonoforum: Bool) -> Signal<CGImage?, NoError> {
+    return .single(cachedPeerPhotoImage(peerId, representation: representation, peerNameColor: peerNameColor, size: size, scale: scale, isForum: isForum, isMonoforum: isMonoforum))
 }
 
 public func cachePeerPhoto(image:CGImage, peerId:PeerId, representation: TelegramMediaImageRepresentation, peerNameColor: PeerNameColor?, size: NSSize, scale: CGFloat, isForum: Bool, isMonoforum: Bool) -> Signal <Void, NoError> {
@@ -472,9 +477,13 @@ public func cachePeerPhoto(image:CGImage, peerId:PeerId, representation: Telegra
     return .single(peerPhotoCache.cacheImage(image, sampleBuffer: nil, for: entry))
 }
 
-public func cachedEmptyPeerPhoto(_ peerId:PeerId, symbol: String, color: NSColor, size: NSSize, scale: CGFloat, isForum: Bool, isMonoforum: Bool) -> Signal<CGImage?, NoError> {
+public func cachedEmptyPeerPhotoImage(_ peerId:PeerId, symbol: String, color: NSColor, size: NSSize, scale: CGFloat, isForum: Bool, isMonoforum: Bool) -> CGImage? {
     let entry:PhotoCacheKeyEntry = .emptyAvatar(peerId, symbol, color, size, scale, isForum, isMonoforum)
-    return .single(peerPhotoCache.cachedImage(for: entry)?.0)
+    return peerPhotoCache.cachedImage(for: entry)?.0
+}
+
+public func cachedEmptyPeerPhoto(_ peerId:PeerId, symbol: String, color: NSColor, size: NSSize, scale: CGFloat, isForum: Bool, isMonoforum: Bool) -> Signal<CGImage?, NoError> {
+    return .single(cachedEmptyPeerPhotoImage(peerId, symbol: symbol, color: color, size: size, scale: scale, isForum: isForum, isMonoforum: isMonoforum))
 }
 
 public func cacheEmptyPeerPhoto(image:CGImage, peerId:PeerId, symbol: String, color: NSColor, size: NSSize, scale: CGFloat, isForum: Bool, isMonoforum: Bool) -> Signal <Void, NoError> {

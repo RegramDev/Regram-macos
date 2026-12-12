@@ -1,7 +1,6 @@
 import Cocoa
-import DiceCache
-import FilePanels
 import ImageDecodeXPC
+import FilePanelHooks
 import InputDataUI
 import Localization
 import LoomCore
@@ -11,7 +10,8 @@ import Postbox
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramMediaUtils
+import TelegramMediaImages
+import WallpaperMedia
 import TelegramTheme
 import TelegramUtils
 import ThemeSettings
@@ -86,9 +86,9 @@ final class ChannelWallpapersLoomLibrary: LoomImageSource {
                 |> map { ($0 as? CachedChannelData)?.wallpaper }
                 |> take(1)
         }
-        let diceCache = context.diceCache
+        let context = self.context
         let themes = accountChatThemes(for: context) |> mapToSignal { themes in
-            diceCache.animatedEmojies(for: Set(themes.map { $0.0.id })) |> map { (themes, $0) }
+            WallpaperHooks.shared.animatedEmojies(context, Set(themes.map { $0.0.id })) |> map { (themes, $0) }
         }
         let disposable = (combineLatest(themes, installed) |> deliverOnMainQueue).start(next: { [weak self] themesAndStickers, installed in
             guard let self else { return }
@@ -198,22 +198,12 @@ final class ChannelWallpapersLoomLibrary: LoomImageSource {
         importGeneration += 1
         let generation = importGeneration
         importWork.set(nil)
-        filePanel(with: photoExts, allowMultiple: false, for: context.window) { [weak self] paths in
+        FeatureFilePanelsHooks.filePanel(with: FeatureFilePanelsHooks.photoExts, allowMultiple: false, for: context.window) { [weak self] paths in
             guard let self else { return }
             self.filePanelOpen = false
             guard self.importGeneration == generation, let path = paths?.first else { return }
             let postbox = self.context.account.postbox
-            let read = Signal<Data?, NoError> { subscriber in
-                let data = fs(path).flatMap { size in
-                    size < 10 * 1024 * 1024 ? isolatedImageData(contentsOf: URL(fileURLWithPath: path)) : nil
-                }
-                subscriber.putNext(data)
-                subscriber.putCompletion()
-                return EmptyDisposable
-            } |> runOn(Queue(queue: ImageDecodeClient.synchronousQueue))
-            let load = read |> mapToSignal { data -> Signal<[TelegramMediaImageRepresentation]?, NoError> in
-                data.map { importWallpaperImage(postbox: postbox, data: $0) } ?? .single(nil)
-            } |> deliverOnMainQueue
+            let load = importCustomWallpaperImage(postbox: postbox, path: path)
             self.importWork.set(load.start(next: { [weak self] representations in
                 guard let self, self.importGeneration == generation else { return }
                 guard let representations else {

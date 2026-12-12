@@ -27,12 +27,12 @@ final class ArchivedStickerPacksFlowTests: XCTestCase {
         runtime.perform(action: try XCTUnwrap(row.style.onTap), on: row)
     }
 
-    private static func pack(_ id: String, removing: Bool = false) -> Value {
-        .record(["id": .string(id), "title": .string("Pack " + id), "shortName": .string("short" + id), "count": .int(24), "removing": .bool(removing), "thumbnail": .string("")])
+    private static func pack(_ id: String) -> Value {
+        .record(["id": .string(id), "collectionKey": .string("0:" + id), "title": .string("Pack " + id), "shortName": .string("short" + id), "count": .int(24), "thumbnail": .string("")])
     }
 
-    private static func packs(_ items: [Value], empty: Bool = false) -> Value {
-        .record(["loaded": .bool(true), "empty": .bool(empty), "items": .list(items)])
+    private static func packs(_ items: [Value], installedIds: [String: Value] = [:], removingIds: [String: Value] = [:]) -> Value {
+        .record(["items": .list(items), "installedIds": .record(installedIds), "removingIds": .record(removingIds)])
     }
 
     private final class Harness {
@@ -80,7 +80,7 @@ final class ArchivedStickerPacksFlowTests: XCTestCase {
         let runtime = try runtime(h)
         XCTAssertEqual(ids(runtime), [])
         XCTAssertEqual(elements(runtime, { $0.kind == .spinner }).count, 1)
-        h.push?(Self.packs([], empty: true))
+        h.push?(Self.packs([]))
         XCTAssertEqual(elements(runtime, { $0.kind == .spinner }).count, 0)
         XCTAssertTrue(texts(runtime).contains("ArchivedStickers.Empty"))
         h.push?(Self.packs([Self.pack("1"), Self.pack("2")]))
@@ -99,7 +99,7 @@ final class ArchivedStickerPacksFlowTests: XCTestCase {
         layout.layout(runtime.root, in: CGSize(width: 640, height: 620))
         XCTAssertEqual(loading.maxScrollOffset, 0)
 
-        h.push?(Self.packs([], empty: true))
+        h.push?(Self.packs([]))
         let empty = try XCTUnwrap(elements(runtime, { $0.kind == .scroll }).first)
         empty.contentInsetTop = navigationInset
         for height in [620, 768] {
@@ -110,14 +110,26 @@ final class ArchivedStickerPacksFlowTests: XCTestCase {
         }
     }
 
-    func testAllInstalledKeepsTheHeaderWithNoRows() throws {
+    func testRestoringLastPackShowsEmptyArchiveAndRemovingInstallationRestoresRows() throws {
         let h = Harness()
         let runtime = try runtime(h)
-        h.push?(Self.packs([]))
+        let packs = [Self.pack("1"), Self.pack("2")]
+        h.push?(Self.packs(packs))
+        XCTAssertEqual(ids(runtime), ["pack-1", "remove-1", "pack-2", "remove-2"])
+        h.push?(Self.packs(packs, installedIds: ["0:1": .bool(true)]))
+        XCTAssertEqual(ids(runtime), ["pack-2", "remove-2"])
+        XCTAssertTrue(texts(runtime).contains("ArchivedStickers.Description"))
+        XCTAssertFalse(texts(runtime).contains("ArchivedStickers.Empty"))
+        h.push?(Self.packs(packs, installedIds: ["0:1": .bool(true), "0:2": .bool(true)]))
         XCTAssertEqual(ids(runtime), [])
-        let header = try XCTUnwrap(elements(runtime, { $0.style.text == "ArchivedStickers.Description" }).first)
-        XCTAssertEqual(header.style.padding.top, 0)
-        XCTAssertEqual(header.style.padding.bottom, 5)
+        XCTAssertTrue(texts(runtime).contains("ArchivedStickers.Empty"))
+        XCTAssertFalse(texts(runtime).contains("ArchivedStickers.Description"))
+        XCTAssertEqual(elements(runtime, { $0.kind == .spinner }).count, 0)
+        h.push?(Self.packs(packs, installedIds: ["0:2": .bool(true)]))
+        XCTAssertEqual(ids(runtime), ["pack-1", "remove-1"])
+        XCTAssertFalse(texts(runtime).contains("ArchivedStickers.Empty"))
+        h.push?(.null)
+        XCTAssertEqual(elements(runtime, { $0.kind == .spinner }).count, 1)
     }
 
     func testTapOpensAndRemoveAsksFirst() throws {
@@ -136,7 +148,7 @@ final class ArchivedStickerPacksFlowTests: XCTestCase {
     func testRemovingRowIsDisabled() throws {
         let h = Harness()
         let runtime = try runtime(h)
-        h.push?(Self.packs([Self.pack("1", removing: true)]))
+        h.push?(Self.packs([Self.pack("1")], removingIds: ["0:1": .bool(true)]))
         try tap(runtime, "pack-1")
         try tap(runtime, "remove-1")
         XCTAssertEqual(h.calls, [])

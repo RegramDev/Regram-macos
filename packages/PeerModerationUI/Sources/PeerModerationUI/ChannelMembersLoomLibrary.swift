@@ -1,14 +1,11 @@
 import Cocoa
-import AlertsUI
-import ChatHistoryModel
+import BasicAlerts
 import InputDataUI
 import Localization
-import LocalAnimations
 import LoomCore
 import LoomTelegram
 import LoomUI
 import Postbox
-import SelectPeersUI
 import ShortPeerRow
 import SwiftSignalKit
 import TGUIKit
@@ -150,7 +147,7 @@ enum ChannelMembersLoomLibrary {
 
             
             
-            let signal = selectModalPeers(window: context.window, context: context, title: L.channelMembers.selectTitle, settings: [.contacts, .remote, .excludeBots]) |> mapToSignal { memberIds -> Signal<AddMembersResult, NoError> in
+            let signal = PeerModerationHooks.shared.selectAddMembers(context, L.channelMembers.selectTitle) |> mapToSignal { memberIds -> Signal<AddMembersResult, NoError> in
                 return showModalProgress(signal: context.peerChannelMemberCategoriesContextsManager.addMembersAllowPartial(peerId: peerId, memberIds: memberIds), for: context.window) |> map { failed -> AddMembersResult in
                     let success = memberIds.filter { memberId in
                         return !failed.contains(where: { $0.0 == memberId })
@@ -219,9 +216,8 @@ enum ChannelMembersLoomLibrary {
         }
         libraries.implementAction("members.search") { _, call in
             weak var origin = call.origin as? LoomView
-            let behavior = SelectChannelMembersBehavior(peerId: peerId, peerChannelMemberContextsManager: manager, limit: 1, settings: [])
-            behavior.contextMenuItems = { [weak behavior] peer, closeSearch in
-                if let participant = behavior?.participants[peer.id] {
+            _ = PeerModerationHooks.shared.selectSearchChannelMember(context, peerId, manager, L.selectPeers.titleSearchMembers, { peer, closeSearch, participant in
+                if let participant {
                     return contextMenuItems(participant, context: context, peerId: peerId, beforeAction: closeSearch, store: store, openInfo: { peer in
                         openMemberInfo(peer, origin)
                     })
@@ -229,9 +225,8 @@ enum ChannelMembersLoomLibrary {
                 return .single([ContextMenuItem(L.chat.contextPeerOpenInfo, handler: {
                     closeSearch()
                     openMemberInfo(peer, origin)
-                }, itemImage: MenuAnimation.menu_open_profile.value)])
-            }
-            _ = (selectModalPeers(window: context.window, context: context, title: L.selectPeers.titleSearchMembers, behavior: behavior) |> deliverOnMainQueue |> map { $0.first }).start(next: { selectedPeerId in
+                }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_open_profile"))])
+            }).start(next: { selectedPeerId in
                 guard let selectedPeerId else { return }
                 _ = (context.account.postbox.loadedPeerWithId(selectedPeerId) |> deliverOnMainQueue).start(next: { peer in
                     openMemberInfo(peer, origin)
@@ -242,35 +237,30 @@ enum ChannelMembersLoomLibrary {
     }
 
     private static func record(_ participant: RenderedChannelParticipant, channel: TelegramChannel, context: any AccountContextProtocol, removing: Bool) -> Value {
-        let label: String
-        var labelColor = ""
+        let role: String
+        let labelColor: String
         switch participant.participant {
-        case let .creator(_, _, rank):
-            label = rank ?? L.chat.ownerBadge
+        case .creator:
+            role = "owner"
             let owner = premiumGradient[1].usingColorSpace(.sRGB) ?? premiumGradient[1]
             labelColor = String(format: "#%02x%02x%02x", Int(owner.redComponent * 255), Int(owner.greenComponent * 255), Int(owner.blueComponent * 255))
-        case let .member(_, _, adminInfo, _, rank, _):
-            if adminInfo != nil {
-                label = rank ?? L.chat.adminBadge
-                labelColor = "green"
-            } else {
-                label = rank ?? ""
-            }
+        case let .member(_, _, adminInfo, _, _, _):
+            role = adminInfo != nil ? "admin" : "member"
+            labelColor = adminInfo != nil ? "green" : ""
         }
-        var status = ""
-        if let presence = participant.presences[participant.peer.id] as? TelegramUserPresence {
+        let presence = (participant.presences[participant.peer.id] as? TelegramUserPresence).map {
             let timestamp = CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970
-            (status, _, _) = userPresenceText(presence, timeDifference: context.timeDifference, relativeTo: Int32(timestamp))
-        } else if let peer = participant.peer._asPeer() as? TelegramUser, peer.botInfo != nil {
-            status = L.presence.bot
+            return userPresenceText($0, timeDifference: context.timeDifference, relativeTo: Int32(timestamp)).0
         }
         let editTag = !channel.isChannel && (channel.hasPermission(.manageRanks) || (participant.peer.id == context.peerId && channel.hasPermission(.editRank)))
         return .record([
             "id": .string(String(participant.peer.id.toInt64())),
             "title": .string(participant.peer._asPeer().displayTitle),
             "avatar": .string(LoomPeerAvatars.name(participant.peer.id)),
-            "status": .string(status),
-            "label": .string(label),
+            "presence": presence.map(Value.string) ?? .null,
+            "isBot": .bool((participant.peer._asPeer() as? TelegramUser)?.botInfo != nil),
+            "role": .string(role),
+            "rank": participant.participant.rank.map(Value.string) ?? .null,
             "labelColor": .string(labelColor),
             "removable": .bool(channel.canRemoveParticipant(participant.participant, accountId: context.peerId)),
             "editTag": .bool(editTag),
@@ -291,12 +281,12 @@ enum ChannelMembersLoomLibrary {
                         if let controller = ChannelParticipantController(context: context, peerId: peerId, participant: participant) {
                             showModal(with: controller, for: context.window)
                         }
-                    }, itemImage: MenuAnimation.menu_tag_rename.value))
+                    }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_tag_rename")))
                 }
                 items.append(ContextMenuItem(L.chat.contextPeerOpenInfo, handler: {
                     beforeAction()
                     openInfo(participant.peer._asPeer())
-                }, itemImage: MenuAnimation.menu_open_profile.value))
+                }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_open_profile")))
                 if let channel, channel.canRemoveParticipant(participant.participant, accountId: context.peerId) {
                     items.append(ContextSeparatorItem())
                     items.append(ContextMenuItem(L.confirm.delete, handler: {
@@ -308,7 +298,7 @@ enum ChannelMembersLoomLibrary {
                             store.removing = nil
                             store.refresh?()
                         }))
-                    }, itemMode: .destruct, itemImage: MenuAnimation.menu_delete.value))
+                    }, itemMode: .destruct, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_delete")))
                 }
                 return items
             }

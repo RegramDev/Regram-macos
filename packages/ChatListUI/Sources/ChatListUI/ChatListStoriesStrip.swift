@@ -1,6 +1,7 @@
 import Cocoa
 import AvatarUI
 import CoreText
+import FeatureNavigation
 import InputDataUI
 import Localization
 import LoomCore
@@ -8,7 +9,6 @@ import LoomUI
 import Postbox
 import RegramCore
 import ShortPeerRow
-import StoriesUI
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
@@ -400,7 +400,7 @@ final class ChatListStoriesStrip {
                 }
             }
         }
-        showStoryCreator(context: context, window: context.window, source: sourceView(entry.story.peer.id))
+        AppActions.perform(.featureShowStoryCreator, context, (context.window, sourceView(entry.story.peer.id)))
     }
 
     private func open(_ entry: Entry) {

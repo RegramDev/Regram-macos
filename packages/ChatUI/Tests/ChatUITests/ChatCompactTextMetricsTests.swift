@@ -113,7 +113,7 @@ final class ChatCompactTextMetricsTests: XCTestCase {
             date: dateSize,
             state: nil,
             read: nil,
-            caption: ltrCaption,
+            caption: .host(ltrCaption),
             chrome: .none
         )
         let bubbleWithRtlCaption = ChatCompactMediaGeometry(
@@ -125,7 +125,7 @@ final class ChatCompactTextMetricsTests: XCTestCase {
             date: dateSize,
             state: nil,
             read: nil,
-            caption: rtlCaption,
+            caption: .host(rtlCaption),
             chrome: .none
         )
         XCTAssertLessThan(bubbleWithLtrCaption.height, bubbleWithRtlCaption.height)
@@ -197,6 +197,19 @@ final class ChatCompactTextMetricsTests: XCTestCase {
         XCTAssertEqual(shifted.width, 59)
     }
 
+    func testTheDateFitsAtTheEndOfTheLastReactionsRowWhenReactionsAreWiderThanTheText() {
+        func geometry(lastRowWidth: CGFloat) -> ChatCompactRowGeometry {
+            var input = ChatCompactRowGeometry.Input(rowWidth: 700, isIncoming: true, sideButtons: 0,
+                                                     text: .init(size: CGSize(width: 260, height: 60), lastLine: (width: 200, single: false), forcesLine: false),
+                                                     right: .init(date: CGSize(width: 70, height: 14)))
+            input.reactions = .init(size: CGSize(width: 420, height: 60), lastLineWidth: lastRowWidth, oneLine: false)
+            return ChatCompactRowGeometry(input)
+        }
+        let roomy = geometry(lastRowWidth: 200)
+        let full = geometry(lastRowWidth: 400)
+        XCTAssertLessThan(roomy.height, full.height, "a short last reactions row keeps the date on its line instead of adding one below")
+    }
+
     func testTheDateSharesTheReactionsLineUnderALinkPreview() {
         func geometry(webpageAbove: Bool, reactionsWidth: CGFloat) -> ChatCompactRowGeometry {
             var input = ChatCompactRowGeometry.Input(rowWidth: 600, isIncoming: false, sideButtons: 0,
@@ -209,8 +222,27 @@ final class ChatCompactTextMetricsTests: XCTestCase {
         }
         let below = geometry(webpageAbove: false, reactionsWidth: 90)
         let above = geometry(webpageAbove: true, reactionsWidth: 90)
-        XCTAssertEqual(below.height, above.height)
+        XCTAssertEqual(above.height, below.height + ChatCompactRowGeometry.webpageAboveInset, "both put the date on the reactions line; a preview above the text only adds its top inset")
         let wide = geometry(webpageAbove: false, reactionsWidth: 420)
         XCTAssertGreaterThan(wide.height, below.height)
+    }
+
+    func testAddingSecondReactionWithWideEditedTimestampDoesNotDoubleCountContentWidth() {
+        func geometry(reactionsWidth: CGFloat) -> ChatCompactRowGeometry {
+            var input = ChatCompactRowGeometry.Input(
+                rowWidth: 700,
+                isIncoming: true,
+                sideButtons: 0,
+                text: .init(size: CGSize(width: 260, height: 120), lastLine: (width: 140, single: false), forcesLine: false),
+                right: .init(date: CGSize(width: 165, height: 14))
+            )
+            input.reactions = .init(size: CGSize(width: reactionsWidth, height: 28), lastLineWidth: reactionsWidth, oneLine: true)
+            return ChatCompactRowGeometry(input)
+        }
+        let one = geometry(reactionsWidth: 55)
+        let two = geometry(reactionsWidth: 115)
+        XCTAssertEqual(one.bubbleFrame.width, 260 + ChatCompactRowGeometry.innerInset, accuracy: 0.5)
+        XCTAssertEqual(two.bubbleFrame.width, 115 + two.rightSize.width + ChatCompactRowGeometry.dateGap + ChatCompactRowGeometry.innerInset, accuracy: 0.5)
+        XCTAssertLessThan(two.bubbleFrame.width - one.bubbleFrame.width, 40)
     }
 }

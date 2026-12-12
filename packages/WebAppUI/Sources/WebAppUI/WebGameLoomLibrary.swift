@@ -10,9 +10,10 @@ import Localization
 import InAppSettings
 import InputDataUI
 import TelegramContext
+import TelegramTheme
 import TelegramUtils
-import AlertsUI
-import LocalAnimations
+import ModalAlerts
+import LockdownDialogs
 import LoomCore
 import LoomTelegram
 import LoomUI
@@ -160,7 +161,7 @@ private final class WebGameSession: NSObject, WKNavigationDelegate, BrowserPage 
         let menu = ContextMenu()
         menu.addItem(ContextMenuItem(L.modal.share, handler: { [weak self] in
             self?.changed?(.string("share_game"))
-        }, itemImage: MenuAnimation.menu_share.value))
+        }, itemImage: BrowserHooks.shared.menuIcon(.share)))
         return menu
     }
 
@@ -190,10 +191,34 @@ private final class WebGameSession: NSObject, WKNavigationDelegate, BrowserPage 
         publish()
         guard game == nil else { return }
         messageDisposable.set((context.account.postbox.messageAtId(messageId) |> deliverOnMainQueue).start(next: { [weak self] message in
-            if let message = message, let game = message.anyMedia as? TelegramMediaGame {
-                self?.start(with: game, peer: message.inlinePeer, threadId: message.threadId)
+            if let message = message, let game = Self.gameMedia(in: message) {
+                self?.start(with: game, peer: Self.inlinePeer(for: message), threadId: message.threadId)
             }
         }))
+    }
+
+    private static func gameMedia(in message: Message) -> TelegramMediaGame? {
+        if let media = message.media.first as? TelegramMediaInvoice, case let .full(extended) = media.extendedMedia {
+            return extended as? TelegramMediaGame
+        }
+        if let media = message.media.first as? TelegramMediaStory,
+           let story = message.associatedStories[media.storyId]?.get(Stories.StoredItem.self),
+           case let .item(item) = story {
+            return item.media as? TelegramMediaGame
+        }
+        return message.media.first as? TelegramMediaGame
+    }
+
+    private static func inlinePeer(for message: Message) -> Peer? {
+        for attribute in message.attributes {
+            if let attribute = attribute as? InlineBotMessageAttribute, let peerId = attribute.peerId {
+                return message.peers[peerId]
+            }
+        }
+        if let peer = coreMessageMainPeer(message), peer.isBot {
+            return peer
+        }
+        return nil
     }
 
     func disconnect() {

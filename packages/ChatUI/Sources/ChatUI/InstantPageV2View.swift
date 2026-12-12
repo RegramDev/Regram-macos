@@ -4,7 +4,7 @@ import Postbox
 import TGUIKit
 import TelegramMedia
 import InputTextView
-import InstantPageUI
+import InstantPageRendering
 import MessageUtils
 import Strings
 import TelegramContext
@@ -2460,6 +2460,17 @@ private final class InstantPageV2SlideMediaView: View {
         self.onScrollWheel?(event)
     }
 
+    deinit {
+        self.clean()
+    }
+
+    func clean() {
+        self.content?.willRemove()
+        self.content?.clean()
+        self.content?.removeFromSuperview()
+        self.content = nil
+    }
+
     func update(media: InstantPageMedia, context: any AccountContextProtocol, parent: Message, parameters: ChatMediaLayoutParameters, size: NSSize, squareCorners: Bool) {
         self.media = media
         let cls = ChatLayoutUtils.contentNode(for: media.media)
@@ -2467,7 +2478,7 @@ private final class InstantPageV2SlideMediaView: View {
         if let existing = self.content, existing.isKind(of: cls) {
             view = existing
         } else {
-            self.content?.removeFromSuperview()
+            self.clean()
             view = cls.init(frame: CGRect(origin: .zero, size: size))
             self.addSubview(view)
             self.content = view
@@ -2496,6 +2507,10 @@ public final class InstantPageV2SlideshowView: View, HorizontalScrollConsuming {
     private var slideViews: [InstantPageV2SlideMediaView] = []
     private var currentKey: [Int] = []
     private var currentPage: Int = 0
+    public var currentMediaIndex: Int? {
+        guard self.slideViews.indices.contains(self.currentPage) else { return nil }
+        return self.slideViews[self.currentPage].media?.index
+    }
     private var scrollAxis: ScrollAxis?
     private var isDragging: Bool = false
     private var dragOffset: CGFloat = 0
@@ -2527,6 +2542,32 @@ public final class InstantPageV2SlideshowView: View, HorizontalScrollConsuming {
         return self.slideViews.count > 1
     }
 
+    public func clean() {
+        self.isDragging = false
+        self.removeMouseMonitor()
+        self.pagesView.layer?.removeAllAnimations()
+        self.slideViews.forEach { $0.clean(); $0.removeFromSuperview() }
+        self.slideViews.removeAll()
+        self.currentKey = []
+        self.currentPage = 0
+    }
+
+    var currentMedia: Media? {
+        guard self.slideViews.indices.contains(self.currentPage) else { return nil }
+        return self.slideViews[self.currentPage].media?.media
+    }
+
+    func selectMedia(at index: Int) {
+        guard let page = self.slideViews.firstIndex(where: { $0.media?.index == index }) else { return }
+        self.endDrag()
+        self.pagesView.layer?.removeAllAnimations()
+        self.currentPage = page
+        self.updatePagesLayout()
+        self.dotsView.update(count: self.slideViews.count, page: page)
+        self.updateSlidesPlayback()
+        self.layoutSubtreeIfNeeded()
+    }
+
     public override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if newWindow == nil {
@@ -2541,7 +2582,7 @@ public final class InstantPageV2SlideshowView: View, HorizontalScrollConsuming {
             self.endDrag()
             self.pagesView.layer?.removeAllAnimations()
             self.currentPage = 0
-            self.slideViews.forEach { $0.removeFromSuperview() }
+            self.slideViews.forEach { $0.clean(); $0.removeFromSuperview() }
             self.slideViews.removeAll()
             for media in medias {
                 guard let (parent, parameters) = config(media.media, size, media.index, false) else { continue }

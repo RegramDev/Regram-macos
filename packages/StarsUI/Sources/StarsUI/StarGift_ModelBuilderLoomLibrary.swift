@@ -97,6 +97,10 @@ enum StarGift_ModelBuilderLoomLibrary {
         libraries.implementSource("giftModelBuilder.state") { _, _, update in
             session.start(update: update)
         }
+        libraries.implementAction("giftModelBuilder.setAssetOrder") { args, _ in
+            guard args.count == 3, let models = args[0].asList, let backdrops = args[1].asList, let symbols = args[2].asList else { return }
+            session.setAssetOrder(models: models, backdrops: backdrops, symbols: symbols)
+        }
         let layers: LoomHostedLayerFactory = { element in
             session.makeLayer(for: element)
         }
@@ -124,9 +128,10 @@ private final class StarGiftModelBuilderSession {
     private let heroPlayPolicy: LottiePlayPolicy
     private let tilePlayPolicy: LottiePlayPolicy
 
-    private var models: [StarGift.UniqueGift.Attribute] = []
-    private var backdrops: [StarGift.UniqueGift.Attribute] = []
-    private var symbols: [StarGift.UniqueGift.Attribute] = []
+    private var attributes: [StarGift.UniqueGift.Attribute] = []
+    private var modelAssetOrder: [Int?] = []
+    private var backdropAssetOrder: [Int?] = []
+    private var symbolAssetOrder: [Int?] = []
 
     init(
         context: any AccountContextProtocol,
@@ -163,7 +168,7 @@ private final class StarGiftModelBuilderSession {
             if isLoadingOverride {
                 update(loadingRecord())
             } else {
-                update(prepareRecord(from: preloadedAttributes, seed: 1))
+                update(loadedRecord(from: preloadedAttributes, seed: 1))
             }
             return {}
         }
@@ -178,7 +183,7 @@ private final class StarGiftModelBuilderSession {
                 }
             }
             let seed = Int(bitPattern: UInt(truncatingIfNeeded: arc4random64()) & 0x3fffffff)
-            update(self.prepareRecord(from: attributes, seed: max(1, seed)))
+            update(self.loadedRecord(from: attributes, seed: max(1, seed)))
         })
         return {
             loadDisposable.dispose()
@@ -186,19 +191,34 @@ private final class StarGiftModelBuilderSession {
         }
     }
 
+    func setAssetOrder(models: [Value], backdrops: [Value], symbols: [Value]) {
+        func assetIndexes(_ traits: [Value]) -> [Int?] {
+            traits.map {
+                guard case let .record(fields) = $0 else { return nil }
+                return fields["assetIndex"]?.asInt
+            }
+        }
+        modelAssetOrder = assetIndexes(models)
+        backdropAssetOrder = assetIndexes(backdrops)
+        symbolAssetOrder = assetIndexes(symbols)
+    }
+
+    private func attribute(at index: Int, in assetOrder: [Int?]) -> StarGift.UniqueGift.Attribute? {
+        guard assetOrder.indices.contains(index), let assetIndex = assetOrder[index],
+              attributes.indices.contains(assetIndex) else { return nil }
+        return attributes[assetIndex]
+    }
+
     func modelFile(at index: Int) -> TelegramMediaFile? {
-        guard index >= 0, index < models.count else { return nil }
-        return models[index].file
+        attribute(at: index, in: modelAssetOrder)?.file
     }
 
     func symbolFile(at index: Int) -> TelegramMediaFile? {
-        guard index >= 0, index < symbols.count else { return nil }
-        return symbols[index].file
+        attribute(at: index, in: symbolAssetOrder)?.file
     }
 
     func backgroundContent(backdropIndex: Int, symbolIndex: Int) -> UniqueGiftBackgroundContent? {
-        guard backdropIndex >= 0, backdropIndex < backdrops.count else { return nil }
-        guard case let .backdrop(_, _, inner, outer, patternColor, _, _) = backdrops[backdropIndex] else { return nil }
+        guard case let .backdrop(_, _, inner, outer, patternColor, _, _)? = attribute(at: backdropIndex, in: backdropAssetOrder) else { return nil }
         let pattern: UniqueGiftBackgroundContent.Pattern? = symbolFile(at: symbolIndex).map { .file($0) }
         return UniqueGiftBackgroundContent(colors: UniqueGiftColors(center: inner, edge: outer, pattern: patternColor), pattern: pattern)
     }
@@ -238,160 +258,84 @@ private final class StarGiftModelBuilderSession {
             "ready": .bool(true),
             "isLoading": .bool(true),
             "title": .string(gift.title),
-            "initialMode": .string(initialModeOverride ?? "random"),
-            "initialSection": .int(defaultMode.rawValue),
-            "initialFilter": .string(onlyCraftedModels ? "craftable" : "primary"),
-            "initialModel": .int(-1),
-            "initialBackdrop": .int(-1),
-            "initialSymbol": .int(-1),
-            "seed": .int(1),
-            "hasCraftable": .bool(false),
-            "primaryCount": .int(0),
-            "craftableCount": .int(0),
-            "models": .list([]),
-            "backdrops": .list([]),
-            "symbols": .list([]),
         ])
     }
 
-    private func prepareRecord(from attributes: [StarGift.UniqueGift.Attribute], seed: Int) -> Value {
-        var parsedModels: [StarGift.UniqueGift.Attribute] = []
-        var parsedBackdrops: [StarGift.UniqueGift.Attribute] = []
-        var parsedSymbols: [StarGift.UniqueGift.Attribute] = []
-        for attribute in attributes {
-            switch attribute {
-            case .model:
-                parsedModels.append(attribute)
-            case .backdrop:
-                parsedBackdrops.append(attribute)
-            case .pattern:
-                parsedSymbols.append(attribute)
-            case .originalInfo:
-                break
-            }
+    private func loadedRecord(from attributes: [StarGift.UniqueGift.Attribute], seed: Int) -> Value {
+        self.attributes = attributes
+        let preset: Value
+        if case let .unique(uniqueGift) = gift {
+            preset = .list(uniqueGift.attributes.map {
+                .record(["kind": .string(Self.kind($0)), "name": .string($0.name)])
+            })
+        } else {
+            preset = .null
         }
-
-        var initialMode = initialModeOverride ?? "random"
-        var initialModel = -1
-        var initialBackdrop = -1
-        var initialSymbol = -1
-
+        let overrides: Value
         if selectedModelOverride != nil || selectedBackdropOverride != nil || selectedSymbolOverride != nil {
-            if let m = selectedModelOverride, let idx = parsedModels.firstIndex(of: m) {
-                initialModel = idx
+            func assetIndex(_ override: StarGift.UniqueGift.Attribute?, kind: StarGift.UniqueGift.Attribute.AttributeType) -> Value {
+                guard let override, override.attributeType == kind,
+                      let index = attributes.firstIndex(of: override) else { return .null }
+                return .int(index)
             }
-            if let b = selectedBackdropOverride, let idx = parsedBackdrops.firstIndex(of: b) {
-                initialBackdrop = idx
-            }
-            if let s = selectedSymbolOverride, let idx = parsedSymbols.firstIndex(of: s) {
-                initialSymbol = idx
-            }
-        } else if case let .unique(uniqueGift) = gift {
-            if initialModeOverride == nil {
-                initialMode = "custom"
-            }
-            for attribute in uniqueGift.attributes {
-                switch attribute {
-                case .model:
-                    if let idx = parsedModels.firstIndex(where: { $0.name == attribute.name }) {
-                        let item = parsedModels.remove(at: idx)
-                        parsedModels.insert(item, at: 0)
-                        initialModel = 0
-                    }
-                case .backdrop:
-                    if let idx = parsedBackdrops.firstIndex(where: { $0.name == attribute.name }) {
-                        let item = parsedBackdrops.remove(at: idx)
-                        parsedBackdrops.insert(item, at: 0)
-                        initialBackdrop = 0
-                    }
-                case .pattern:
-                    if let idx = parsedSymbols.firstIndex(where: { $0.name == attribute.name }) {
-                        let item = parsedSymbols.remove(at: idx)
-                        parsedSymbols.insert(item, at: 0)
-                        initialSymbol = 0
-                    }
-                case .originalInfo:
-                    break
-                }
-            }
-        }
-
-        self.models = parsedModels
-        self.backdrops = parsedBackdrops
-        self.symbols = parsedSymbols
-
-        var primaryCount = 0
-        var craftableCount = 0
-        var modelValues: [Value] = []
-        modelValues.reserveCapacity(parsedModels.count)
-        for (i, attr) in parsedModels.enumerated() {
-            var crafted = false
-            if case let .model(_, _, _, isCrafted) = attr {
-                crafted = isCrafted
-            }
-            if crafted { craftableCount += 1 } else { primaryCount += 1 }
-            modelValues.append(.record([
-                "index": .int(i),
-                "id": .string("\(i)"),
-                "name": .string(attr.name),
-                "rarity": .string(attr.rarity.badgeText),
-                "badgeColor": .string(attr.rarity.badgeColor.map(Self.hex) ?? ""),
-                "crafted": .bool(crafted),
-                "media": .string("giftTileSticker:m:\(i)"),
-            ]))
-        }
-
-        var backdropValues: [Value] = []
-        backdropValues.reserveCapacity(parsedBackdrops.count)
-        for (i, attr) in parsedBackdrops.enumerated() {
-            var tintHex = "#5288C1"
-            if case let .backdrop(_, _, inner, outer, patternColor, _, _) = attr {
-                let filtered = UniqueGiftBackgroundContent(colors: UniqueGiftColors(center: inner, edge: outer, pattern: patternColor), pattern: nil)
-                tintHex = Self.hex(NSColor(filtered.colors.center))
-            }
-            backdropValues.append(.record([
-                "index": .int(i),
-                "id": .string("\(i)"),
-                "name": .string(attr.name),
-                "rarity": .string(attr.rarity.badgeText),
-                "badgeColor": .string(attr.rarity.badgeColor.map(Self.hex) ?? ""),
-                "tint": .string(tintHex),
-                "key": .string("\(i)"),
-            ]))
-        }
-
-        var symbolValues: [Value] = []
-        symbolValues.reserveCapacity(parsedSymbols.count)
-        for (i, attr) in parsedSymbols.enumerated() {
-            symbolValues.append(.record([
-                "index": .int(i),
-                "id": .string("\(i)"),
-                "name": .string(attr.name),
-                "rarity": .string(attr.rarity.badgeText),
-                "badgeColor": .string(attr.rarity.badgeColor.map(Self.hex) ?? ""),
-                "key": .string("\(i)"),
-                "media": .string("giftTileSticker:s:\(i)"),
-            ]))
+            overrides = .record([
+                "model": assetIndex(selectedModelOverride, kind: .model),
+                "backdrop": assetIndex(selectedBackdropOverride, kind: .backdrop),
+                "pattern": assetIndex(selectedSymbolOverride, kind: .pattern),
+            ])
+        } else {
+            overrides = .null
         }
 
         return .record([
             "ready": .bool(true),
             "isLoading": .bool(false),
             "title": .string(gift.title),
-            "initialMode": .string(initialMode),
+            "modeOverride": initialModeOverride.map(Value.string) ?? .null,
             "initialSection": .int(defaultMode.rawValue),
-            "initialFilter": .string(onlyCraftedModels ? "craftable" : "primary"),
-            "initialModel": .int(initialModel),
-            "initialBackdrop": .int(initialBackdrop),
-            "initialSymbol": .int(initialSymbol),
+            "onlyCraftedModels": .bool(onlyCraftedModels),
             "seed": .int(seed),
-            "hasCraftable": .bool(craftableCount > 0),
-            "primaryCount": .int(primaryCount),
-            "craftableCount": .int(craftableCount),
-            "models": .list(modelValues),
-            "backdrops": .list(backdropValues),
-            "symbols": .list(symbolValues),
+            "preset": preset,
+            "overrides": overrides,
+            "attributes": .list(attributes.enumerated().map(Self.attributeRecord)),
         ])
+    }
+
+    private static func kind(_ attribute: StarGift.UniqueGift.Attribute) -> String {
+        switch attribute.attributeType {
+        case .model: return "model"
+        case .backdrop: return "backdrop"
+        case .pattern: return "pattern"
+        case .originalInfo: return "originalInfo"
+        }
+    }
+
+    private static let attributeShape = LoomShape.of(sorted: ["assetIndex", "crafted", "kind", "name", "rarity", "tint"])
+
+    private static func attributeRecord(index: Int, attribute: StarGift.UniqueGift.Attribute) -> Value {
+        let rarity: Value
+        switch attribute.rarity {
+        case let .permille(value): rarity = .int(Int(value))
+        case .rare: rarity = .string("rare")
+        case .epic: rarity = .string("epic")
+        case .legendary: rarity = .string("legendary")
+        case .uncommon: rarity = .string("uncommon")
+        }
+
+        var crafted: Value = .null
+        var tint: Value = .null
+        switch attribute {
+        case let .model(_, _, _, isCrafted):
+            crafted = .bool(isCrafted)
+        case let .backdrop(_, _, inner, outer, pattern, _, _):
+            let content = UniqueGiftBackgroundContent(colors: UniqueGiftColors(center: inner, edge: outer, pattern: pattern), pattern: nil)
+            tint = .string(hex(NSColor(content.colors.center)))
+        case .pattern, .originalInfo:
+            break
+        }
+        return .record(LoomRecord(shape: attributeShape, values: [
+            .int(index), crafted, .string(kind(attribute)), .string(attribute.name), rarity, tint,
+        ]))
     }
 
     private static func hex(_ color: NSColor) -> String {

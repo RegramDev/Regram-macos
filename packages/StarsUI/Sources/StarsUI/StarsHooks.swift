@@ -9,6 +9,7 @@ import TelegramUtils
 import TelegramMedia
 import InputView
 import InputTextView
+import InAppSettings
 import ChatModeTypes
 import LoomUI
 import UniqueGiftBackground
@@ -143,9 +144,45 @@ public extension AppAction where Input == (PeerId, Bool), Output == Void {
     static var starsOpenAffiliatePeer: Self { .init("stars.openAffiliatePeer") }
 }
 
+public struct StarsGiftPeerSelectionBlock {
+    public let separator: String
+    public let peerIds: [PeerId]
+
+    public init(separator: String, peerIds: [PeerId]) {
+        self.separator = separator
+        self.peerIds = peerIds
+    }
+}
+
+public struct StarsGiftPeerSelectionTopItem {
+    public let title: String
+    public let color: NSColor
+    public let icon: CGImage
+    public let callback: () -> Void
+
+    public init(title: String, color: NSColor, icon: CGImage, callback: @escaping () -> Void) {
+        self.title = title
+        self.color = color
+        self.icon = icon
+        self.callback = callback
+    }
+}
+
 public struct StarsHooks {
     public var makeCraftingArea: ((any AccountContextProtocol, UniqueGiftLoomImages) -> any GiftCraftingAreaProviding)?
     public var onchainGiftOwnerAddressLayout: ((String) -> NSAttributedString?)?
+    public var selectGiftPeers: (Window, any AccountContextProtocol, String, Int32, [StarsGiftPeerSelectionBlock], StarsGiftPeerSelectionTopItem?, [PeerId], String, (() -> NSView?)?, @escaping ([PeerId]) -> Signal<Bool, NoError>) -> Signal<[PeerId], NoError> = { _, _, _, _, _, _, _, _, _, _ in .complete() }
+    public var setReactionStatus: (any AccountContextProtocol, TelegramMediaFile, Peer, Int32, StarGift.UniqueGift) -> Void = { _, _, _, _, _ in }
+    public var sendStarsReaction: (any AccountContextProtocol, MessageId, Int, TelegramPaidReactionPrivacy, NSRect?) -> Void = { _, _, _, _, _ in }
+    public var forceSendStarReactions: (any AccountContextProtocol) -> Void = { _ in }
+    public var openPremiumLimitedGift: (any AccountContextProtocol, StarGift.Gift, Window) -> Void = { _, _, _ in }
+    public var openPremiumEmojiStatus: (any AccountContextProtocol, Window) -> Void = { _, _ in }
+    public var makePremiumBoardingFeaturesController: (any AccountContextProtocol, PremiumValue, PremiumPromoConfiguration, NSRect, @escaping () -> Void) -> ViewController? = { _, _, _, _, _ in nil }
+    public var makeGiftPromoSlideView: (NSSize) -> (view: NSView, setup: (any AccountContextProtocol, TelegramMediaFile?) -> Void)? = { _ in nil }
+    public var makePremiumDiamondSceneView: (CGRect, (any AccountContextProtocol)?) -> (view: NSView, setBackground: (NSColor) -> Void, updateLayout: (CGSize, ContainedViewLayoutTransition) -> Void)? = { _, _ in nil }
+    public var premiumValueIcon: (PremiumValue, Int) -> CGImage? = { _, _ in nil }
+    public var premiumValueTitleAndInfo: (PremiumValue, PremiumLimitConfig) -> (title: String, info: String) = { _, _ in ("", "") }
+    public var premiumValueIsBusiness: (PremiumValue) -> Bool = { _ in false }
     public var restrictGiftResaleToStars = false
 
     public func allowsGiftResaleListing(_ gift: StarGift.UniqueGift) -> Bool {

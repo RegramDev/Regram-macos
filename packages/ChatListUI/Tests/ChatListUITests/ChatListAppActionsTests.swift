@@ -3,8 +3,6 @@ import XCTest
 import AppAnalytics
 import ChatHistoryModel
 import ChatModeTypes
-import ChatUI
-import FolderSharingUI
 import Postbox
 import SwiftSignalKit
 import TGUIKit
@@ -80,7 +78,7 @@ final class ChatListAppActionsTests: XCTestCase {
         XCTAssertEqual(AppAction<ChatLocation, ViewController>.chatListMakeChatAdditionController.name, "chatList.makeChatAdditionController")
         XCTAssertEqual(AppAction<(ChatLocation, ChatFocusTarget?, ChatInitialAction?), ViewController>.chatListMakeChatAdditionControllerWithFocus.name, "chatList.makeChatAdditionControllerWithFocus")
         XCTAssertEqual(AppAction<(ChatLocation, ChatMode), ViewController>.chatListMakeChatAdditionControllerWithMode.name, "chatList.makeChatAdditionControllerWithMode")
-        XCTAssertEqual(AppAction<JoinCloudFolderMode, ModalViewController?>.chatListMakeSharedFolderClosureController.name, "chatList.makeSharedFolderClosureController")
+        XCTAssertEqual(AppAction<ChatListJoinCloudFolderMode, ModalViewController?>.chatListMakeSharedFolderClosureController.name, "chatList.makeSharedFolderClosureController")
         XCTAssertEqual(AppAction<EngineChatList.Group, Void>.chatListSetAnimateGroupNextTransition.name, "chatList.setAnimateGroupNextTransition")
         XCTAssertEqual(AppAction<PeerId, Void>.chatListHidePromoItem.name, "chatList.hidePromoItem")
         XCTAssertEqual(AppAction<PeerId, Void>.chatListOpenPeerInNewWindow.name, "chatList.openPeerInNewWindow")

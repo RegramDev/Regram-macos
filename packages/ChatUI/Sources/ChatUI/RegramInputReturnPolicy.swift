@@ -2,7 +2,8 @@ import AppKit
 
 enum RegramInputReturnPolicy {
     static func handleCommandReturn(_ event: NSEvent, sendWithReturn: Bool, responder: NSResponder?, inputRoot: NSView) -> Bool {
-        guard sendWithReturn, event.keyCode == 36 || event.keyCode == 76, event.modifierFlags.contains(.command),
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        guard sendWithReturn, event.keyCode == 36 || event.keyCode == 76, modifiers == .command,
               let responder = responder as? NSView, responder.isDescendant(of: inputRoot),
               let client = responder as? NSTextInputClient else { return false }
         if client.hasMarkedText() {

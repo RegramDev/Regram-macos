@@ -4,7 +4,6 @@ import ChatModeTypes
 import Localization
 import MessageUtils
 import Postbox
-import PremiumStatusUI
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
@@ -14,6 +13,7 @@ import TelegramUtils
 import HostedRows
 import TGUIKit
 import RegramCore
+import Quartz.ImageKit
 
 enum ChatServiceClockIcons {
     private static let lock = NSLock()
@@ -58,8 +58,8 @@ class ChatCompactStickerLocationRow: HostedRowItem, ChatCompactMediaChromeRow {
                   !ChatCompactChrome.hidesSecretMediaTimer(message),
                   !data.isFakeMessage else { return nil }
             if message.forwardInfo != nil {
-                guard allowsVia, !message.hasInlineAttribute,
-                      render == .list ? ChatCompactForward.supports(message) : (ChatCompactForward.supportsHiddenName(message) || ChatCompactForward.supports(message)) else { return nil }
+                guard allowsVia,
+                      render == .list ? ChatCompactForward.supports(message) : (ChatCompactForward.supportsHiddenName(message) || ChatCompactForward.supports(message, psa: true)) else { return nil }
             }
             let additional = data.additionData
             
@@ -315,7 +315,8 @@ class ChatCompactStickerLocationRow: HostedRowItem, ChatCompactMediaChromeRow {
         .init(contentLeft: contentLeft, contentTop: contentTop, headerHeight: authorHeaderHeight + forwardHeight + visibilityBadgeInset + replyBlockHeight,
               stampSize: stampParts.size, isBubbled: isBubbled, isIncoming: isIncoming, isLeftAligned: isLeftAligned, hasBubble: hasBubble, overlay: overlay,
               sideAction: mediaChrome?.channel?.share == true, bubbleShift: forwardInset,
-              commentsHeight: (hasBubble || !isBubbled) && comments != nil ? ChatCompactChrome.Comments.height : 0)
+              commentsHeight: (hasBubble || !isBubbled) && comments != nil ? ChatCompactChrome.Comments.height : 0,
+              centeredThread: isBubbled && mediaChrome?.centeredThread == true)
     }
 
     func blockWidth(_ width: CGFloat, bubbleInset: CGFloat) -> CGFloat {

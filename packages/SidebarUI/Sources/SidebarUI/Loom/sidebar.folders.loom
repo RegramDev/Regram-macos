@@ -14,10 +14,10 @@ func lo() = min(max(m.lo, 0), count(m.rows))
 
 component Folder(r) {
     ZStack(alignment: .topLeading) {
-        Image(r.icon).frame(width: r.iw, height: r.ih).margin(leading: r.ix, top: r.iy)
-        Text(spans: r.spans).font(size: 10, weight: .medium).color(r.selected ? "accent" : "text").textAlign(.center).frame(width: r.tw, height: r.th).margin(leading: r.tx, top: r.ty)
+        Image(r.icon).frame(width: r.iw, height: r.ih).margin(leading: r.ix, top: r.iy).id("folder.icon." + r.id)
+        Text(spans: r.spans).font(size: 10, weight: .medium).color(r.selected ? "accent" : "text").textAlign(.center).frame(width: r.tw, height: r.th).margin(leading: r.tx, top: r.ty).id("folder.title." + r.id)
         if r.badge != "" {
-            Image(r.badge).frame(width: r.bw, height: r.bh).margin(leading: r.bx, top: r.by)
+            Image(r.badge).frame(width: r.bw, height: r.bh).margin(leading: r.bx, top: r.by).id("folder.badge." + r.id)
         }
     }
         .frame(width: m.w, height: r.h)

@@ -6,7 +6,6 @@ import LoomCore
 import LoomTelegram
 import LoomUI
 import Postbox
-import SelectPeersUI
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
@@ -32,10 +31,6 @@ enum CreateGroupLoomLibrary {
 
     static func ids(_ peerIds: [PeerId]) -> Value {
         .list(peerIds.map { .string(String($0.toInt64())) })
-    }
-
-    static func timerTitle(_ seconds: Int) -> String {
-        seconds == 0 ? L.privacySettings.globalTimerNever : timeIntervalString(seconds)
     }
 
     static func suggestedTitle(me: String?, others: [String]) -> String {
@@ -89,7 +84,8 @@ enum CreateGroupLoomLibrary {
         }
 
         libraries.implement("groupCreate.timerTitle") { args in
-            .string(timerTitle(Int(args[0].asDouble ?? 0)))
+            let (unit, count) = TimeIntervalUnit.components(for: args[0].asInt ?? 0)
+            return .record(["unit": .string(unit.rawValue), "count": .int(count)])
         }
 
         libraries.implementAction("groupCreate.step") { args, _ in
@@ -100,7 +96,7 @@ enum CreateGroupLoomLibrary {
 
         libraries.implementAction("groupCreate.addMembers") { args, call in
             let event = args[0].text
-            holder.picker.set(selectModalPeers(window: context.window, context: context, title: L.compose.selectUsers, settings: [.contacts, .remote], excludePeerIds: peerIds(args[1])).start(next: { picked in
+            holder.picker.set((AppActions.perform(.composeSelectModalPeers, context, (context.window, L.compose.selectUsers, peerIds(args[1]))) ?? .complete()).start(next: { picked in
                 call.send(event, [ids(picked)])
             }))
         }
