@@ -206,6 +206,7 @@ final class ChatCompactStickerItem: ChatCompactStickerLocationRow, ChatReactions
                                                    media: media, automaticDownload: entry.additionalData.automaticDownload.settings.isDownloable(parent),
                                                    autoplayMedia: entry.autoplayMedia, isRevealed: entry.isRevealed)
         parameters.feedInteraction = chatInteraction
+        parameters.isProtected = !regramCanSaveMessage(parent, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
         parameters.chatLocationInput = chatInteraction.chatLocationInput
         parameters.chatMode = chatInteraction.mode
         parameters.markDiceAsPlayed = { [weak chatInteraction] message in

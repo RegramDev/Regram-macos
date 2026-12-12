@@ -481,7 +481,7 @@ public enum PrivacySecurityLoomImages {
             "icon.privacy.twoStep": { flipRows(icons.privacySettings_twoStep) },
             "icon.privacy.passkey": { flipRows(generateSettingsIcon(TelegramThemeHooks.shared.image(.iconPasskeySettings).precomposed(flipVertical: true))) },
             "icon.privacy.passcode": { flipRows(icons.privacySettings_passcode) },
-            "icon.privacy.hiddenChats": { flipRows(hiddenChatsSettingsIcon) },
+            "icon.privacy.hiddenChats": { hiddenChatsSettingsIcon },
             "icon.privacy.blocked": { flipRows(icons.privacySettings_blocked) },
             "icon.privacy.autoDelete": { flipRows(icons.privacy_settings_autodelete) },
             "icon.privacy.loginEmail": { flipRows(generateSettingsIcon(TelegramThemeHooks.shared.image(.iconPrivacySettingsEmail).precomposed(flipVertical: true))) },

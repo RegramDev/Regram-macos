@@ -238,158 +238,10 @@ public struct RegramSetting: Equatable {
         .init("enableVoipTcp", .network, .bool(false)),
         .init("uploadSpeedBoost", .network, .bool(false)),
         .init("downloadSpeedBoost", .network, .string("none"), choices: ["none", "medium"].map(RegramValue.string)),
+        .init("maxAccountsLimit", .tools, .integer(10), choices: [4, 6, 8, 10, 12, 16, 20].map(RegramValue.integer)),
     ]
 
-    public static let availableKeys: Set<String> = [
-        "alignOwnMessagesLeft",
-        "allChatsHidden",
-        "allChatsTitleLengthOverride",
-        "allowDownloadingStories",
-        "allowSavingProtectedContent",
-        "antiAutoDelete",
-        "antiRevoke",
-        "antiRevokePeerIds",
-        "antiRevokeSkipBots",
-        "antiSelfDestruct",
-        "automaticallyRevealSpoilers",
-        "blockedPeerIds",
-        "bottomBarLayout",
-        "chatListLines",
-        "chatPreferences",
-        "clipboardOriginalImages",
-        "chooseFolderAfterJoining",
-        "compactChatList",
-        "compactFolderNames",
-        "confirmCalls",
-        "contextMenuDisabledItems",
-        "contextMenuOrder",
-        "contextShowEditHistory",
-        "contextShowHideForwardName",
-        "contextShowJson",
-        "contextShowMessageReplies",
-        "contextShowPin",
-        "contextShowRepeatCopy",
-        "contextShowRepeatForward",
-        "contextShowReply",
-        "contextShowReport",
-        "contextShowRestrict",
-        "contextShowSaveMedia",
-        "contextShowSaveToCloud",
-        "contextShowSelectFromUser",
-        "customDoHEnabled",
-        "customDoHEndpoint",
-        "defaultEmojisFirst",
-        "defaultOutgoingFormatting",
-        "defaultVideoQuality",
-        "disableAllAds",
-        "disableBackupAddresses",
-        "disableLinkPreview",
-        "disableSendAsButton",
-        "downloadSpeedBoost",
-        "enableVoipTcp",
-        "features.autoInlineBotEnabled",
-        "features.chatListFolderTabDisplayMode",
-        "features.chatListStartupFolderMode",
-        "features.chatListSwipeAction",
-        "features.communityAvatarTapAction",
-        "features.confirmUnpin",
-        "features.disableChatAvatarStories",
-        "features.enablePanguOnEditing",
-        "features.enablePanguOnReceiving",
-        "features.groupProfileSettingItems",
-        "features.hideFolderUnreadCount",
-        "features.hidePrivateChatActivities",
-        "features.hideSavedAndArchivedMessagesInList",
-        "features.hideTabBarPermissionWarnings",
-        "features.hideTopStories",
-        "features.keepNewChatsVisibleAtTop",
-        "features.showArchiveInFolders",
-        "features.showFoldersInShareSheet",
-        "features.startupFolders",
-        "features.stayAtLatestMessageAfterRefresh",
-        "features.tapMessageRowToOpenContextMenu",
-        "fixLinkPreviews",
-        "fontApplyToInterface",
-        "fontApplyToMessages",
-        "fontChineseFamily",
-        "fontFamily",
-        "fontImportedChinese",
-        "fontImportedLatin",
-        "forceBuiltInMic",
-        "forceEmojiTab",
-        "ghostDontReadStories",
-        "ghostDontSendOnline",
-        "ghostDontSendTyping",
-        "hideChannelBottomButton",
-        "hideChatListSeparators",
-        "hidePhoneInSettings",
-        "hideReactions",
-        "hideRecordingButton",
-        "hideStories",
-        "ipVersionPolicy",
-        "linkPreviewInstagramHost",
-        "linkPreviewXHost",
-        "localDNSForProxyHost",
-        "localPremium",
-        "localPremiumEmojiStatus",
-        "mentionAsUserIdLink",
-        "messageBookmarksEnabled",
-        "messageDoubleTapAction",
-        "messageDoubleTapActionWithoutEditPermission",
-        "messageFilterDisabledPeerIds",
-        "messageFilterRules",
-        "native.enableVoipTcp",
-        "native.foldersAtBottom",
-        "native.showCallsTab",
-        "native.showContactsTab",
-        "nyStyle",
-        "outgoingLanguageTranslation",
-        "outgoingPhotoQuality",
-        "panguSpacing",
-        "profileDefaultTabGroupsInCommon",
-        "quickTranslateButton",
-        "recentChatsEnabled",
-        "recentStickerLimit",
-        "revokedMarkerColor",
-        "revokedMarkerDimMessages",
-        "revokedMarkerStyle",
-        "revokedMarkerText",
-        "saveEditHistory",
-        "secondsInMessages",
-        "sendLargePhotos",
-        "sendWithReturnKey",
-        "showCreationDate",
-        "showDC",
-        "showForwardedMessageDate",
-        "showMediaMetadata",
-        "showMessageId",
-        "showProfileId",
-        "showRegDate",
-        "showRepostToStoryV2",
-        "stickerSize",
-        "stickerTimestamp",
-        "storyStealthMode",
-        "sttBaseURL",
-        "sttEndpoint",
-        "sttLanguage",
-        "sttModel",
-        "sttPrompt",
-        "summaryLLMPrompt",
-        "summaryLLMTemperatureTenths",
-        "transcriptionBackend",
-        "translationBackend",
-        "translationLLMAPIFormat",
-        "translationLLMBaseURL",
-        "translationLLMEndpoint",
-        "translationLLMModel",
-        "translationLLMPrompt",
-        "translationLLMTemperatureTenths",
-        "translationLLMUseContext",
-        "unlimitedPinnedChats",
-        "uploadSpeedBoost",
-        "warnOnStoriesOpen",
-        "wideChannelPosts",
-    ]
+    public static let availableKeys: Set<String> = Set(all.map(\.key))
 
     public static let byKey = Dictionary(uniqueKeysWithValues: all.map { ($0.key, $0) })
 }
@@ -432,9 +284,11 @@ public struct RegramAccountSettings: Codable, Equatable {
         self["reSieveDisabledPeerIds"] = .strings(disabled)
     }
 
-    public func shouldHide(text: String, peerId: Int64, authorId: Int64?, incoming: Bool) -> Bool {
+    public func shouldHide(text: String, peerId: Int64, authorId: Int64?, forwardedAuthorIds: [Int64] = [], incoming: Bool) -> Bool {
         guard incoming else { return false }
-        if let authorId, self["blockedPeerIds"].strings.contains(String(authorId)) { return true }
+        let blocked = Set(self["blockedPeerIds"].strings.compactMap(RegramPeerId.parseStoredBlockedId))
+        if let authorId, blocked.contains(authorId) { return true }
+        if forwardedAuthorIds.contains(where: { blocked.contains($0) }) { return true }
         guard !self["messageFilterDisabledPeerIds"].strings.contains(String(peerId)) else { return false }
         return RGMessageFilter.shouldHide(text: text, peerId: peerId, rules: filterRules)
     }
@@ -477,6 +331,20 @@ public struct RegramAccountSettings: Codable, Equatable {
         if case let .dictionary(languages)? = values["outgoingLanguageTranslation"] {
             self["outgoingLanguageTranslation"] = .dictionary(RegramPeerPreferenceKey.sharedOutgoingTranslations(languages, legacyAccountId: legacyAccountId))
         }
+    }
+}
+
+public enum RegramAccountLimitPolicy {
+    public static let defaultLimit = 10
+    public static let allowedLimits = [4, 6, 8, 10, 12, 16, 20]
+
+    public static func effectiveLimit(settings: RegramAccountSettings) -> Int {
+        let configured = Int(settings["maxAccountsLimit"].integer)
+        return max(4, min(20, configured > 0 ? configured : defaultLimit))
+    }
+
+    public static func effectiveLimit(accountId: Int64) -> Int {
+        effectiveLimit(settings: RegramPreferences.shared.settings(accountId: accountId))
     }
 }
 
@@ -597,6 +465,34 @@ public final class RegramPreferences {
     public func removeAccount(_ accountId: Int64) {
         lock.lock()
         defaults.removeObject(forKey: Self.accountKeyPrefix + String(accountId))
+        var shared = load(preferredAccountId: nil)
+        let old = shared.settings
+        let accountKey = String(accountId)
+        let prefix = "\(accountId):"
+        let v2Prefix = "v2:\(accountId):"
+        if case let .string(json)? = shared.settings.values["chatPreferences"],
+           var decoded = try? JSONDecoder().decode([String: RGChatPreferences].self, from: Data(json.utf8)) {
+            let before = decoded.count
+            decoded = decoded.filter { !$0.key.hasPrefix(prefix) }
+            if decoded.count != before, let data = try? JSONEncoder().encode(decoded) {
+                shared.settings.values["chatPreferences"] = .string(String(decoding: data, as: UTF8.self))
+            }
+        }
+        if case let .dictionary(languages)? = shared.settings.values["outgoingLanguageTranslation"] {
+            let filtered = languages.filter { !$0.key.hasPrefix(v2Prefix) && !$0.key.hasPrefix(prefix) }
+            if filtered.count != languages.count {
+                shared.settings.values["outgoingLanguageTranslation"] = .dictionary(filtered)
+            }
+        }
+        if case var .dictionary(statuses)? = shared.settings.values["localPremiumEmojiStatus"], statuses.removeValue(forKey: accountKey) != nil {
+            shared.settings.values["localPremiumEmojiStatus"] = .dictionary(statuses)
+        }
+        if case var .dictionary(folders)? = shared.settings.values["features.startupFolders"], folders.removeValue(forKey: accountKey) != nil {
+            shared.settings.values["features.startupFolders"] = .dictionary(folders)
+        }
+        if shared.settings != old {
+            _ = persist(shared)
+        }
         nextRevision &+= 1
         accountRemovalRevisions[accountId] = nextRevision
         lock.unlock()

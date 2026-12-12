@@ -1,16 +1,17 @@
-import Foundation
+import ChatHistoryModel
 import Cocoa
-import TGUIKit
-import SwiftSignalKit
-import TelegramCore
+import Foundation
+import InputDataUI
+import Localization
+import LoomCore
 import Postbox
+import RegramCore
+import SwiftSignalKit
+import TGUIKit
 import TelegramContext
+import TelegramCore
 import TelegramTheme
 import TelegramUtils
-import InputDataUI
-import RegramCore
-import Localization
-import ChatHistoryModel
 
 struct RegramSearchMessageRow: Equatable {
     let messageId: MessageId
@@ -104,27 +105,27 @@ func regramSearchMessageRow(_ message: Message, group: Peer?, groupPeerId: PeerI
     return RegramSearchMessageRow(messageId: message.id, threadId: message.threadId ?? threadId, groupPeerId: groupPeerId, title: regramSearchGroupTitle(group, peerId: groupPeerId, accountId: accountId), peer: group.map { PeerEquatable(peer: $0) }, preview: preview.isEmpty ? regramString("CommonGroups.Media") : preview, date: dateFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(message.timestamp))))
 }
 
-private struct RegramSearchMessagePresentation: Equatable {
-    let message: RegramSearchMessageRow
-    let author: PeerEquatable?
-    let query: String
-    let viewType: GeneralViewType
-}
-
-func regramSearchMessageEntries(_ messages: [RegramSearchMessageRow], context: any AccountContextProtocol, sectionId: Int32, index: inout Int32, author: Peer? = nil, query: String = "") -> [InputDataEntry] {
-    var entries: [InputDataEntry] = []
-    for (position, message) in messages.enumerated() {
+func regramSearchMessageRows(_ messages: [RegramSearchMessageRow], page: RegramLoomDeclarativePage, context: any AccountContextProtocol, author: Peer? = nil, query: String = "") -> [RegramLoomRow] {
+    let language = appCurrentLanguage.primaryLanguage.languageCode
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return messages.map { message in
         let id = message.messageId
         let open = { RegramUIHooks.shared.openMessage(context, id, message.threadId) }
-        let viewType: GeneralViewType = messages.count == 1 ? .singleItem : position == 0 ? .firstItem : position == messages.count - 1 ? .lastItem : .innerItem
-        entries.append(.custom(sectionId: sectionId, index: index, value: .none, identifier: InputDataIdentifier("search_message_\(id.peerId.toInt64())_\(id.namespace)_\(id.id)"), equatable: InputDataEquatable(RegramSearchMessagePresentation(message: message, author: author.map { PeerEquatable(peer: $0) }, query: query, viewType: viewType)), comparable: nil, item: { size, stableId in
-            regramSearchMessageRowItem(size, stableId: stableId, title: author?.displayTitle ?? message.title, date: message.date, preview: message.preview, query: query, viewType: viewType, action: open, menu: {
-                [ContextMenuItem(regramString("CommonGroups.OpenMessage"), handler: open), ContextMenuItem(regramString("CommonGroups.OpenGroup"), handler: { RegramUIHooks.shared.openPeerInfo(context, message.groupPeerId) })]
-            })
-        }))
-        index += 1
+        let menu: [(id: String, title: String, destructive: Bool, handler: () -> Void)] = [
+            ("open", regramString("CommonGroups.OpenMessage"), false, open),
+            ("group", regramString("CommonGroups.OpenGroup"), false, { RegramUIHooks.shared.openPeerInfo(context, message.groupPeerId) })
+        ]
+        let spans = trimmed.isEmpty ? Value.null : regramLoomHighlightSpans(message.preview, query: trimmed, language: language, baseColor: "secondary")
+        return page.messageRow(
+            id: "search_message_\(id.peerId.toInt64())_\(id.namespace)_\(id.id)",
+            title: author?.displayTitle ?? message.title,
+            date: message.date,
+            desc: message.preview,
+            spans: spans,
+            menu: menu,
+            action: open
+        )
     }
-    return entries
 }
 
 func regramSearchDateFormatter() -> DateFormatter {

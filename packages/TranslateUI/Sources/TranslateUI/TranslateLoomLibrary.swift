@@ -554,13 +554,13 @@ enum TranslateLoomLibrary {
             defer { presentation.end() }
 
             if let messageId {
+                let accountId = context.peerId.toInt64()
                 let copyRestriction = context.account.postbox.transaction { transaction -> String? in
                     var isProtected = true
                     if let message = transaction.getMessage(messageId) {
-                        isProtected = message.containsSecretMedia || message.isCopyProtected()
-                        if !isProtected, let cachedData = transaction.getPeerCachedData(peerId: messageId.peerId) as? CachedUserData {
-                            isProtected = cachedData.flags.contains(.copyProtectionEnabled) || cachedData.flags.contains(.myCopyProtectionEnabled)
-                        }
+                        let cachedData = transaction.getPeerCachedData(peerId: messageId.peerId)
+                        let peer = transaction.getPeer(messageId.peerId)
+                        isProtected = !regramCanCopyMessageText(message, accountId: accountId, cachedData: cachedData, peer: peer)
                     }
                     if !isProtected {
                         return nil

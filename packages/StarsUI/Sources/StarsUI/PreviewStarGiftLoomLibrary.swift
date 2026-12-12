@@ -212,8 +212,8 @@ public enum PreviewStarGiftLoomLibrary {
         libraries.implementAction("giftPreview.buyStars") { [weak context, weak session] args, call in
             guard let context else { return }
             let window = resolveWindow(call, fallback: context.window)
-            if let session, session.isLocalGiftMode, case let .starGift(starOption) = option {
-                regramPresentLocalGiftPurchase(context: context, gift: starOption.native, price: starOption.native.generic?.price ?? starOption.stars, window: window)
+            if let session, session.isLocalGiftMode {
+                alert(for: window, info: regramGiftError(.insufficientStars))
                 return
             }
             let amount = args.first?.asInt.map(Int64.init)
@@ -603,9 +603,9 @@ public enum PreviewStarGiftLoomLibrary {
     ) -> Value {
         let presentation = theme.withUpdatedChatMode(true)
         let messageLimit = context.appConfiguration.data?["stargifts_message_length_max"] as? Double
-        let effectiveHasBalance = isLocalGift || localState?.enabled == true || starsState != nil
-        let effectiveBalance: Int64? = effectiveHasBalance ? (localState?.enabled == true ? (localState?.balance ?? 0) : (starsState?.balance.value ?? 0)) : nil
-        let effectiveBalanceTotal: Double? = effectiveHasBalance ? (localState?.enabled == true ? Double(localState?.balance ?? 0) : (starsState?.balance.totalValue ?? 0)) : nil
+        let effectiveHasBalance = isLocalGift || starsState != nil
+        let effectiveBalance: Int64? = effectiveHasBalance ? (isLocalGift ? (localState?.balance ?? 0) : (starsState?.balance.value ?? 0)) : nil
+        let effectiveBalanceTotal: Double? = effectiveHasBalance ? (isLocalGift ? Double(localState?.balance ?? 0) : (starsState?.balance.totalValue ?? 0)) : nil
         var fields: [String: Value] = [
             "peerId": .string(String(peer.id.toInt64())),
             "myPeerId": .string(String(myPeer.id.toInt64())),
@@ -633,7 +633,7 @@ public enum PreviewStarGiftLoomLibrary {
             fields["kind"] = .string("starGift")
             fields["giftStars"] = .int(Int(starOption.stars))
             fields["convertStars"] = .int(Int(generic?.convertStars ?? 0))
-            fields["upgradeStars"] = generic?.upgradeStars.map { .int(Int($0)) } ?? .null
+            fields["upgradeStars"] = isLocalGift ? .null : (generic?.upgradeStars.map { .int(Int($0)) } ?? .null)
             fields["upgradeMarker"] = .string(upgradeMarker)
             fields["disallowsUnique"] = .bool(disallowedGifts.contains(.unique))
             fields["requiresPremium"] = .bool(isLocalGift || generic?.flags.contains(.requiresPremium) == true)

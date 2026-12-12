@@ -1,48 +1,68 @@
 import Cocoa
-import TGUIKit
-import SwiftSignalKit
-import TelegramCore
+import InputDataUI
+import Localization
 import Postbox
+import RegramCore
+import SwiftSignalKit
+import TGUIKit
 import TelegramContext
+import TelegramCore
 import TelegramTheme
 import TelegramUtils
-import Localization
-import InputDataUI
-import RegramCore
 
-public func RegramGroupRemarkController(context: any AccountContextProtocol, peerId: PeerId, focusSetting: String? = nil) -> InputDataController {
+private struct GroupRemarkState: Equatable {
+    var name: String
+    var inputSync = 0
+}
+
+public func RegramGroupRemarkController(context: any AccountContextProtocol, peerId: PeerId, focusSetting: String? = nil) -> ViewController {
     let accountId = context.peerId.toInt64()
-    let initial = RGGroupRemarks.shared.name(accountId: accountId, peerId: peerId.toInt64()) ?? ""
-    let state = ValuePromise(initial, ignoreRepeated: true)
-    let current = Atomic(value: initial)
+    let initial = GroupRemarkState(name: RGGroupRemarks.shared.name(accountId: accountId, peerId: peerId.toInt64()) ?? "")
+    let stateBox = Atomic(value: initial)
+    let promise = ValuePromise(initial, ignoreRepeated: true)
     let canSave = Atomic(value: false)
-    let identifier = InputDataIdentifier("groupRemark.name")
-    func update(_ value: String) { _ = current.swap(value); state.set(value) }
-    let signal = combineLatest(context.account.postbox.peerView(id: peerId), state.get(), appearanceSignal) |> map { view, value, _ -> InputDataSignalValue in
+    func update(_ transform: (inout GroupRemarkState) -> Void) {
+        promise.set(stateBox.modify { current in var copy = current; transform(&copy); return copy })
+    }
+    func save() {
+        guard canSave.with({ $0 }) else { return }
+        RGGroupRemarks.shared.setName(stateBox.with { $0.name }, accountId: accountId, peerId: peerId.toInt64())
+        context.bindings.rootNavigation().back()
+    }
+
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(context.account.postbox.peerView(id: peerId), promise.get(), appearanceSignal) |> map { view, state, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
         let peer = peerViewMainPeer(view)
         let title = (peer as? TelegramGroup)?.title ?? (peer as? TelegramChannel)?.title ?? ""
-        _ = canSave.swap(peer is TelegramGroup || peer is TelegramChannel)
-        let rows: [InputDataEntry] = [
-            .sectionId(0, type: .normal),
-            .desc(sectionId: 1, index: 0, text: .plain(String(format: regramString("GroupRemark.OriginalName"), title)), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem)),
-            .input(sectionId: 1, index: 1, value: .string(value), error: nil, identifier: identifier, mode: .plain, data: .init(viewType: .singleItem, rightItem: .action(theme.icons.recentDismiss, .clearText)), placeholder: nil, inputPlaceholder: title, filter: { $0 }, limit: Int32(RGGroupRemarks.maximumLength)),
-            .desc(sectionId: 1, index: 2, text: .plain(regramString("GroupRemark.Notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)),
-            .sectionId(1, type: .normal),
-            .general(sectionId: 2, index: 3, value: .none, error: nil, identifier: InputDataIdentifier("groupRemark.clear"), data: .init(name: regramString("GroupRemark.UseOriginalName"), color: theme.colors.accent, type: .none, viewType: .singleItem, action: { update("") }))
-        ]
-        return InputDataSignalValue(entries: rows)
+        let allowed = peer is TelegramGroup || peer is TelegramChannel
+        _ = canSave.swap(allowed)
+        let page = RegramLoomDeclarativePage()
+        page.section(id: "remark", header: String(format: regramString("GroupRemark.OriginalName"), title), footer: regramString("GroupRemark.Notice")) { rows in
+            rows.append(page.inputRow(
+                id: "groupRemark.name",
+                text: state.name,
+                placeholder: title,
+                limit: RGGroupRemarks.maximumLength,
+                onChange: { value in update { $0.name = value } },
+                onSubmit: save
+            ))
+        }
+        page.section(id: "clear") { rows in
+            rows.append(page.actionRow(id: "groupRemark.clear", title: regramString("GroupRemark.UseOriginalName"), action: {
+                update {
+                    $0.name = ""
+                    $0.inputSync += 1
+                }
+            }))
+        }
+        let doneBar = RegramLoomDoneBar(title: L.modal.save, enabled: allowed, loading: false, hidden: false)
+        return (page, page.buildState(doneBar: doneBar, focusItem: focusSetting, inputSync: state.inputSync))
     }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("GroupRemark.Title"), validateData: { data in
-        guard canSave.with({ $0 }) else { return .fail(.none) }
-        RGGroupRemarks.shared.setName(data[identifier]?.stringValue ?? current.with { $0 }, accountId: accountId, peerId: peerId.toInt64())
-        return .success(.navigationBack)
-    }, updateDatas: { data in
-        if let value = data[identifier]?.stringValue { update(value) }
-        return .fail(.none)
-    }, updateDoneValue: { _ in
-        let enabled = canSave.with { $0 }
-        return { $0(enabled ? .enabled(L.modal.save) : .disabled(L.modal.save)) }
-    }, doneString: { L.modal.save })
-    regramFocusSettings(controller, page: "groupRemark", item: focusSetting)
-    return controller
+    return host.makeController(
+        context: context,
+        title: regramString("GroupRemark.Title"),
+        identifier: "regram.groupRemark",
+        state: signal,
+        onDone: save
+    )
 }

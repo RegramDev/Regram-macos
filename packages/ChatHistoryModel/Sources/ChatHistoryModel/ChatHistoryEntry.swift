@@ -744,7 +744,7 @@ public func messageEntries(_ messagesEntries: [MessageHistoryEntry], location: C
         messagesEntries.removeAll { regramAdHiddenIds.contains($0.message.id) || regramShouldHideMessage($0.message, accountId: accountId) }
     }
     let maxReadIndex = maxReadIndex.flatMap { index -> MessageIndex? in
-        if messagesEntries.count < originalCount, !messagesEntries.contains(where: { !$0.message.flags.intersection(.IsIncomingMask).isEmpty && $0.message.index > index }) { return nil }
+        if messagesEntries.count < originalCount, !messagesEntries.contains(where: { $0.message.flags.contains(.Incoming) && $0.message.index > index }) { return nil }
         return index
     }
 
@@ -1357,7 +1357,7 @@ public func messageEntries(_ messagesEntries: [MessageHistoryEntry], location: C
             && message.id.peerId.namespace != Namespaces.Peer.SecretChat
             && !message.containsSecretMedia
             && !message.isCopyProtected(cachedData: cachedData)
-            && !message.attributes.contains(where: { $0 is AutoclearTimeoutMessageAttribute })
+            && !message.attributes.contains(where: { $0 is AutoclearTimeoutMessageAttribute || $0 is AutoremoveTimeoutMessageAttribute || $0 is RGRevokedMessageAttribute })
         let localVoiceResource = (useLocalVoiceTranscription && !regramCustomSTT) ? LocalVoiceTranscript.voiceFile(in: message)?.resource.id.stringRepresentation : nil
         let localVoiceState = localVoiceTranscriptions[message.id].flatMap { $0.resourceId == localVoiceResource ? $0 : nil }
         let hideAuthorStoryStats = regramSettings["hideStories"].bool || regramSettings["features.disableChatAvatarStories"].bool

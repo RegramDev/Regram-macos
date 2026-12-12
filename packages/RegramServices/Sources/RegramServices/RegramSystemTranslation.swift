@@ -28,10 +28,12 @@ private struct RegramSystemTranslationTaskView: View {
                         return
                     }
                     let response = try await session.translate(text)
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled else {
+                        await MainActor.run { completion(nil) }
+                        return
+                    }
                     await MainActor.run { completion(response.targetText) }
                 } catch {
-                    guard !Task.isCancelled else { return }
                     await MainActor.run { completion(nil) }
                 }
             }
@@ -60,7 +62,7 @@ public func regramSystemTranslate(text: String, to: String) -> Signal<String, Tr
             guard !cancelled.with({ $0 }) else { return }
             guard #available(macOS 15.0, *), let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }), let content = window.contentView else { subscriber.putError(.network); return }
             let host = NSHostingView(rootView: RegramSystemTranslationTaskView(text: text, target: to, completion: { result in
-                guard !cancelled.with({ $0 }) else { regramRemoveSystemTranslation(id); return }
+                guard !cancelled.swap(true) else { regramRemoveSystemTranslation(id); return }
                 if let result { subscriber.putNext(result); subscriber.putCompletion() }
                 else { subscriber.putError(.network) }
                 regramRemoveSystemTranslation(id)

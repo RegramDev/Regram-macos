@@ -2,6 +2,10 @@ import Foundation
 import Localization
 
 enum L {
+    enum appUpdate {
+        static var title: String { Localization.translate(key: "AppUpdate.Title", hash: 0x438b697b395506e0) }
+    }
+
     enum chat {
         static var sendAsHeader: String { Localization.translate(key: "Chat.SendAs.Header", hash: 0xd935198fa34dcbc8) }
     }
@@ -32,10 +36,5 @@ enum L {
     enum navigation {
         static var done: String { Localization.translate(key: "Navigation.Done", hash: 0x229df821c93d785c) }
         static var edit: String { Localization.translate(key: "Navigation.Edit", hash: 0xef7c7d2439fca390) }
-    }
-
-    enum voiceOver {
-        static var commonSearch: String { Localization.translate(key: "VoiceOver.Common.Search", hash: 0x84f706b2a146648e) }
-        static var editingClearText: String { Localization.translate(key: "VoiceOver.Editing.ClearText", hash: 0xf50c483d3b57bb51) }
     }
 }

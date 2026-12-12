@@ -114,7 +114,7 @@ final class WalletTonConnectLoomSession {
             return nil
         }
         images.register("walletTC:signingWarning") { _, _, _, deliver in
-            deliver(theme.icons.errorImage, true)
+            deliver(TelegramThemeHooks.shared.image(.iconMessageSentFailed).precomposed(), true)
             return nil
         }
         images.register("walletTC:preview:") { name, _, _, deliver in

@@ -166,14 +166,16 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: InteractionConten
     }
 
     func select(openedController controller: ViewController) {
-        if let screenId = (controller as? LoomScreenController)?.screenId {
-            destination.set(.record(["screen": .string(screenId)]))
-        } else if let identifier = SettingsHooks.shared.regramControllerIdentifier(controller), identifier.hasPrefix("regram.") {
-            if identifier == "regram.bookmarks" || identifier.hasPrefix("regram.bookmarks.") {
+        if let identifier = SettingsHooks.shared.regramControllerIdentifier(controller), identifier.hasPrefix("regram.") {
+            if identifier == "regram.appupdate" {
+                destination.set(.record(["section": .string("update")]))
+            } else if identifier == "regram.bookmarks" || identifier.hasPrefix("regram.bookmarks.") {
                 destination.set(.record(["section": .string("bookmarks")]))
             } else {
                 destination.set(.record(["section": .string("regram")]))
             }
+        } else if let screenId = (controller as? LoomScreenController)?.screenId {
+            destination.set(.record(["screen": .string(screenId)]))
         } else if let controller = controller as? SettingsPeerInfoController, controller.peerId == context.peerId {
             destination.set(.record(["ownProfile": .bool(true)]))
         } else if let controller = controller as? SettingsChatController {
@@ -593,7 +595,7 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: InteractionConten
 final class SettingsRootImages: LoomImageSource {
     private static let prefix = "settingsRoot:"
     private static let avatarPrefix = "settingsRoot:avatar:"
-    private static let drawnUpright: Set<String> = ["notificationsDenied", "lockdown"]
+    private static let drawnUpright: Set<String> = ["notificationsDenied", "lockdown", "headerNext"]
     private let fallback: LoomImageSource?
     private var cache: [String: CGImage] = [:]
     private var botIcons: [String: CGImage] = [:]
@@ -700,7 +702,7 @@ final class SettingsRootImages: LoomImageSource {
             return TelegramThemeHooks.shared.image(.iconSettingsBotCap).precomposed(flipVertical: true, scale: System.backingScale)
         }
         if key.hasPrefix("regram:") {
-            return FeatureNavigationHooks.shared.regramSettingsIcon() ?? icons.settingsGeneral
+            return FeatureNavigationHooks.shared.regramSettingsIcon() ?? upright(icons.settingsGeneral)
         }
         switch key {
         case "savedMessages":

@@ -13,6 +13,7 @@ public struct RegramMessageFilterPayload: Equatable {
     private let version: UInt32
     private let text: String
     private let authorId: PeerId?
+    private let forwardedAuthorIds: [PeerId]
     private let incoming: Bool
     private let revoked: Bool
     private let authorIsBot: Bool
@@ -25,6 +26,7 @@ public struct RegramMessageFilterPayload: Equatable {
         }
         private let text: String
         private let authorId: PeerId?
+        private let forwardedAuthorIds: [PeerId]
         private let incoming: Bool
         private let revoked: Bool
         private let authorIsBot: Bool
@@ -34,15 +36,16 @@ public struct RegramMessageFilterPayload: Equatable {
         init(_ payload: RegramMessageFilterPayload) {
             text = payload.text
             authorId = payload.authorId
+            forwardedAuthorIds = payload.forwardedAuthorIds
             incoming = payload.incoming
             revoked = payload.revoked
             authorIsBot = payload.authorIsBot
             pages = payload.richPages.map { WeakPage($0.page) }
-            cost = text.utf8.count + pages.count * 48 + 128
+            cost = text.utf8.count + pages.count * 48 + forwardedAuthorIds.count * 8 + 128
         }
 
         func matches(_ payload: RegramMessageFilterPayload) -> Bool {
-            guard text == payload.text, authorId == payload.authorId, incoming == payload.incoming, revoked == payload.revoked, authorIsBot == payload.authorIsBot, pages.count == payload.richPages.count else { return false }
+            guard text == payload.text, authorId == payload.authorId, forwardedAuthorIds == payload.forwardedAuthorIds, incoming == payload.incoming, revoked == payload.revoked, authorIsBot == payload.authorIsBot, pages.count == payload.richPages.count else { return false }
             return zip(pages, payload.richPages).allSatisfy { previous, current in
                 guard let page = previous.page else { return false }
                 return page === current.page || page.blocks == current.blocks
@@ -55,7 +58,8 @@ public struct RegramMessageFilterPayload: Equatable {
         version = message.stableVersion
         text = message.text
         authorId = message.author?.id
-        incoming = !message.flags.intersection(.IsIncomingMask).isEmpty
+        forwardedAuthorIds = regramForwardedPeerIds(message)
+        incoming = message.flags.contains(.Incoming)
         revoked = message.rgIsRevoked
         authorIsBot = (message.author as? TelegramUser)?.botInfo != nil
         richPages = message.attributes.compactMap { attribute in
@@ -76,16 +80,14 @@ public struct RegramMessageFilterPayload: Equatable {
         guard incoming, !filter.isEmpty else { return false }
         let key = RegramMessageVisibilityCache.Key(accountId: accountId, messageId: messageId)
         if let hidden = RegramMessageVisibilityCache.shared.value(key, version: version, revision: revision, payload: self) { return hidden }
-        let decision = filter.decision(peerId: messageId.peerId.toInt64(), authorId: authorId?.toInt64(), incoming: true, text: { filterText() })
+        let decision = filter.decision(peerId: messageId.peerId.toInt64(), authorId: authorId?.toInt64(), forwardedAuthorIds: forwardedAuthorIds.map { $0.toInt64() }, incoming: true, text: { filterText() })
         let hidden = decision == .hide
-        if decision != .timedOut {
-            RegramMessageVisibilityCache.shared.store(hidden, key: key, version: version, revision: revision, payload: self)
-        }
+        RegramMessageVisibilityCache.shared.store(hidden, key: key, version: version, revision: revision, payload: self)
         return hidden
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        guard lhs.messageId == rhs.messageId, lhs.version == rhs.version, lhs.text == rhs.text, lhs.authorId == rhs.authorId, lhs.incoming == rhs.incoming, lhs.revoked == rhs.revoked, lhs.authorIsBot == rhs.authorIsBot, lhs.richPages.count == rhs.richPages.count else { return false }
+        guard lhs.messageId == rhs.messageId, lhs.version == rhs.version, lhs.text == rhs.text, lhs.authorId == rhs.authorId, lhs.forwardedAuthorIds == rhs.forwardedAuthorIds, lhs.incoming == rhs.incoming, lhs.revoked == rhs.revoked, lhs.authorIsBot == rhs.authorIsBot, lhs.richPages.count == rhs.richPages.count else { return false }
         return zip(lhs.richPages, rhs.richPages).allSatisfy { $0.page === $1.page || $0.blocks == $1.blocks }
     }
 }
@@ -203,7 +205,23 @@ public func regramMessageText(_ message: Message) -> String {
     return parts.joined(separator: "\n")
 }
 
+public func regramForwardedPeerIds(_ message: Message) -> [PeerId] {
+    guard let forwardInfo = message.forwardInfo else { return [] }
+    var result: [PeerId] = []
+    if let source = forwardInfo.source?.id {
+        result.append(source)
+    }
+    if let sourceMessagePeerId = forwardInfo.sourceMessageId?.peerId, !result.contains(sourceMessagePeerId) {
+        result.append(sourceMessagePeerId)
+    }
+    if let author = forwardInfo.author?.id, !result.contains(author) {
+        result.append(author)
+    }
+    return result
+}
+
 public func regramShouldHideMessage(_ message: Message, accountId: Int64, temporaryReveal: Bool = true) -> Bool {
+    let message = rgAdOriginalMessage(message)
     let peerId = message.id.peerId.toInt64()
     let captured = RegramPreferences.shared.captureFilter(accountId: accountId)
     if message.rgIsRevoked && !captured.filter.shouldRetainRevokedMessage(peerId: peerId, authorIsBot: (message.author as? TelegramUser)?.botInfo != nil) { return true }
@@ -213,7 +231,7 @@ public func regramShouldHideMessage(_ message: Message, accountId: Int64, tempor
 
 public func regramShouldHideMessage(_ message: Message, accountId: Int64, filter: RegramFilterSnapshot, revision: Int64) -> Bool {
     let message = rgAdOriginalMessage(message)
-    if !message.rgIsRevoked && (filter.isEmpty || message.flags.intersection(.IsIncomingMask).isEmpty) { return false }
+    if !message.rgIsRevoked && (filter.isEmpty || !message.flags.contains(.Incoming)) { return false }
     let payload = RegramMessageFilterPayload(message)
     return payload.shouldHide(accountId: accountId, filter: filter, revision: revision)
 }

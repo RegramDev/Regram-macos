@@ -263,6 +263,7 @@ final class PeerMediaLoomLibrary<Context: AccountContextProtocol> {
             } else {
                 self.suspendInitialPrewarm()
                 self.closeSearch()
+                self.removeCaptureExclusion()
             }
         }
         return libraries
@@ -285,12 +286,16 @@ final class PeerMediaLoomLibrary<Context: AccountContextProtocol> {
         let peerId = self.peerId
         let firstPeerView = ValuePromise<Bool>(ignoreRepeated: true)
         let peerViews = isProfileIntended ? context.account.viewTracker.peerView(peerId) : context.account.postbox.peerView(id: peerId)
-        peerDisposable.set((peerViews |> deliverOnMainQueue).start(next: { [weak self] view in
+        let allowSavingProtected = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["allowSavingProtectedContent"])
+            |> map { $0["allowSavingProtectedContent"].bool }
+            |> distinctUntilChanged
+        peerDisposable.set((combineLatest(peerViews, allowSavingProtected) |> deliverOnMainQueue).start(next: { [weak self] view, allowSaving in
             guard let self else { return }
             let peer = peerViewMainPeer(view)
             self.peer = peer
             if let peer {
-                self.updateCaptureExclusion(peer.id.isSecretChat || peer.isCopyProtected(cachedData: view.cachedData))
+                let isProtected = peer.id.isSecretChat || (!allowSaving && peer.isCopyProtected(cachedData: view.cachedData))
+                self.updateCaptureExclusion(isProtected)
             }
             if self.isProfileIntended {
                 self.updateProfilePeerStatus(view)

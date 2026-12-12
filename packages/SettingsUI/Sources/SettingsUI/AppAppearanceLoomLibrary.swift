@@ -282,10 +282,12 @@ public enum AppAppearanceLoomLibrary {
             var dock: [Value] = []
             let icons = RegramBranding.icons
             let darkSuffix = colors.isDark ? "d" : "l"
+            let languageCode = snapshot.appearance.language.primaryLanguage.languageCode
             if !icons.isEmpty {
                 for icon in icons {
                     dock.append(.record([
                         "fileName": .string("\(icon).\(darkSuffix)"),
+                        "label": .string(regramLocalizedString(RegramBranding.titleKey(icon), languageCode: languageCode)),
                         "local": .bool(true),
                     ]))
                 }
@@ -573,7 +575,22 @@ final class AppearanceLoomImages: LoomImageSource {
             let id = String(parts.first ?? "")
             let isDark = parts.count > 1 ? parts[1] == "d" : theme.colors.isDark
             let pixels = Int(ceil(60 * max(scale, 1)))
-            update(RegramBranding.renderedIcon(id, dark: isDark, pixelSize: pixels), false)
+            if let cached = RegramBranding.cachedRenderedIcon(id, dark: isDark, pixelSize: pixels) {
+                update(cached, false)
+                return nil
+            }
+            let cancelled = Atomic(value: false)
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard !cancelled.with({ $0 }) else { return }
+                let image = RegramBranding.renderedIcon(id, dark: isDark, pixelSize: pixels)
+                DispatchQueue.main.async {
+                    guard !cancelled.with({ $0 }) else { return }
+                    update(image, true)
+                }
+            }
+            return LoomImageRequest {
+                _ = cancelled.swap(true)
+            }
         } else {
             update(nil, false)
         }

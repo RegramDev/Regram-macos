@@ -1233,6 +1233,8 @@ public class ChatControllerView : View, ChatInputDelegate {
     
     public let inputView:ChatInputView
     let showsInput: Bool
+    var hidesInaccessibleInput: Bool = false
+    var hidesDraggingInput: Bool = false
 
     var actionChipsView: ChatActionChipsView?
     var actionChipsLoom: ChatActionChipsLoom?
@@ -1756,7 +1758,8 @@ public class ChatControllerView : View, ChatInputDelegate {
 
         let inputHeight = inputView.height(for: frame.width)
         let hidesChannelInput = inputView.regramHidesChannelBottomButton
-        inputView.isHidden = !showsInput || hidesChannelInput
+        let hidesInput = !showsInput || hidesChannelInput || hidesInaccessibleInput || hidesDraggingInput
+        inputView.isHidden = hidesInput
 
         let historyRect = screen?.history ?? tableRect
         if historyRect != history.frame {
@@ -1812,7 +1815,7 @@ public class ChatControllerView : View, ChatInputDelegate {
 
         if screenHost == nil {
             transition.updateFrame(view: inputShadowView, frame: inputShadowRect)
-            inputShadowView.isHidden = !showsInput || hidesChannelInput
+            inputShadowView.isHidden = hidesInput
         }
         let inputShadowHorizontalFade: CGFloat = inputShadowRect.width > 0 ? min(0.5, 60 / inputShadowRect.width) : 0
         let inputPillTop = inputRect.maxY - inputHeight
@@ -1820,7 +1823,7 @@ public class ChatControllerView : View, ChatInputDelegate {
         let inputBlurHeight = max(60, inputBlurBottom - (inputPillTop + 4))
         let inputBlur = EdgeEffectView.Blur(rect: screen?.edgeBottomBlur ?? NSMakeRect(shadowX, inputBlurBottom - inputBlurHeight, shadowWidth, inputBlurHeight), edgeSize: 60)
         if let chrome = screenHost?.chrome {
-            if showsInput && !hidesChannelInput {
+            if !hidesInput {
                 screenEdges.append(.make(id: "bottom", color: edgeBg, alpha: 0.6, edge: .top, edgeSize: 60, rect: inputShadowRect, blur: ChatControllerView.edgeBlur.contains(.bottom) ? inputBlur : nil, horizontalFade: inputShadowHorizontalFade))
             }
             let selecting = chatInteraction.presentation.state == .selecting

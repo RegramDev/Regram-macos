@@ -5,6 +5,7 @@ import PackageDescription
 let deps: [(String, String)] = [
     ("AppAnalytics", "../AppAnalytics"),
     ("SharedCore", "../SharedCore"),
+    ("ChatHistoryModel", "../ChatHistoryModel"),
     ("HostedRows", "../HostedRows"),
     ("TelegramTheme", "../TelegramTheme"),
     ("TelegramContext", "../TelegramContext"),

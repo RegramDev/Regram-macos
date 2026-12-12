@@ -1,18 +1,16 @@
-import Foundation
+import ChatHistoryModel
 import Cocoa
-import TGUIKit
-import SwiftSignalKit
-import TelegramCore
-import Postbox
-import TelegramContext
-import TelegramTheme
-import TelegramUtils
+import Foundation
 import InputDataUI
+import Postbox
 import RegramCore
 import RegramSignals
-import ChatHistoryModel
-
-private let authorMessagesSearchId = InputDataIdentifier("authorMessages.search")
+import SwiftSignalKit
+import TGUIKit
+import TelegramContext
+import TelegramCore
+import TelegramTheme
+import TelegramUtils
 
 private struct AuthorMessagesState: Equatable {
     var authorTitle = ""
@@ -25,11 +23,6 @@ private struct AuthorMessagesState: Equatable {
     var failed = false
     var paused = false
     var hasMore = true
-}
-
-private struct AuthorMessagesIdentity: Equatable {
-    let author: PeerEquatable?
-    let groupTitle: String
 }
 
 private final class AuthorMessagesSearch {
@@ -52,7 +45,6 @@ private final class AuthorMessagesSearch {
     private var group: Peer?
     private var query = ""
     private var inputQuery = ""
-    var currentQuery: String { inputQuery }
     private var cursor: SearchMessagesState?
     private var messages: [MessageId: Message] = [:]
     private var loaded = false
@@ -181,12 +173,12 @@ private final class AuthorMessagesSearch {
         let oldCursor = cursor
         let location = SearchMessagesLocation.peer(peerId: chatPeerId, fromId: authorPeerId, tags: nil, reactions: nil, threadId: threadId, minDate: nil, maxDate: nil)
         let signal = Signal<String, NoError>.single(query)
-        |> delay(debounce ? 0.3 : 0.0, queue: .mainQueue())
-        |> mapToSignal { [context] query in context.engine.messages.searchMessages(location: location, query: query, state: oldCursor, limit: 50) }
-        |> map { result, cursor -> (SearchMessagesResult, SearchMessagesState)? in (result, cursor) }
-        |> take(1)
-        |> timeout(25, queue: .mainQueue(), alternate: .single(nil))
-        |> deliverOnMainQueue
+            |> delay(debounce ? 0.3 : 0.0, queue: .mainQueue())
+            |> mapToSignal { [context] query in context.engine.messages.searchMessages(location: location, query: query, state: oldCursor, limit: 50) }
+            |> map { result, cursor -> (SearchMessagesResult, SearchMessagesState)? in (result, cursor) }
+            |> take(1)
+            |> timeout(25, queue: .mainQueue(), alternate: .single(nil))
+            |> deliverOnMainQueue
         request.set(signal.start(next: { [weak self] response in
             guard let self, self.visible, self.generation == token else { return }
             self.loading = false
@@ -220,72 +212,54 @@ private final class AuthorMessagesSearch {
     }
 }
 
-private func authorMessagesEntries(_ state: AuthorMessagesState, context: any AccountContextProtocol, authorPeerId: PeerId, search: AuthorMessagesSearch) -> [InputDataEntry] {
-    var entries: [InputDataEntry] = [.sectionId(0, type: .normal)]
-    var index: Int32 = 0
-    if let author = state.author?.peer {
-        entries.append(.custom(sectionId: 1, index: index, value: .none, identifier: InputDataIdentifier("authorMessages.author"), equatable: InputDataEquatable(AuthorMessagesIdentity(author: state.author, groupTitle: state.groupTitle)), comparable: nil, item: { size, stableId in
-            RegramPeerRowItem(size, peer: author, account: context.account, stableId: stableId, height: 64, photoSize: NSSize(width: 40, height: 40), status: state.groupTitle, viewType: .firstItem, action: { RegramUIHooks.shared.openPeerInfo(context, authorPeerId) })
-        }))
-        index += 1
-    }
-    entries.append(regramSearchEntry(sectionId: 1, index: index, value: state.query, identifier: authorMessagesSearchId, viewType: state.author == nil ? .singleItem : .lastItem, update: search.updateQuery))
-    index += 1
-    entries.append(.desc(sectionId: 1, index: index, text: .plain(regramString("AuthorMessages.Scope")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-    index += 1
-    entries.append(.sectionId(2, type: .normal))
-    if state.rows.isEmpty {
-        let key = !state.available ? "AuthorMessages.Unavailable" : state.loading ? "AuthorMessages.Loading" : state.failed ? "AuthorMessages.LoadFailed" : state.paused ? "AuthorMessages.Paused" : state.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "AuthorMessages.Empty" : "AuthorMessages.NoResults"
-        let action: SearchEmptyRowItem.Action? = state.available && !state.loading && (state.failed || state.paused) ? .init(click: search.primaryAction, title: regramString(state.failed ? "AuthorMessages.Retry" : "CommonGroups.Continue")) : nil
-        entries.append(.custom(sectionId: 3, index: index, value: .none, identifier: InputDataIdentifier("authorMessages.empty"), equatable: InputDataEquatable(state), comparable: nil, item: { size, stableId in
-            RegramEmptyRowItem(size, stableId: stableId, height: action == nil ? 180 : 210, isLoading: state.available && state.loading, text: regramString(key), action: action)
-        }))
-        index += 1
-    } else {
-        entries.append(.desc(sectionId: 3, index: index, text: .plain(String(format: regramString("AuthorMessages.Loaded"), state.rows.count)), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem)))
-        index += 1
-        entries.append(contentsOf: regramSearchMessageEntries(state.rows, context: context, sectionId: 3, index: &index, author: state.author?.peer, query: state.query))
-        if state.failed || state.paused {
-            entries.append(.desc(sectionId: 3, index: index, text: .plain(regramString(state.failed ? "AuthorMessages.LoadFailed" : "AuthorMessages.Paused")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-            index += 1
-        }
-    }
-    if state.available && (!state.rows.isEmpty || state.loading || (!state.failed && !state.paused)) {
-        entries.append(.sectionId(4, type: .normal))
-        let key = state.loading ? "CommonGroups.Cancel" : state.paused ? "CommonGroups.Continue" : state.failed ? "AuthorMessages.Retry" : "CommonGroups.Refresh"
-        let showMore = state.hasMore && !state.loading && !state.paused && !state.failed && !state.rows.isEmpty
-        entries.append(.general(sectionId: 5, index: index, value: .none, error: nil, identifier: InputDataIdentifier("authorMessages.primary"), data: .init(name: regramString(key), color: theme.colors.accent, type: state.loading && !state.rows.isEmpty ? .loading : .none, viewType: showMore ? .firstItem : .singleItem, action: search.primaryAction)))
-        index += 1
-        if showMore {
-            entries.append(.general(sectionId: 5, index: index, value: .none, error: nil, identifier: InputDataIdentifier("authorMessages.more"), data: .init(name: regramString("CommonGroups.LoadMore"), color: theme.colors.accent, type: .none, viewType: .lastItem, action: search.loadMore)))
-            index += 1
-        } else if !state.hasMore && !state.loading && !state.rows.isEmpty {
-            entries.append(.desc(sectionId: 5, index: index, text: .plain(regramString("CommonGroups.AllLoaded")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-            index += 1
-        }
-    }
-    return entries
-}
-
-public func RegramAuthorMessagesController(context: any AccountContextProtocol, chatPeerId: PeerId, authorPeerId: PeerId, threadId: Int64? = nil, focusSetting: String? = nil) -> InputDataController {
+public func RegramAuthorMessagesController(context: any AccountContextProtocol, chatPeerId: PeerId, authorPeerId: PeerId, threadId: Int64? = nil, focusSetting: String? = nil) -> ViewController {
     let search = AuthorMessagesSearch(context: context, chatPeerId: chatPeerId, authorPeerId: authorPeerId, threadId: threadId)
-    let signal = combineLatest(search.state.get(), appearanceSignal) |> deliverOnMainQueue |> map { state, _ in
-        InputDataSignalValue(entries: authorMessagesEntries(state, context: context, authorPeerId: authorPeerId, search: search))
-    }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("AuthorMessages.PageTitle"), updateDatas: { data in
-        if let query = data[authorMessagesSearchId]?.stringValue { search.updateQuery(query) }
-        return .fail(.none)
-    }, removeAfterDisappear: false, hasDone: false, identifier: "regram.authorMessages")
-    controller.contextObject = search
-    controller.didAppear = { _ in search.resume() }
-    controller.willDisappear = { _ in search.pause() }
-    controller.didLoad = { controller, _ in
-        controller.tableView.setScrollHandler { position in
-            if case .bottom = position.direction { search.loadMore() }
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(search.state.get(), appearanceSignal) |> map { state, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
+        if let author = state.author?.peer {
+            page.section(id: "author", footer: regramString("AuthorMessages.Scope")) { rows in
+                rows.append(page.linkRow(id: "authorMessages.author", title: author.displayTitle, desc: state.groupTitle, action: {
+                    RegramUIHooks.shared.openPeerInfo(context, authorPeerId)
+                }))
+            }
+        } else {
+            page.section(id: "scope", footer: regramString("AuthorMessages.Scope")) { _ in }
         }
+        if state.rows.isEmpty {
+            let key = !state.available ? "AuthorMessages.Unavailable" : state.loading ? "AuthorMessages.Loading" : state.failed ? "AuthorMessages.LoadFailed" : state.paused ? "AuthorMessages.Paused" : state.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "AuthorMessages.Empty" : "AuthorMessages.NoResults"
+            let showAction = state.available && !state.loading && (state.failed || state.paused)
+            let buttonTitle = showAction ? regramString(state.failed ? "AuthorMessages.Retry" : "CommonGroups.Continue") : ""
+            page.section(id: "empty") { rows in
+                rows.append(page.emptyRow(id: "authorMessages.empty", title: regramString(key), buttonTitle: buttonTitle, loading: state.available && state.loading, action: showAction ? search.primaryAction : nil))
+            }
+        } else {
+            let statusFooter = state.failed || state.paused ? regramString(state.failed ? "AuthorMessages.LoadFailed" : "AuthorMessages.Paused") : ""
+            page.section(id: "messages", header: String(format: regramString("AuthorMessages.Loaded"), state.rows.count), footer: statusFooter) { rows in
+                rows.append(contentsOf: regramSearchMessageRows(state.rows, page: page, context: context, author: state.author?.peer, query: state.query))
+            }
+        }
+        if state.available && (!state.rows.isEmpty || state.loading || (!state.failed && !state.paused)) {
+            let key = state.loading ? "CommonGroups.Cancel" : state.paused ? "CommonGroups.Continue" : state.failed ? "AuthorMessages.Retry" : "CommonGroups.Refresh"
+            let showMore = state.hasMore && !state.loading && !state.paused && !state.failed && !state.rows.isEmpty
+            let allLoadedFooter = !showMore && !state.hasMore && !state.loading && !state.rows.isEmpty ? regramString("CommonGroups.AllLoaded") : ""
+            page.section(id: "controls", footer: allLoadedFooter) { rows in
+                rows.append(page.actionRow(id: "authorMessages.primary", title: regramString(key), loading: state.loading && !state.rows.isEmpty, action: search.primaryAction))
+                if showMore {
+                    rows.append(page.actionRow(id: "authorMessages.more", title: regramString("CommonGroups.LoadMore"), action: search.loadMore))
+                }
+            }
+        }
+        return (page, page.buildState(showSearch: true, searchPlaceholder: regramString("Settings.Search.Placeholder"), focusItem: focusSetting))
     }
-    regramRestoreSearchQuery(controller, identifier: authorMessagesSearchId, query: { search.currentQuery })
-    controller.onDeinit = { search.dispose() }
-    regramFocusSettings(controller, page: "authorMessages", item: focusSetting)
-    return controller
+    return host.makeController(
+        context: context,
+        title: regramString("AuthorMessages.PageTitle"),
+        identifier: "regram.authorMessages",
+        state: signal,
+        onAppear: { search.resume() },
+        onDisappear: { search.pause() },
+        onSearch: { search.updateQuery($0) },
+        onDeinit: { search.dispose() }
+    )
 }

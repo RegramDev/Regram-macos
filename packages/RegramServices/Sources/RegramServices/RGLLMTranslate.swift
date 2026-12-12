@@ -90,7 +90,17 @@ private func rgLLMURL(baseURLString: String, endpoint: String, defaultBaseURL: S
         break
     }
 
-    var endpointPath = endpoint.isEmpty ? defaultEndpoint : endpoint
+    let rawEndpoint = endpoint.isEmpty ? defaultEndpoint : endpoint
+    var endpointQueryItems: [URLQueryItem]?
+    var endpointPath = rawEndpoint
+    if let parsedEndpoint = URLComponents(string: rawEndpoint) {
+        endpointPath = parsedEndpoint.path
+        if let items = parsedEndpoint.queryItems, !items.isEmpty {
+            endpointQueryItems = items
+        }
+    } else if let queryStart = rawEndpoint.firstIndex(of: "?") {
+        endpointPath = String(rawEndpoint[..<queryStart])
+    }
     if !endpointPath.hasPrefix("/") {
         endpointPath = "/\(endpointPath)"
     }
@@ -100,10 +110,16 @@ private func rgLLMURL(baseURLString: String, endpoint: String, defaultBaseURL: S
         count <= baseSegments.count && count <= endpointSegments.count && baseSegments.suffix(count).elementsEqual(endpointSegments.prefix(count))
     } ?? 0
     if overlap > 0 {
-        endpointPath = "/" + endpointSegments.dropFirst(overlap).joined(separator: "/")
+        let remaining = endpointSegments.dropFirst(overlap)
+        endpointPath = remaining.isEmpty ? "" : "/" + remaining.joined(separator: "/")
     }
 
-    components.percentEncodedPath = basePath + endpointPath
+    components.path = basePath + endpointPath
+    if let endpointQueryItems {
+        var existing = components.queryItems ?? []
+        existing.append(contentsOf: endpointQueryItems)
+        components.queryItems = existing
+    }
     components.fragment = nil
     return components.url
 }
@@ -183,7 +199,14 @@ private final class RGTranslationRequestLimiter {
 private let rgLLMRequestLimiter = RGTranslationRequestLimiter(limit: 3)
 
 
-private let rgLLMSession: URLSession = URLSession(configuration: .ephemeral)
+private final class RGLLMRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+private let rgLLMRedirectDelegate = RGLLMRedirectDelegate()
+private let rgLLMSession: URLSession = URLSession(configuration: .ephemeral, delegate: rgLLMRedirectDelegate, delegateQueue: nil)
 
 private func rgLLMRedacted(_ value: String, apiKey: String) -> String {
     var result = value

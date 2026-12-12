@@ -60,6 +60,15 @@ public func regramQuickTranslationLanguage(_ message: Message, settings: RegramA
     RegramTranslationPresentation(settings: settings).quickLanguage(message)
 }
 
+public func regramPanguInstantPage(_ page: InstantPage) -> InstantPage {
+    guard let blocks = try? page.blocks.map({ block in
+        try regramMapInstantPageBlock(block, depth: 0) { RGFeaturePangu.transform($0) }
+    }) else {
+        return page
+    }
+    return InstantPage(blocks: blocks, media: page.media, isComplete: page.isComplete, rtl: page.rtl, url: page.url, views: page.views)
+}
+
 private enum RegramTranslationPlanError: Error {
     case invalid
 }

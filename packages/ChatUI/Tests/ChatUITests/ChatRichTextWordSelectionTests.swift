@@ -3,7 +3,7 @@ import CoreText
 import XCTest
 import Postbox
 import TelegramCore
-import InstantPageUI
+import InstantPageRendering
 import InAppSettings
 @testable import ChatUI
 

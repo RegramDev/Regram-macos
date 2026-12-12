@@ -1,15 +1,15 @@
-import Cocoa
-import WebKit
-import TGUIKit
-import SwiftSignalKit
-import TelegramCore
-import TelegramContext
-import TelegramTheme
-import Localization
-import InputDataUI
 import AlertsUI
+import Cocoa
+import InputDataUI
+import Localization
 import RegramCore
 import RegramServices
+import SwiftSignalKit
+import TGUIKit
+import TelegramContext
+import TelegramCore
+import TelegramTheme
+import WebKit
 
 private final class RegramWebpageTranslation {
     private weak var webView: WKWebView?
@@ -105,15 +105,15 @@ private final class RegramWebpageTranslation {
             var fallback = settings
             fallback["translationBackend"] = .string("google")
             signal = context.engine.messages.translate(texts: batch.map { ($0, []) }, toLang: target)
-            |> mapError { _ in TranslateFetchError.network }
-            |> map { $0.map { $0.0 } }
-            |> `catch` { _ -> Signal<[String], TranslateFetchError> in .single([]) }
-            |> mapToSignal { values -> Signal<[String], TranslateFetchError> in
-                if values.count == batch.count, values.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-                    return .single(values)
+                |> mapError { _ in TranslateFetchError.network }
+                |> map { $0.map { $0.0 } }
+                |> `catch` { _ -> Signal<[String], TranslateFetchError> in .single([]) }
+                |> mapToSignal { values -> Signal<[String], TranslateFetchError> in
+                    if values.count == batch.count, values.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                        return .single(values)
+                    }
+                    return externalBatch(fallback)
                 }
-                return externalBatch(fallback)
-            }
         } else {
             signal = externalBatch(settings)
         }
@@ -210,23 +210,41 @@ public func RegramWebTranslationController(context: any AccountContextProtocol, 
     return RegramWebTranslationBrowserController(context: context, url: url)
 }
 
-public func RegramWebTranslationURLController(context: any AccountContextProtocol) -> InputDataController {
-    let identifier = InputDataIdentifier("web_translation_url")
-    let current = Atomic(value: "")
-    let signal = appearanceSignal |> map { _ -> InputDataSignalValue in
-        let rows: [InputDataEntry] = [
-            .sectionId(0, type: .normal),
-            .input(sectionId: 1, index: 0, value: .string(current.with { $0 }), error: nil, identifier: identifier, mode: .plain, data: .init(viewType: .singleItem), placeholder: .init("URL"), inputPlaceholder: "https://", filter: { $0 }, limit: 4096),
-            .desc(sectionId: 1, index: 1, text: .plain(regramString("webTranslation.notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem))
-        ]
-        return InputDataSignalValue(entries: rows)
+private struct WebTranslationURLState: Equatable {
+    var urlText = ""
+    var shakeRevision = 0
+}
+
+public func RegramWebTranslationURLController(context: any AccountContextProtocol) -> ViewController {
+    let stateBox = Atomic(value: WebTranslationURLState())
+    let promise = ValuePromise(WebTranslationURLState(), ignoreRepeated: true)
+    func update(_ transform: (inout WebTranslationURLState) -> Void) {
+        promise.set(stateBox.modify { current in var copy = current; transform(&copy); return copy })
     }
-    return RegramFormController(dataSignal: signal, title: regramString("webTranslation.action"), validateData: { data in
-        guard let text = data[identifier]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), let url = URL(string: text), let controller = RegramWebTranslationController(context: context, url: url) else { return .fail(.fields([identifier: .shake])) }
+    func openURL() {
+        let text = stateBox.with { $0.urlText }.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: text), let controller = RegramWebTranslationController(context: context, url: url) else {
+            update { $0.shakeRevision += 1 }
+            return
+        }
         context.bindings.rootNavigation().push(controller)
-        return .fail(.none)
-    }, updateDatas: { data in
-        if let value = data[identifier]?.stringValue { _ = current.swap(value) }
-        return .fail(.none)
-    }, removeAfterDisappear: false, hasDone: true, identifier: "regram.webTranslation", doneString: { regramString("webTranslation.open") })
+    }
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(promise.get(), appearanceSignal) |> map { state, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
+        page.section(id: "url", footer: regramString("webTranslation.notice")) { rows in
+            rows.append(page.inputRow(id: "web_translation_url", text: state.urlText, label: "URL", placeholder: "https://", limit: 4096, onChange: { value in
+                update { $0.urlText = value }
+            }, onSubmit: openURL))
+        }
+        let doneBar = RegramLoomDoneBar(title: regramString("webTranslation.open"), enabled: true, loading: false, hidden: false)
+        return (page, page.buildState(doneBar: doneBar, shakeId: "web_translation_url", shakeRevision: state.shakeRevision))
+    }
+    return host.makeController(
+        context: context,
+        title: regramString("webTranslation.action"),
+        identifier: "regram.webTranslation",
+        state: signal,
+        onDone: openURL
+    )
 }

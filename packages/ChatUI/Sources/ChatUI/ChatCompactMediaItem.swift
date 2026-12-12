@@ -84,6 +84,7 @@ class ChatCompactMediaItem: HostedRowItem, ChatCompactMediaHostedRow, ChatCompac
 
     var context: any AccountContextProtocol { chatInteraction.interactionContext }
     var message: Message? { parent }
+    var regramTranslatableMessage: Message? { captionMessage ?? parent }
     var firstMessage: Message? { parent }
     var lastMessage: Message? { messages.last }
     var renderType: ChatItemRenderType { entry.renderType }
@@ -311,7 +312,7 @@ class ChatCompactMediaItem: HostedRowItem, ChatCompactMediaHostedRow, ChatCompac
         paidBadge = paid.flatMap { Self.isPreview($0) ? nil : ChatPaidMedia.badgeLayout(parent, media: $0) }
         let incoming = parent.isIncoming(context.account, bubbled)
         let alignedLeft = ChatCompactChrome.isLeftAligned(isIncoming: incoming, isBubbled: bubbled, accountId: context.peerId.toInt64())
-        let canQuickTranslate = regramQuickTranslationIsAvailable(message: parent, isIncoming: incoming, interaction: interaction)
+        let canQuickTranslate = regramQuickTranslationIsAvailable(message: captionMessage ?? parent, isIncoming: incoming, interaction: interaction)
         let visibilityTitle = ChatCompactVisibilityBadge.title(parent, incoming: incoming)
         self.visibilityTitle = visibilityTitle
         let delivery = ChatCompactChrome.Delivery.state(messages, updating: entry.additionalData.updatingMedia != nil)
@@ -319,7 +320,7 @@ class ChatCompactMediaItem: HostedRowItem, ChatCompactMediaHostedRow, ChatCompac
         self.isFailed = delivery.failed
         var list = bubbled ? nil : ChatCompactChrome.List(parent, itemType: type, interaction: interaction, presentation: presentation,
                                                          incoming: incoming, read: read, storyAvatar: entry.additionalData.authorStoryStats != nil, delivery: delivery,
-                                                         group: messages)
+                                                         group: messages, quickTranslate: canQuickTranslate)
         guard bubbled || list?.attach(parent, entry: first, interaction: interaction, presentation: presentation) == true else { return nil }
         listChrome = list
         guard let comments = ChatCompactChrome.media(parent, entry: first, interaction: interaction, presentation: presentation,
@@ -686,7 +687,7 @@ class ChatCompactMediaItem: HostedRowItem, ChatCompactMediaHostedRow, ChatCompac
     }
 
     var widgetCorners: ImageCorners {
-        let bubble = hasBubble ? messageBubbleCorners(incoming: isIncoming, neighbors: neighbors, inset: ChatCompactMediaGeometry.cornerInset) : nil
+        let bubble = hasBubble ? messageBubbleCorners(incoming: isLeftAligned, neighbors: neighbors, inset: ChatCompactMediaGeometry.cornerInset) : nil
         return .chatMedia(mediaPosition(nil), bubble: bubble, inner: .cornerRadius)
     }
 

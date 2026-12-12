@@ -78,9 +78,9 @@ final class ChatCompactWidgetContent {
             ChatNavigationHooks.shared.openWidgetWallet(context, message, call, complete)
         }
         state.widgetCopyHandler = { [weak context, weak interaction] text in
-            guard !message.isCopyProtected(cachedData: interaction?.presentation.cachedData) else { return }
+            guard let context, regramCanCopyMessageText(message, accountId: context.peerId.toInt64(), cachedData: interaction?.presentation.cachedData) else { return }
             copyToClipboard(text)
-            if let context { showModalText(for: context.window, text: text) }
+            showModalText(for: context.window, text: text)
         }
         state.widgetActionHandler = { [weak item] _, action in item?.performWidgetAction(action) }
         HTMLWidgetPublicData.shared.attach(state: state, widget: widget, account: context.account, messages: context.engine.messages, messageId: message.id)
@@ -204,7 +204,7 @@ final class ChatDrawnWidgetControl: LoomNativeControl {
     }
 
     private func apply(_ item: ChatCompactWidgetMediaItem, size: CGSize) {
-        content.copyProtected = item.parent.isCopyProtected(cachedData: item.chatInteraction.presentation.cachedData)
+        content.copyProtected = !regramCanSaveMessage(item.parent, accountId: item.context.peerId.toInt64(), cachedData: item.chatInteraction.presentation.cachedData)
         guard self.item !== item || content.frame.size != size else { return }
         if self.item !== item {
             self.item = item

@@ -4,6 +4,7 @@ import PackageDescription
 
 let deps: [(String, String)] = [
     ("SharedCore", "../SharedCore"),
+    ("ChatHistoryModel", "../ChatHistoryModel"),
     ("InputDataUI", "../InputDataUI"),
     ("FilePanelHooks", "../FilePanelHooks"),
     ("TelegramContext", "../TelegramContext"),

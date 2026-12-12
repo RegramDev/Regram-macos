@@ -22,7 +22,7 @@ public func regramLLMTranslationContext(transaction: Transaction, peerId: PeerId
     }
     let filter = RegramFilterSnapshot(settings: settings)
     let candidates = earlier.sorted { $0.index < $1.index }.filter { message in
-        regramSupportsSelectedTranslationProvider(message) && !message.media.contains { $0 is TelegramMediaAction } && !message.attributes.contains { $0 is RGRevokedMessageAttribute } && !filter.shouldHide(text: regramMessageText(message), peerId: message.id.peerId.toInt64(), authorId: message.author?.id.toInt64(), incoming: !message.flags.intersection(.IsIncomingMask).isEmpty)
+        regramSupportsSelectedTranslationProvider(message) && !message.media.contains { $0 is TelegramMediaAction } && !message.attributes.contains { $0 is RGRevokedMessageAttribute } && !filter.shouldHide(text: regramMessageText(message), peerId: message.id.peerId.toInt64(), authorId: message.author?.id.toInt64(), forwardedAuthorIds: regramForwardedPeerIds(message).map { $0.toInt64() }, incoming: message.flags.contains(.Incoming))
     }.map { message in
         RegramLLMContextMessage(peerId: message.id.peerId.toInt64(), topicId: message.threadId, text: regramMessageText(message), isSecret: message.containsSecretMedia, isCopyProtected: message.isCopyProtected(), isOneTime: message.attributes.contains { $0 is AutoclearTimeoutMessageAttribute || $0 is AutoremoveTimeoutMessageAttribute })
     }

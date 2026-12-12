@@ -99,7 +99,7 @@ final class GalleryThumbsLoomLibrary {
             return .record([
                 "id": .string(key),
                 "hasImage": .bool(imageKeys.contains(key)),
-                "protected": .bool(!item.entry.regramCanExport(accountId: item.context.peerId.toInt64())),
+                "protected": .bool(!item.entry.regramCanExport(accountId: item.context.peerId.toInt64(), cachedData: item.cachedPeerData)),
             ])
         }
         images.update(newImages)

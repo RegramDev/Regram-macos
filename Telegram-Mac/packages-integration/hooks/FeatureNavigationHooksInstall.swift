@@ -98,7 +98,7 @@ func installFeatureNavigationHooks() {
     var regramHooks = RegramUIHooks()
     #if !APP_STORE
     if Bundle.main.object(forInfoDictionaryKey: "RegramUpdatesDisabled") as? Bool != true {
-        regramHooks.makeUpdateController = { RegramAppUpdateViewController() }
+        regramHooks.makeUpdateController = { context in RegramAppUpdateViewController(account: context) }
     }
     #endif
     regramHooks.restartApplication = { restartRegramApplication() }

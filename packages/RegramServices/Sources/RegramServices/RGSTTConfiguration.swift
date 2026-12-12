@@ -63,15 +63,35 @@ public struct RGSTTConfiguration: Equatable {
                 while basePath.hasSuffix("/") {
                     basePath.removeLast()
                 }
-                var endpointPath = self.endpoint.isEmpty ? Self.defaultEndpoint : self.endpoint
+                let rawEndpoint = self.endpoint.isEmpty ? Self.defaultEndpoint : self.endpoint
+                var endpointQueryItems: [URLQueryItem]?
+                var endpointPath = rawEndpoint
+                if let parsedEndpoint = URLComponents(string: rawEndpoint) {
+                    endpointPath = parsedEndpoint.path
+                    if let items = parsedEndpoint.queryItems, !items.isEmpty {
+                        endpointQueryItems = items
+                    }
+                } else if let queryStart = rawEndpoint.firstIndex(of: "?") {
+                    endpointPath = String(rawEndpoint[..<queryStart])
+                }
                 if !endpointPath.hasPrefix("/") {
                     endpointPath = "/\(endpointPath)"
                 }
-                if basePath.hasSuffix("/v1"), endpointPath.hasPrefix("/v1/") {
-                    endpointPath = String(endpointPath.dropFirst(3))
+                let baseSegments = basePath.split(separator: "/")
+                let endpointSegments = endpointPath.split(separator: "/")
+                let overlap = (1...max(1, min(baseSegments.count, endpointSegments.count))).reversed().first { count in
+                    count <= baseSegments.count && count <= endpointSegments.count && baseSegments.suffix(count).elementsEqual(endpointSegments.prefix(count))
+                } ?? 0
+                if overlap > 0 {
+                    let remaining = endpointSegments.dropFirst(overlap)
+                    endpointPath = remaining.isEmpty ? "" : "/" + remaining.joined(separator: "/")
                 }
                 value.path = basePath + endpointPath
-                value.query = nil
+                if let endpointQueryItems {
+                    var existing = value.queryItems ?? []
+                    existing.append(contentsOf: endpointQueryItems)
+                    value.queryItems = existing
+                }
                 value.fragment = nil
                 components = value
             }

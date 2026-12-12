@@ -155,8 +155,9 @@ enum ChatCompactCaption {
         let text = replacement?.text ?? message.text
         let entities = replacement?.entities ?? message.textEntitiesAttribute?.entities ?? []
         let mediaDuration = video.flatMap { $0.isVideo && !$0.isAnimated ? $0.duration : nil }
+        let accountId = interaction.interactionContext.peerId.toInt64()
         guard !entities.isEmpty || mediaDuration != nil else {
-            return .initialize(string: text, color: presentation.chat.textColor(incoming, bubbled), font: .normal(presentation.fontSize))
+            return regramReceivingText(.initialize(string: text, color: presentation.chat.textColor(incoming, bubbled), font: .normal(presentation.fontSize)), accountId: accountId)
         }
         let context = interaction.interactionContext
         let chat = presentation.chat
@@ -176,7 +177,7 @@ enum ChatCompactCaption {
             InlineStickerItem.apply(to: caption, associatedMedia: message.associatedMedia)
         }
         caption.removeWhitespaceFromQuoteAttribute()
-        return caption
+        return regramReceivingText(caption, accountId: accountId)
     }
 
     static func decorations(_ caption: NSAttributedString?, presentation: TelegramPresentationTheme, incoming: Bool, bubbled: Bool,

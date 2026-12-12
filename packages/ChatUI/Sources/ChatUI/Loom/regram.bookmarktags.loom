@@ -1,0 +1,33 @@
+meta done = "Navigation.Done"
+meta backKeyPassThrough = true
+meta swipeBackUsesDistanceThreshold = true
+
+import regramChatForms
+import ui
+
+state seed = ["initialTags": "", "placeholder": ""] from regramChatForms.bookmarkTags()
+state tags = ""
+state seeded = false
+
+on change(slot) {
+    if slot == "seed" && !seeded {
+        seeded = true
+        tags = seed.initialTags
+    }
+}
+
+on submit(id) {
+    emit("done")
+}
+
+on done() {
+    regramChatForms.saveBookmarkTags(tags)
+    ui.done()
+}
+
+SettingsScreen {
+    SectionGap()
+    Card {
+        InputRow(text: $tags, id: "tags", placeholder: seed.placeholder, limit: 1024)
+    }
+}

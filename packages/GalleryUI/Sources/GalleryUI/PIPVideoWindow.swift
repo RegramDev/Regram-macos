@@ -90,6 +90,7 @@ fileprivate class ModernPictureInPictureVideoWindow: NSPanel {
     fileprivate var eventLocalMonitor: Any?
     fileprivate var eventGlobalMonitor: Any?
     private var hideAnimated: Bool = true
+    private var returningToGallery: Bool = false
     private let lookAtMessageDisposable = MetaDisposable()
     public init(_ control: PictureInPictureControl, item: MGalleryItem, viewer: GalleryViewer, origin:NSPoint, delegate:InteractionContentViewProtocol? = nil, contentInteractions:(any GalleryContentInteractions)? = nil, type: GalleryAppearType) {
         self.viewer = viewer
@@ -240,9 +241,13 @@ fileprivate class ModernPictureInPictureVideoWindow: NSPanel {
             control.pause()
             control.didExit()
         }
+        if !returningToGallery {
+            (item as? MGalleryVideoItem)?.resumeGlobalAudioIfNeeded()
+        }
     }
 
     public func openGallery() {
+        returningToGallery = true
         setFrame(restoreRect, display: true, animate: true)
         hideAnimated = false
         hide()

@@ -48,8 +48,21 @@ public enum RGOpenAITranscriptionProvider {
             throw RGTranscriptionError.invalidAudio
         }
         let output = try FileHandle(forWritingTo: bodyURL)
-        defer { try? output.close() }
-        func write(_ value: String) throws { try output.write(contentsOf: Data(value.utf8)) }
+        defer {
+            if #available(macOS 10.15, *) {
+                try? output.close()
+            } else {
+                output.closeFile()
+            }
+        }
+        func writeData(_ data: Data) throws {
+            if #available(macOS 10.15.4, *) {
+                try output.write(contentsOf: data)
+            } else {
+                output.write(data)
+            }
+        }
+        func write(_ value: String) throws { try writeData(Data(value.utf8)) }
         func field(_ name: String, _ value: String) throws {
             try write("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n")
         }
@@ -61,9 +74,23 @@ public enum RGOpenAITranscriptionProvider {
         if !configuration.prompt.isEmpty { try field("prompt", configuration.prompt) }
         try write("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n")
         let input = try FileHandle(forReadingFrom: audioURL)
-        defer { try? input.close() }
-        while let data = try input.read(upToCount: 64 * 1024), !data.isEmpty {
-            try output.write(contentsOf: data)
+        defer {
+            if #available(macOS 10.15, *) {
+                try? input.close()
+            } else {
+                input.closeFile()
+            }
+        }
+        while true {
+            let chunk: Data?
+            if #available(macOS 10.15.4, *) {
+                chunk = try input.read(upToCount: 64 * 1024)
+            } else {
+                let data = input.readData(ofLength: 64 * 1024)
+                chunk = data.isEmpty ? nil : data
+            }
+            guard let data = chunk, !data.isEmpty else { break }
+            try writeData(data)
         }
         try write("\r\n--\(boundary)--\r\n")
     }
@@ -119,7 +146,11 @@ public enum RGOpenAITranscriptionProvider {
                         }
                         guard !cancelled.with({ $0 }) else { return }
                         if let error = error as NSError? {
-                            subscriber.putError(error.code == NSURLErrorTimedOut ? .timeout : .network(error.localizedDescription))
+                            var description = error.localizedDescription
+                            if !configuration.apiKey.isEmpty {
+                                description = description.replacingOccurrences(of: configuration.apiKey, with: "[REDACTED]")
+                            }
+                            subscriber.putError(error.code == NSURLErrorTimedOut ? .timeout : .network(description))
                             return
                         }
                         guard let data, let response = response as? HTTPURLResponse else {

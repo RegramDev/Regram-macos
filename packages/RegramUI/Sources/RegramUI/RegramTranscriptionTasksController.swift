@@ -1,42 +1,60 @@
 import Cocoa
-import TGUIKit
+import InputDataUI
+import Postbox
+import RegramServices
 import SwiftSignalKit
+import TGUIKit
 import TelegramContext
 import TelegramTheme
-import Postbox
-import InputDataUI
-import RegramServices
 
-public func RegramTranscriptionTasksController(context: any AccountContextProtocol, focusSetting: String? = nil) -> InputDataController {
+public func RegramTranscriptionTasksController(context: any AccountContextProtocol, focusSetting: String? = nil) -> ViewController {
     let accountId = context.peerId.toInt64()
     let tasks = RegramTranscriptionTasks.shared
-    let signal = combineLatest(tasks.signal(accountId: accountId), appearanceSignal) |> map { values, _ -> InputDataSignalValue in
-        var rows: [InputDataEntry] = [
-            .sectionId(0, type: .normal),
-            .desc(sectionId: 1, index: 0, text: .plain(regramString("transcription.tasksNotice")), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem))
-        ]
-        if values.isEmpty {
-            rows.append(.desc(sectionId: 1, index: 1, text: .plain(regramString("transcription.tasksEmpty")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-        }
-        for (index, value) in values.enumerated() {
-            let id = value.key.messageId
-            var actions = [ContextMenuItem(regramString("transcription.openMessage"), handler: {
-                RegramUIHooks.shared.openMessage(context, MessageId(peerId: PeerId(id.peerId), namespace: id.namespace, id: id.id), value.threadId)
-            })]
-            if value.state == .running {
-                actions.append(ContextMenuItem(regramString("cancel"), handler: { tasks.cancel(value.key) }))
-            } else {
-                actions.append(ContextMenuItem(regramString("transcription.retry"), handler: { tasks.retry(value.key) }))
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(tasks.signal(accountId: accountId), appearanceSignal) |> map { values, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
+        page.section(id: "tasks", header: regramString("transcription.tasksNotice"), footer: values.isEmpty ? regramString("transcription.tasksEmpty") : "") { rows in
+            for value in values {
+                let id = value.key.messageId
+                let rowId = "transcription_task_\(id.peerId)_\(id.namespace)_\(id.id)"
+                let openAction: () -> Void = {
+                    RegramUIHooks.shared.openMessage(context, MessageId(peerId: PeerId(id.peerId), namespace: id.namespace, id: id.id), value.threadId)
+                }
+                let secondaryTitle = regramString(value.state == .running ? "cancel" : "transcription.retry")
+                let secondaryAction: () -> Void = value.state == .running ? { tasks.cancel(value.key) } : { tasks.retry(value.key) }
+                let options: [(value: String, title: String)] = [
+                    ("open", regramString("transcription.openMessage")),
+                    ("secondary", secondaryTitle)
+                ]
+                rows.append(page.selectorRow(
+                    id: rowId,
+                    title: regramString("transcription.message") + " #\(id.id)",
+                    current: "",
+                    options: options,
+                    displayValue: regramString("transcription.state." + value.state.rawValue),
+                    onSelect: { picked in
+                        if picked == "open" { openAction() }
+                        else if picked == "secondary" { secondaryAction() }
+                    }
+                ))
+                if let error = value.error, !error.isEmpty {
+                    rows.append(page.valueRow(id: rowId + "_err", title: error, color: "red"))
+                }
             }
-            rows.append(.general(sectionId: 1, index: Int32(index + 2), value: .none, error: nil, identifier: InputDataIdentifier("transcription_task_\(id.peerId)_\(id.namespace)_\(id.id)"), data: .init(name: regramString("transcription.message") + " #\(id.id)", color: theme.colors.text, type: .contextSelector(regramString("transcription.state." + value.state.rawValue), actions), viewType: values.count == 1 ? .singleItem : index == 0 ? .firstItem : index == values.count - 1 ? .lastItem : .innerItem, description: value.error)))
         }
         if values.contains(where: { $0.state != .running && $0.state != .interrupted }) {
-            rows.append(.sectionId(1, type: .normal))
-            rows.append(.general(sectionId: 2, index: Int32(values.count + 2), value: .none, error: nil, identifier: InputDataIdentifier("transcription_tasks_clear"), data: .init(name: regramString("transcription.clearFinished"), color: theme.colors.accent, type: .none, viewType: .singleItem, action: { tasks.clearFinished(accountId: accountId) })))
+            page.section(id: "clear") { rows in
+                rows.append(page.actionRow(id: "transcription_tasks_clear", title: regramString("transcription.clearFinished"), action: {
+                    tasks.clearFinished(accountId: accountId)
+                }))
+            }
         }
-        return InputDataSignalValue(entries: rows)
+        return (page, page.buildState(focusItem: focusSetting))
     }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("transcription.tasks"), removeAfterDisappear: false, hasDone: false, identifier: "regram.transcriptionTasks")
-    regramFocusSettings(controller, page: "transcriptionTasks", item: focusSetting)
-    return controller
+    return host.makeController(
+        context: context,
+        title: regramString("transcription.tasks"),
+        identifier: "regram.transcriptionTasks",
+        state: signal
+    )
 }

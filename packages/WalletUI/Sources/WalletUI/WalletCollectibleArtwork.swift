@@ -85,11 +85,11 @@ final class WalletCollectibleArtworks {
     }
 
     @available(macOS 10.15, *)
-    func artwork(_ collectible: WalletContext.Collectible, context: any AccountContextProtocol, modelFile: Data? = nil) -> Signal<WalletCollectibleArtwork, NoError> {
+    func artwork(_ collectible: WalletContext.Collectible, context: any AccountContextProtocol, modelFile: Data? = nil, patternFile: Data? = nil) -> Signal<WalletCollectibleArtwork, NoError> {
         assert(Thread.isMainThread)
         let address = collectible.address
         let promise = self.promise(address)
-        load(collectible, context: context, modelFile: modelFile)
+        load(collectible, context: context, modelFile: modelFile, patternFile: patternFile)
         return Signal { [weak self] subscriber in
             Queue.mainQueue().async {
                 self?.retention.subscribe(address)
@@ -110,9 +110,9 @@ final class WalletCollectibleArtworks {
     }
 
     @available(macOS 10.15, *)
-    func preload(_ collectible: WalletContext.Collectible, context: any AccountContextProtocol, modelFile: Data?) {
+    func preload(_ collectible: WalletContext.Collectible, context: any AccountContextProtocol, modelFile: Data?, patternFile: Data? = nil) {
         assert(Thread.isMainThread)
-        load(collectible, context: context, modelFile: modelFile)
+        load(collectible, context: context, modelFile: modelFile, patternFile: patternFile)
     }
 
     private func sweep() {
@@ -191,7 +191,7 @@ final class WalletCollectibleArtworks {
     }
 
     @available(macOS 10.15, *)
-    private func load(_ collectible: WalletContext.Collectible, context: any AccountContextProtocol, modelFile: Data?) {
+    private func load(_ collectible: WalletContext.Collectible, context: any AccountContextProtocol, modelFile: Data?, patternFile: Data? = nil) {
         let address = collectible.address
         guard collectible.kind == .gift else {
             return
@@ -203,6 +203,9 @@ final class WalletCollectibleArtworks {
             loadModel(file, address: address, postbox: postbox)
         } else if current(address).art == nil, let file = current(address).modelFile.flatMap(walletDecodedMediaFile) {
             loadModel(file, address: address, postbox: postbox)
+        }
+        if let patternFile, current(address).pattern == nil, let file = walletDecodedMediaFile(patternFile) {
+            loadPattern(file, address: address, postbox: postbox)
         }
         guard !requested.contains(address) else {
             if let gift = current(address).gift {

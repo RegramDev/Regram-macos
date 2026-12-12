@@ -7,7 +7,7 @@ public struct RegramContextMenuConfiguration {
         .copy, .translate, .saveMedia, .messageReplies, .edit, .editHistory,
         .bookmark, .unvotePoll, .addTodoTask, .unpin, .pin, .stopPoll,
         .copyLink, .saveGif, .viewStickerPack, .saveToCloud, .forward,
-        .forwardNoQuote, .report, .viewStats, .factCheck, .select, .selectFromUser, .delete, .json, .addFilter
+        .forwardNoQuote, .restrict, .report, .viewStats, .factCheck, .select, .selectFromUser, .delete, .json, .addFilter
     ]
 
     public let order: [RGContextMenuItemId]

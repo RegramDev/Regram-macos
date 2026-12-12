@@ -214,7 +214,9 @@ public final class RegramFontStore {
         lock.lock()
         do {
             let directory = root.appendingPathComponent("Cloud", isDirectory: true)
-            for url in registered.filter({ $0.path.hasPrefix(directory.path + "/") }) { unregister(url) }
+            let prefix = directory.path + "/"
+            for url in registered.filter({ $0.path.hasPrefix(prefix) }) { unregister(url) }
+            descriptors = descriptors.filter { !$0.key.path.hasPrefix(prefix) }
             if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
             version &+= 1
             lock.unlock()
@@ -311,7 +313,9 @@ extension RegramFontStore {
                         let destination = directory.appendingPathComponent(prefix, isDirectory: true)
                         let backup = directory.appendingPathComponent(".\(UUID().uuidString)", isDirectory: true)
                         let existed = FileManager.default.fileExists(atPath: destination.path)
-                        for url in self.registered.filter({ $0.path.hasPrefix(destination.path + "/") }) { self.unregister(url) }
+                        let destPrefix = destination.path + "/"
+                        for url in self.registered.filter({ $0.path.hasPrefix(destPrefix) }) { self.unregister(url) }
+                        self.descriptors = self.descriptors.filter { !$0.key.path.hasPrefix(destPrefix) }
                         if existed { try FileManager.default.moveItem(at: destination, to: backup) }
                         do { try FileManager.default.moveItem(at: stage, to: destination) }
                         catch {

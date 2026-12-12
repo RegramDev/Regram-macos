@@ -173,43 +173,56 @@ private func expandRichMediaEntries(_ entries: [ChatHistoryEntry]) -> [ChatHisto
     return result
 }
 
-fileprivate func itemFor(entry: ChatHistoryEntry, context: any AccountContextProtocol, pagerSize: NSSize) -> MGalleryItem {
+fileprivate func itemFor(entry: ChatHistoryEntry, context: any AccountContextProtocol, pagerSize: NSSize, cachedPeerData: CachedPeerData? = nil) -> MGalleryItem {
+    let item: MGalleryItem
     switch entry {
     case let .MessageEntry(message, _, _, _, _, _, _):
         if let media = mediaForMessage(message: message, postbox: context.account.postbox) {
             if let _ = media as? TelegramMediaImage {
-                return MGalleryPhotoItem(context, .message(entry), pagerSize)
+                item = MGalleryPhotoItem(context, .message(entry), pagerSize)
             } else if let file = media as? TelegramMediaFile {
                 if (file.isVideo && !file.isAnimated) {
-                    return MGalleryVideoItem(context, .message(entry), pagerSize)
+                    item = MGalleryVideoItem(context, .message(entry), pagerSize, cachedPeerData: cachedPeerData)
                 } else {
                     if file.mimeType.hasPrefix("image/") {
-                        return MGalleryPhotoItem(context, .message(entry), pagerSize)
+                        item = MGalleryPhotoItem(context, .message(entry), pagerSize)
                     } else if file.isVideo && file.isAnimated {
-                        return MGalleryGIFItem(context, .message(entry), pagerSize)
+                        item = MGalleryGIFItem(context, .message(entry), pagerSize)
                     } else if file.isVideoFile {
-                        return MGalleryVideoItem(context, .message(entry), pagerSize)
+                        item = MGalleryVideoItem(context, .message(entry), pagerSize, cachedPeerData: cachedPeerData)
+                    } else {
+                        item = MGalleryItem(context, .message(entry), pagerSize)
                     }
                 }
+            } else {
+                item = MGalleryItem(context, .message(entry), pagerSize)
             }
         } else if !message.media.isEmpty, let webpage = message.media[0] as? TelegramMediaWebpage {
             if case let .Loaded(content) = webpage.content {
                 if let file = content.file {
                     if file.mimeType.hasPrefix("image/") {
-                        return MGalleryPhotoItem(context, .message(entry), pagerSize)
+                        item = MGalleryPhotoItem(context, .message(entry), pagerSize)
                     } else if file.isVideo && file.isAnimated {
-                        return MGalleryGIFItem(context, .message(entry), pagerSize)
+                        item = MGalleryGIFItem(context, .message(entry), pagerSize)
                     } else if file.isVideoFile {
-                        return MGalleryVideoItem(context, .message(entry), pagerSize)
+                        item = MGalleryVideoItem(context, .message(entry), pagerSize, cachedPeerData: cachedPeerData)
+                    } else {
+                        item = MGalleryItem(context, .message(entry), pagerSize)
                     }
+                } else {
+                    item = MGalleryItem(context, .message(entry), pagerSize)
                 }
+            } else {
+                item = MGalleryItem(context, .message(entry), pagerSize)
             }
+        } else {
+            item = MGalleryItem(context, .message(entry), pagerSize)
         }
     default:
-        break
+        item = MGalleryItem(context, .message(entry), pagerSize)
     }
-    
-    return MGalleryItem(context, .message(entry), pagerSize)
+    item.cachedPeerData = cachedPeerData
+    return item
 }
 
 fileprivate struct GalleryHistoryUpdate {
@@ -220,10 +233,10 @@ fileprivate struct GalleryHistoryUpdate {
     var transition: ([ChatHistoryEntry]) -> UpdateTransition<MGalleryItem>
 }
 
-fileprivate func galleryTransition(to: [ChatHistoryEntry], context: any AccountContextProtocol, pagerSize:NSSize) -> ([ChatHistoryEntry]) -> UpdateTransition<MGalleryItem> {
+fileprivate func galleryTransition(to: [ChatHistoryEntry], context: any AccountContextProtocol, pagerSize:NSSize, cachedPeerData: CachedPeerData? = nil) -> ([ChatHistoryEntry]) -> UpdateTransition<MGalleryItem> {
     return { from in
         let (removed, inserted, updated) = proccessEntriesWithoutReverse(from, right: to, { (entry) -> MGalleryItem in
-           return itemFor(entry: entry, context: context, pagerSize: pagerSize)
+           return itemFor(entry: entry, context: context, pagerSize: pagerSize, cachedPeerData: cachedPeerData)
         })
         return UpdateTransition(deleted: removed, inserted: inserted, updated: updated)
     }
@@ -421,7 +434,8 @@ public class GalleryViewer: NSResponder {
             }))
         }
         interactions.canShare = { [weak self] in
-            let isProtected = self?.pager.selectedItem?.entry.message?.isCopyProtected(cachedData: self?.cachedPeerData) ?? false
+            guard let self else { return false }
+            let isProtected = self.pager.selectedItem.map { !$0.entry.regramCanExport(accountId: self.context.peerId.toInt64(), cachedData: self.cachedPeerData) } ?? false
             if isProtected {
                 return false
             } else if let chatMode = chatMode {
@@ -579,6 +593,9 @@ public class GalleryViewer: NSResponder {
                 return
             }
             self.cachedPeerData = data
+            for item in self.pager.items {
+                item.cachedPeerData = data
+            }
             self.controls.update(self.pager.selectedItem, cachedData: data)
             self.updateCaptureExclusion()
         }))
@@ -601,16 +618,25 @@ public class GalleryViewer: NSResponder {
             var inserted: [(Int, MGalleryItem)] = []
             for i in 0 ..< instantMedias.count {
                 let media = instantMedias[i]
+                let created: MGalleryItem?
                 if media.media is TelegramMediaImage {
-                    inserted.append((media.index, MGalleryPhotoItem(context, .instantMedia(media, parent), pagerSize)))
+                    created = MGalleryPhotoItem(context, .instantMedia(media, parent), pagerSize)
                 } else if let file = media.media as? TelegramMediaFile {
                     if file.isVideo && file.isAnimated {
-                        inserted.append((media.index, MGalleryGIFItem(context, .instantMedia(media, parent), pagerSize)))
+                        created = MGalleryGIFItem(context, .instantMedia(media, parent), pagerSize)
                     } else if file.isVideo {
-                        inserted.append((media.index, MGalleryVideoItem(context, .instantMedia(media, parent), pagerSize)))
+                        created = MGalleryVideoItem(context, .instantMedia(media, parent), pagerSize, cachedPeerData: self.cachedPeerData)
+                    } else {
+                        created = nil
                     }
                 } else if media.media is TelegramMediaWebpage {
-                    inserted.append((media.index, MGalleryExternalVideoItem(context, .instantMedia(media, parent), pagerSize)))
+                    created = MGalleryExternalVideoItem(context, .instantMedia(media, parent), pagerSize)
+                } else {
+                    created = nil
+                }
+                if let created {
+                    created.cachedPeerData = self.cachedPeerData
+                    inserted.append((media.index, created))
                 }
             }
             
@@ -645,16 +671,25 @@ public class GalleryViewer: NSResponder {
             var inserted: [(Int, MGalleryItem)] = []
             for i in 0 ..< media.count {
                 let media = media[i]
+                let created: MGalleryItem?
                 if media is TelegramMediaImage {
-                    inserted.append((i, MGalleryPhotoItem(context, .media(media, i, parent), pagerSize)))
+                    created = MGalleryPhotoItem(context, .media(media, i, parent), pagerSize)
                 } else if let file = media as? TelegramMediaFile {
                     if file.isVideo && file.isAnimated {
-                        inserted.append((i, MGalleryGIFItem(context, .media(media, i, parent), pagerSize)))
+                        created = MGalleryGIFItem(context, .media(media, i, parent), pagerSize)
                     } else if file.isVideo || file.isVideoFile {
-                        inserted.append((i, MGalleryVideoItem(context, .media(media, i, parent), pagerSize)))
+                        created = MGalleryVideoItem(context, .media(media, i, parent), pagerSize, cachedPeerData: self.cachedPeerData)
                     } else if file.isGraphicFile {
-                        inserted.append((i, MGalleryPhotoItem(context, .media(media, i, parent), pagerSize)))
+                        created = MGalleryPhotoItem(context, .media(media, i, parent), pagerSize)
+                    } else {
+                        created = nil
                     }
+                } else {
+                    created = nil
+                }
+                if let created {
+                    created.cachedPeerData = self.cachedPeerData
+                    inserted.append((i, created))
                 }
             }
             _ = self.pager.merge(with: UpdateTransition(deleted: [], inserted: inserted, updated: []))
@@ -996,7 +1031,7 @@ public class GalleryViewer: NSResponder {
                 if let first = view.entries.first, let last = view.entries.last {
                     window = (view.earlierId == nil ? MessageIndex.absoluteLowerBound() : first.index, view.laterId == nil ? MessageIndex.absoluteUpperBound() : last.index)
                 }
-                return .single(GalleryHistoryUpdate(entries: entries, bounds: (view.earlierId, view.laterId), anchor: index, window: window, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize)))
+                return .single(GalleryHistoryUpdate(entries: entries, bounds: (view.earlierId, view.laterId), anchor: index, window: window, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: self.cachedPeerData)))
             }
         case .recentDownloaded:
             let recentSignal = recentDownloadItems(postbox: context.account.postbox)
@@ -1013,7 +1048,7 @@ public class GalleryViewer: NSResponder {
                         return true
                     }
                 }
-                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize)))
+                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: self.cachedPeerData)))
             }
         case .secret:
             let viewSignal = context.account.postbox.messageView(index.id)
@@ -1022,7 +1057,7 @@ public class GalleryViewer: NSResponder {
                 if let message = view.message, !(message.anyMedia is TelegramMediaExpiredContent), !regramShouldHideMessage(message, accountId: accountId) {
                     entries.append(.MessageEntry(message, MessageIndex(message), false, .list, .Full(rank: nil, rankType: .none, header: .normal), nil, ChatHistoryEntryData(nil, MessageEntryAdditionalData(), AutoplayMediaPreferences.defaultSettings)))
                 }
-                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize)))
+                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: self.cachedPeerData)))
             }
         case .profile:
             return .complete()
@@ -1041,7 +1076,7 @@ public class GalleryViewer: NSResponder {
                     }
                 }
                 let entries: [ChatHistoryEntry] = expandRichMediaEntries(filtered)
-                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize)))
+                return .single(GalleryHistoryUpdate(entries: entries, transition: galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: self.cachedPeerData)))
             }
         }
     }
@@ -1086,7 +1121,7 @@ public class GalleryViewer: NSResponder {
             }
             _ = rawHistory.swap(entries)
             entries = entries.filter { $0.message.map { !regramShouldHideMessage($0, accountId: context.peerId.toInt64()) } ?? true }
-            transition = galleryTransition(to: entries, context: context, pagerSize: pagerSize)(previous.swap(entries))
+            transition = galleryTransition(to: entries, context: context, pagerSize: pagerSize, cachedPeerData: self.cachedPeerData)(previous.swap(entries))
         } else {
             transition = update.transition(previous.swap(entries))
         }

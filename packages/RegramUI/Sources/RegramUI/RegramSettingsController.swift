@@ -1,32 +1,29 @@
 import Cocoa
-import TGUIKit
-import SwiftSignalKit
-import TelegramCore
-import Postbox
-import TelegramContext
-import TelegramTheme
-import Localization
 import InputDataUI
+import Localization
+import Postbox
 import RegramCore
-import RegramSignals
 import RegramServices
+import RegramSignals
+import SwiftSignalKit
+import TGUIKit
+import TelegramContext
+import TelegramCore
+import TelegramTheme
 
-private struct RegramHomeState: Equatable {
-    var query = ""
-}
-
-private func regramCategoryController(context: any AccountContextProtocol, category: RegramCategory, focus: String?, initialPage: String?) -> InputDataController {
+private func regramCategoryController(context: any AccountContextProtocol, category: RegramCategory, focus: String?, initialPage: String?) -> ViewController {
     switch category {
     case .messages: return RegramMessagesSettingsController(context: context, initialTab: initialPage, focus: focus)
     case .input: return RegramInputSettingsController(context: context, focus: focus)
     case .translation: return RegramTranslationSettingsController(context: context, focusSetting: focus)
     case .appearance: return RegramAppearanceCategoryController(context: context, focusSetting: focus, page: initialPage)
     case .media: return RegramMediaSettingsController(context: context, initialTab: initialPage, focus: focus)
-    case .privacy, .network, .tools, .notifications: return regramComposedSettingsController(context: context, category: category, focus: focus ?? (initialPage == "stories" ? "hideStories" : nil))
+    case .privacy, .network, .tools, .notifications:
+        return regramComposedSettingsController(context: context, category: category, focus: focus ?? (initialPage == "stories" ? "hideStories" : nil))
     }
 }
 
-public func RegramSettingsController(context: any AccountContextProtocol, page: String? = nil) -> InputDataController {
+public func RegramSettingsController(context: any AccountContextProtocol, page: String? = nil) -> ViewController {
     let parts = page?.split(separator: "/", maxSplits: 1).map(String.init) ?? []
     let rawPage = parts.first ?? "home"
     let rawFocus = parts.count > 1 ? parts[1] : nil
@@ -47,15 +44,9 @@ public func RegramSettingsController(context: any AccountContextProtocol, page: 
     switch route {
     case "llm": return RegramServiceController(context: context, purpose: .translation, focusSetting: focus)
     case "stt": return RegramServiceController(context: context, purpose: .transcription, focusSetting: focus)
-    case "inlineBots", "inlineRules":
-        let controller = RegramInlineRulesController(context: context)
-        regramFocusSettings(controller, page: "inlineBots", item: focus)
-        return controller
+    case "inlineBots", "inlineRules": return RegramInlineRulesController(context: context, focusSetting: focus)
     case "contextMenu": return RegramContextMenuController(context: context)
-    case "linkPreview":
-        let controller = RegramLinkPreviewSettingsController(context: context)
-        regramFocusSettings(controller, page: "linkPreview", item: focus)
-        return controller
+    case "linkPreview": return RegramLinkPreviewSettingsController(context: context, focusSetting: focus)
     case "groupProfile": return RegramGroupProfileSettingsController(context: context, focusSetting: focus)
     case "bottomBar", "navigation": return RegramNavigationController(context: context, focusSetting: focus)
     case "networkPolicy": return focus == "test" ? RegramDNSController(context: context) : RegramNetworkPolicyController(context: context, focusSetting: focus)
@@ -71,7 +62,7 @@ public func RegramSettingsController(context: any AccountContextProtocol, page: 
     case "revokedMessages": return RegramRetainedMessagesController(context: context, focusSetting: focus)
     case "chatPreferences": return RegramChatPreferencesController(context: context, focusSetting: focus)
     case "bookmarks": return RegramBookmarksController(context: context)
-    case "updates": return RegramUIHooks.shared.makeUpdateController() ?? regramSettingsHomeController(context: context)
+    case "updates": return RegramUIHooks.shared.makeUpdateController(context) ?? regramSettingsHomeController(context: context)
     case "recent": return RegramRecentChatsController(context: context)
     case "backup": return RegramSettingsBackupController(context: context, focusSetting: focus)
     case "localGifts": return RegramShowroomController(context: context, focusSetting: focus)
@@ -82,41 +73,41 @@ public func RegramSettingsController(context: any AccountContextProtocol, page: 
     }
 }
 
-private func regramSettingsHomeController(context: any AccountContextProtocol) -> InputDataController {
-    let currentQuery = Atomic(value: "")
-    let promise = ValuePromise(RegramHomeState(), ignoreRepeated: true)
-    let signal = combineLatest(promise.get(), appearanceSignal) |> map { state, _ -> InputDataSignalValue in
-        InputDataSignalValue(entries: regramSettingsHomeEntries(query: state.query, language: appCurrentLanguage.primaryLanguage.languageCode, update: { query in
-            _ = currentQuery.swap(query)
-            promise.set(RegramHomeState(query: query))
-        }, open: { destination in
-            if destination == "settings.appearance/appIcon" {
-                RegramUIHooks.shared.openNativeSettings(context, "appIcon")
-            } else {
-                context.bindings.rootNavigation().push(RegramSettingsController(context: context, page: destination))
-            }
-        }))
+private func regramSettingsHomeController(context: any AccountContextProtocol) -> ViewController {
+    RegramHomeLoomController(context: context) { destination in
+        if destination == "settings.appearance/appIcon" {
+            RegramUIHooks.shared.openNativeSettings(context, "appIcon")
+        } else {
+            context.bindings.rootNavigation().push(RegramSettingsController(context: context, page: destination))
+        }
     }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("Settings.Pro.Title"), removeAfterDisappear: false, hasDone: false, identifier: "regram.pro.home")
-    regramRestoreSearchQuery(controller, identifier: InputDataIdentifier("pro.home.search"), autofocusSearch: false, query: { currentQuery.with { $0 } })
-    return controller
 }
 
-private func regramComposedSettingsController(context: any AccountContextProtocol, category: RegramCategory, focus: String?) -> InputDataController {
+private func regramComposedSettingsController(context: any AccountContextProtocol, category: RegramCategory, focus: String?) -> ViewController {
     let accountId = context.peerId.toInt64()
-    let signal = combineLatest(regramPreferenceChanges(accountId: accountId), appearanceSignal) |> map { settings, _ -> InputDataSignalValue in
-        var page = RegramPageBuilder(page: "pro." + category.rawValue)
-        func toggle(_ key: String) { RegramPreferences.shared.update(accountId: accountId) { $0[key] = .bool(!$0[key].bool) } }
-        func push(_ destination: String) { context.bindings.rootNavigation().push(RegramSettingsController(context: context, page: destination)) }
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(regramPreferenceChanges(accountId: accountId), appearanceSignal) |> map { settings, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
+        let prefix = "pro." + category.rawValue + "."
+        func toggle(_ key: String) {
+            RegramPreferences.shared.update(accountId: accountId) { $0[key] = .bool(!$0[key].bool) }
+        }
+        func push(_ destination: String) {
+            context.bindings.rootNavigation().push(RegramSettingsController(context: context, page: destination))
+        }
         switch category {
         case .privacy:
-            page.section("Settings.Section.PrivacyControls")
             let enabledRules = settings.filterRules.filter(\.isEnabled).count
             let filterSummary: String
-            if settings["reSieveEnabled"].bool && enabledRules > 0 { filterSummary = regramString("ReSieve.Title") + " · \(enabledRules)" }
-            else if settings["reSieveEnabled"].bool { filterSummary = regramString("ReSieve.Title") }
-            else if enabledRules > 0 { filterSummary = "\(enabledRules)" }
-            else { filterSummary = regramString("ChatPreferences.Off") }
+            if settings["reSieveEnabled"].bool && enabledRules > 0 {
+                filterSummary = regramString("ReSieve.Title") + " · \(enabledRules)"
+            } else if settings["reSieveEnabled"].bool {
+                filterSummary = regramString("ReSieve.Title")
+            } else if enabledRules > 0 {
+                filterSummary = "\(enabledRules)"
+            } else {
+                filterSummary = regramString("ChatPreferences.Off")
+            }
             let hiddenCount = settings["blockedPeerIds"].strings.count
             let antiActive = ["antiRevoke", "saveEditHistory", "antiAutoDelete", "antiSelfDestruct", "allowSavingProtectedContent", "allowDownloadingStories", "disableAllAds"].filter { settings[$0].bool }.count
             let antiRevokeChatsCount = settings["antiRevokePeerIds"].strings.count
@@ -129,42 +120,57 @@ private func regramComposedSettingsController(context: any AccountContextProtoco
                 ("revokedMessages", "Revoked.Title", ""),
                 ("ghostMode", "Ghost.Header", ghostActive > 0 ? "\(ghostActive)/3" : regramString("ChatPreferences.Off"))
             ]
-            for (key, title, summary) in privacyRows {
-                page.row(key, title: regramString(title), type: summary.isEmpty ? .next : .nextContext(summary), action: { push(key) })
+            page.section(id: "privacy_controls", header: regramString("Settings.Section.PrivacyControls")) { rows in
+                for (key, title, summary) in privacyRows {
+                    rows.append(page.linkRow(id: prefix + key, title: regramString(title), value: summary, action: { push(key) }))
+                }
             }
-            page.section("Settings.Section.PrivacyDisplay")
-            page.row("hidePhoneInSettings", title: regramString("Settings.HidePhoneInSettingsUI"), type: .switchable(settings["hidePhoneInSettings"].bool), action: { toggle("hidePhoneInSettings") })
-            page.text(regramString("Settings.HidePhoneInSettingsUI.Notice"))
-            var section = page.nextSectionId
-            var index = page.nextIndex
-            let stories = regramStoriesSettingsEntries(context: context, settings: settings, sectionId: &section, index: &index)
-            return InputDataSignalValue(entries: page.entries + stories)
+            page.section(id: "privacy_display", header: regramString("Settings.Section.PrivacyDisplay"), footer: regramString("Settings.HidePhoneInSettingsUI.Notice")) { rows in
+                rows.append(page.toggleRow(id: prefix + "hidePhoneInSettings", title: regramString("Settings.HidePhoneInSettingsUI"), on: settings["hidePhoneInSettings"].bool, action: { toggle("hidePhoneInSettings") }))
+            }
+            regramAppendStoriesSettings(to: page, context: context, settings: settings)
         case .network:
             let networkPolicy = RegramNetworkPolicy(settings: settings)
-            page.section("Settings.Section.Connection")
-            page.row("diagnostics", title: regramString("Diagnostics.Title"), type: .next, action: { push("diagnostics") })
-            page.row("networkPolicy", title: regramString("NetworkPolicy.Title"), type: .nextContext(regramString(networkPolicy.dnsMode.titleKey)), action: { push("networkPolicy") })
-            page.section("Diagnostics.Download")
-            page.row("uploadSpeedBoost", title: regramString("Settings.UploadsBoost"), type: .switchable(settings["uploadSpeedBoost"].bool), action: { toggle("uploadSpeedBoost") })
-            page.row("downloadSpeedBoost", title: regramString("Settings.DownloadsBoost"), type: .switchable(settings["downloadSpeedBoost"].string != "none"), action: { RegramPreferences.shared.update(accountId: accountId) { $0["downloadSpeedBoost"] = .string($0["downloadSpeedBoost"].string == "none" ? "medium" : "none") } })
-            page.text(regramString("Settings.DownloadsBoost.Notice"))
-            page.section("navigation.calls")
-            page.row("enableVoipTcp", title: regramString("Settings.Calls.ForceTCP"), type: .switchable(settings["enableVoipTcp"].bool), action: { toggle("enableVoipTcp") })
-            page.text(regramString("Common.KnowWhatYouDo"))
-        case .tools:
-            page.section("Settings.ProCategory.tools")
-            if RegramSettingsScope.includesUpdates {
-                page.row("appUpdate", title: regramString("AppUpdate.Title"), type: .next, action: { push("updates") })
+            page.section(id: "network_connection", header: regramString("Settings.Section.Connection")) { rows in
+                rows.append(page.linkRow(id: prefix + "diagnostics", title: regramString("Diagnostics.Title"), action: { push("diagnostics") }))
+                rows.append(page.linkRow(id: prefix + "networkPolicy", title: regramString("NetworkPolicy.Title"), value: regramString(networkPolicy.dnsMode.titleKey), action: { push("networkPolicy") }))
             }
-            page.row("backup", title: regramString("Backup.Title"), type: .next, action: { push("backup") })
-
+            page.section(id: "network_speed", header: regramString("Diagnostics.Download"), footer: regramString("Settings.DownloadsBoost.Notice")) { rows in
+                rows.append(page.toggleRow(id: prefix + "uploadSpeedBoost", title: regramString("Settings.UploadsBoost"), on: settings["uploadSpeedBoost"].bool, action: { toggle("uploadSpeedBoost") }))
+                rows.append(page.toggleRow(id: prefix + "downloadSpeedBoost", title: regramString("Settings.DownloadsBoost"), on: settings["downloadSpeedBoost"].string != "none", action: {
+                    RegramPreferences.shared.update(accountId: accountId) {
+                        $0["downloadSpeedBoost"] = .string($0["downloadSpeedBoost"].string == "none" ? "medium" : "none")
+                    }
+                }))
+            }
+            page.section(id: "network_calls", header: regramString("navigation.calls"), footer: regramString("Common.KnowWhatYouDo")) { rows in
+                rows.append(page.toggleRow(id: prefix + "enableVoipTcp", title: regramString("Settings.Calls.ForceTCP"), on: settings["enableVoipTcp"].bool, action: { toggle("enableVoipTcp") }))
+            }
+        case .tools:
+            page.section(id: "tools_main", header: regramString("Settings.ProCategory.tools")) { rows in
+                if RegramSettingsScope.includesUpdates {
+                    rows.append(page.linkRow(id: prefix + "appUpdate", title: regramString("AppUpdate.Title"), action: { push("updates") }))
+                }
+                rows.append(page.linkRow(id: prefix + "backup", title: regramString("Backup.Title"), action: { push("backup") }))
+            }
+            let currentLimit = RegramAccountLimitPolicy.effectiveLimit(settings: settings)
+            let limitOptions = RegramAccountLimitPolicy.allowedLimits.map { (value: $0, title: "\($0)") }
+            page.section(id: "tools_accounts", footer: regramString("Settings.MaxAccountsLimit.Notice")) { rows in
+                rows.append(page.selectorRow(id: prefix + "maxAccountsLimit", title: regramString("Settings.MaxAccountsLimit"), current: currentLimit, options: limitOptions, onSelect: { next in
+                    RegramPreferences.shared.update(accountId: accountId) { $0["maxAccountsLimit"] = .integer(Int64(next)) }
+                }))
+            }
         case .notifications:
             break
-        default: break
+        default:
+            break
         }
-        return InputDataSignalValue(entries: page.entries)
+        return (page, page.buildState(focusItem: focus))
     }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("Settings.ProCategory." + category.rawValue), removeAfterDisappear: false, hasDone: false, identifier: "regram.pro." + category.rawValue)
-    regramFocusSettings(controller, page: "pro." + category.rawValue, item: focus)
-    return controller
+    return host.makeController(
+        context: context,
+        title: regramString("Settings.ProCategory." + category.rawValue),
+        identifier: "regram.pro." + category.rawValue,
+        state: signal
+    )
 }

@@ -35,8 +35,29 @@ public enum RegramClipboardImages {
         return imageBytes(data as Data)
     }
 
+    private static let temporaryDirectoryPrefix = "regram-clipboard-"
+    private static let temporaryLifetime: TimeInterval = 3600
+
+    public static func cleanupStaleTemporaryFiles(olderThan age: TimeInterval = temporaryLifetime) {
+        let tempDir = FileManager.default.temporaryDirectory
+        guard let items = try? FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) else { return }
+        let cutoff = Date().addingTimeInterval(-age)
+        for item in items where item.lastPathComponent.hasPrefix(temporaryDirectoryPrefix) {
+            let modified = (try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if age <= 0 || modified < cutoff {
+                try? FileManager.default.removeItem(at: item)
+            }
+        }
+    }
+
+    private static func isOwnedTemporaryURL(_ url: URL) -> Bool {
+        let parent = url.deletingLastPathComponent()
+        return parent.lastPathComponent.hasPrefix(temporaryDirectoryPrefix) && parent.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL
+    }
+
     public static func temporaryFile(_ image: ImageBytes) throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("regram-clipboard-" + UUID().uuidString, isDirectory: true)
+        cleanupStaleTemporaryFiles()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(temporaryDirectoryPrefix + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("Image." + image.fileExtension)
         do { try image.data.write(to: url, options: .atomic) }
@@ -65,22 +86,53 @@ public enum RegramClipboardImages {
         RGMediaPolicy.isPastedPhoto(path: path) || URL(fileURLWithPath: path).lastPathComponent.hasPrefix(photoFilenamePrefix)
     }
 
+    public static func displayFileName(for path: String) -> String {
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        if name.hasPrefix(RGMediaPolicy.pastedPhotoFilenamePrefix) {
+            let stripped = String(name.dropFirst(RGMediaPolicy.pastedPhotoFilenamePrefix.count))
+            return stripped.isEmpty ? name : stripped
+        }
+        if name.hasPrefix(photoFilenamePrefix) {
+            let stripped = String(name.dropFirst(photoFilenamePrefix.count))
+            return stripped.isEmpty ? name : stripped
+        }
+        return name
+    }
+
     public static func preparingPhotos(_ snapshot: Snapshot, originalQuality: Bool = true) throws -> Snapshot {
         let prefix = originalQuality ? RGMediaPolicy.pastedPhotoFilenamePrefix : photoFilenamePrefix
         var urls: [URL] = []
-        for url in snapshot.urls {
-            if imageSource(url) != nil {
-                if url.lastPathComponent.hasPrefix(prefix) { urls.append(url); continue }
-                let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-                guard let image = imageBytes(bytes) else { throw CocoaError(.fileReadCorruptFile) }
-                let directory = FileManager.default.temporaryDirectory.appendingPathComponent("regram-clipboard-" + UUID().uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let target = directory.appendingPathComponent(prefix + "Image." + image.fileExtension)
-                do { try bytes.write(to: target, options: .atomic) }
-                catch { try? FileManager.default.removeItem(at: directory); throw error }
-                urls.append(target)
-            } else { urls.append(url) }
+        var createdDirectories: [URL] = []
+        var supersededDirectories: [URL] = []
+        do {
+            for url in snapshot.urls {
+                if imageSource(url) != nil {
+                    if url.lastPathComponent.hasPrefix(prefix) { urls.append(url); continue }
+                    let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+                    guard let image = imageBytes(bytes) else { throw CocoaError(.fileReadCorruptFile) }
+                    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(temporaryDirectoryPrefix + UUID().uuidString, isDirectory: true)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    createdDirectories.append(directory)
+                    let baseName: String
+                    if isOwnedTemporaryURL(url) {
+                        baseName = "Image." + image.fileExtension
+                    } else {
+                        let original = displayFileName(for: url.path)
+                        baseName = original.isEmpty ? "Image." + image.fileExtension : original
+                    }
+                    let target = directory.appendingPathComponent(prefix + baseName)
+                    try bytes.write(to: target, options: .atomic)
+                    if isOwnedTemporaryURL(url) {
+                        supersededDirectories.append(url.deletingLastPathComponent())
+                    }
+                    urls.append(target)
+                } else { urls.append(url) }
+            }
+        } catch {
+            for directory in createdDirectories { try? FileManager.default.removeItem(at: directory) }
+            throw error
         }
+        for directory in supersededDirectories { try? FileManager.default.removeItem(at: directory) }
         return Snapshot(urls: urls, containsImage: snapshot.containsImage)
     }
 
@@ -104,10 +156,16 @@ public enum RegramClipboardImages {
 
     @discardableResult public static func copyOriginalImage(data: Data, to pasteboard: NSPasteboard) -> Bool {
         guard let bytes = imageBytes(data), let url = try? temporaryFile(bytes) else { return false }
+        let directory = url.deletingLastPathComponent()
         let item = NSPasteboardItem()
-        guard item.setString(url.absoluteString, forType: .fileURL), item.setData(bytes.data, forType: .init(bytes.type)) else { return false }
+        guard item.setString(url.absoluteString, forType: .fileURL), item.setData(bytes.data, forType: .init(bytes.type)) else {
+            try? FileManager.default.removeItem(at: directory)
+            return false
+        }
         pasteboard.clearContents()
-        return pasteboard.writeObjects([item])
+        let ok = pasteboard.writeObjects([item])
+        if !ok { try? FileManager.default.removeItem(at: directory) }
+        return ok
     }
 
     @discardableResult public static func copyOriginalImage(path: String, to pasteboard: NSPasteboard) -> Bool {

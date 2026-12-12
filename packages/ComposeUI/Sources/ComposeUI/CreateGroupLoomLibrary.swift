@@ -137,15 +137,23 @@ final class ComposeLoomImages: LoomImageSource {
         fallback?.appliesTransforms(name) == true
     }
 
+    private func upright(_ image: CGImage) -> CGImage {
+        guard let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return image }
+        ctx.translateBy(x: 0, y: CGFloat(image.height))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return ctx.makeImage() ?? image
+    }
+
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
         guard name == "compose.topics" else { return fallback?.loadImage(name, size: size, scale: scale, options: options, update: update) }
-        update(theme.icons.profile_group_topics, false)
+        update(upright(theme.icons.profile_group_topics), false)
         return nil
     }
 
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
         guard name == "compose.topics" else { return fallback?.loadImage(name, size: size, scale: scale, update: update) }
-        update(theme.icons.profile_group_topics, false)
+        update(upright(theme.icons.profile_group_topics), false)
         return nil
     }
 

@@ -1,7 +1,6 @@
 import ImageDecodeXPC
 import Cocoa
 import RegramCore
-import RegramUI
 import LoomUI
 import FFMpegBinding
 import SwiftSignalKit

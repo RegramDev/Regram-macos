@@ -136,7 +136,7 @@ extension ChatCompactChrome {
         let size = NSMakeSize((29 + 4) * 1.05, (29 + 4) * 1.05)
         if let width = listWidth {
             let side = floorToScreenPixels(scale, (26 + 4) * 1.05)
-            let y = quickTranslateStacked ? max(34, stamp.maxY) : stamp.maxY
+            let y = quickTranslateStacked ? stamp.maxY + 34 : stamp.maxY
             let rect = CGRect(x: width - 20 - size.width, y: y, width: side, height: side)
             let wallpaper = presentation.backgroundMode.hasWallpaper
             let icon = source ? (wallpaper ? presentation.chat.chat_goto_message_bubble(theme: presentation) : presentation.icons.chat_goto_message)

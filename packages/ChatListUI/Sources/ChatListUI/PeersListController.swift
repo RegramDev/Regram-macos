@@ -1493,7 +1493,11 @@ public class PeerListContainerView : Control {
             let parent: NSView = regramFoldersAtBottom ? self : containerView
             if view.superview !== parent {
                 view.removeFromSuperview()
-                parent.addSubview(view)
+                if parent === containerView {
+                    containerView.addSubview(view, positioned: .below, relativeTo: statusContainer)
+                } else {
+                    parent.addSubview(view)
+                }
             }
             let folderY = regramFoldersAtBottom ? size.height - contentBottomInset - controlSize.height : navigationHeight - controlSize.height
             let rect = CGRect(origin: NSMakePoint(0, folderY), size: controlSize)

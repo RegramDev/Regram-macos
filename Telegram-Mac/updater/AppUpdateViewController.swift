@@ -1398,125 +1398,146 @@ func appUpdateInstall() {
     driver?.install(withToolAndRelaunch: true)
 }
 
-private let _id_initializing: InputDataIdentifier = InputDataIdentifier("_id_initializing")
-private let _id_downloading: InputDataIdentifier = InputDataIdentifier("_id_downloading")
-private let _id_download_update: InputDataIdentifier = InputDataIdentifier("_id_download_update")
-private let _id_install_update: InputDataIdentifier = InputDataIdentifier("_id_install_update")
-private let _id_check_for_updates: InputDataIdentifier = InputDataIdentifier("_id_check_for_updates")
-private let _id_unarchiving: InputDataIdentifier = InputDataIdentifier("_id_unarchiving")
-
-private func appUpdateEntries(state: AppUpdateState, settings: RegramUpdateSettings) -> [InputDataEntry] {
-    var entries: [InputDataEntry] = []
-    
-    var sectionId: Int32 = 0
-    var index: Int32 = 0
-    
-    entries.append(.sectionId(sectionId, type: .normal))
-    sectionId += 1
-
+private func regramAppUpdateSnapshot(state: AppUpdateState, settings: RegramUpdateSettings) -> RegramAppUpdateSnapshot {
+    let status: String
+    let actionTitle: String
+    let actionColor: String
+    let actionLoading: Bool
+    let actionEnabled: Bool
+    let statusFooter: String
+    let statusFooterRed: Bool
     var currentItem: SUAppcastItem?
-    
+
     switch state.loadingState {
     case let .failed(error):
-        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_check_for_updates, data: InputDataGeneralData(name: updateString("AppUpdate.Check"), color: theme.colors.accent, icon: nil, type: .none, viewType: .singleItem, action: nil)))
-        index += 1
-        
-        entries.append(.desc(sectionId: sectionId, index: index, text: .plain(error.localizedDescription), data: InputDataGeneralTextData(color: theme.colors.redUI, detectBold: false, viewType: .textBottomItem)))
-        index += 1
-        
+        status = "failed"
+        actionTitle = updateString("AppUpdate.Check")
+        actionColor = "accent"
+        actionLoading = false
+        actionEnabled = true
+        statusFooter = error.localizedDescription
+        statusFooterRed = true
     case let .hasUpdate(item):
-        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_download_update, data: InputDataGeneralData(name: L.appUpdate.downloadUpdate, color: theme.colors.accent, icon: nil, type: .none, viewType: .singleItem, action: nil)))
-        index += 1
-        
+        status = "available"
+        actionTitle = L.appUpdate.downloadUpdate
+        actionColor = "accent"
+        actionLoading = false
+        actionEnabled = true
+        statusFooter = ""
+        statusFooterRed = false
         currentItem = item
     case .nonInited:
-        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_check_for_updates, data: .init(name: updateString("AppUpdate.Check"), color: theme.colors.accent, type: .none, viewType: .singleItem)))
-        index += 1
+        status = "uptodate"
+        actionTitle = updateString("AppUpdate.Check")
+        actionColor = "accent"
+        actionLoading = false
+        actionEnabled = true
+        statusFooter = ""
+        statusFooterRed = false
     case .initializing:
-        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_initializing, data: InputDataGeneralData(name: updateString("AppUpdate.Checking"), color: theme.colors.grayText, icon: nil, type: .none, viewType: .singleItem, action: nil)))
-        index += 1
+        status = "checking"
+        actionTitle = updateString("AppUpdate.Checking")
+        actionColor = "secondary"
+        actionLoading = true
+        actionEnabled = false
+        statusFooter = ""
+        statusFooterRed = false
     case let .loading(item, current, total):
-        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_downloading, data: InputDataGeneralData(name: "\(updateString("AppUpdate.Downloading"))  \(String.prettySized(with: current, forceDecimal: true) + " / " + String.prettySized(with: total))", color: theme.colors.grayText, icon: nil, type: .none, viewType: .singleItem, action: nil)))
-        index += 1
-        
+        status = "downloading"
+        actionTitle = "\(updateString("AppUpdate.Downloading"))  \(String.prettySized(with: current, forceDecimal: true)) / \(String.prettySized(with: total))"
+        actionColor = "secondary"
+        actionLoading = true
+        actionEnabled = false
+        statusFooter = ""
+        statusFooterRed = false
         currentItem = item
     case .uptodate:
-        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_check_for_updates, data: InputDataGeneralData(name: updateString("AppUpdate.Check"), color: theme.colors.accent, icon: nil, type: .none, viewType: .singleItem, action: nil)))
-        index += 1
-        
-        entries.append(.desc(sectionId: sectionId, index: index, text: .plain(updateString("AppUpdate.UpToDate")), data: InputDataGeneralTextData(detectBold: false, viewType: .textBottomItem)))
-        index += 1
+        status = "uptodate"
+        actionTitle = updateString("AppUpdate.Check")
+        actionColor = "accent"
+        actionLoading = false
+        actionEnabled = true
+        statusFooter = updateString("AppUpdate.UpToDate")
+        statusFooterRed = false
     case let .unarchiving(item):
-        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_unarchiving, data: InputDataGeneralData(name: updateString("AppUpdate.PreparingInstall"), color: theme.colors.grayText, icon: nil, type: .none, viewType: .singleItem, action: nil)))
-        index += 1
-        
+        status = "unarchiving"
+        actionTitle = updateString("AppUpdate.PreparingInstall")
+        actionColor = "secondary"
+        actionLoading = true
+        actionEnabled = false
+        statusFooter = ""
+        statusFooterRed = false
         currentItem = item
     case let .readyToInstall(item):
-        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: _id_install_update, data: InputDataGeneralData(name: updateString("AppUpdate.Install"), color: theme.colors.accent, icon: nil, type: .none, viewType: .singleItem, action: nil)))
-        index += 1
-        
+        status = "ready"
+        actionTitle = updateString("AppUpdate.Install")
+        actionColor = "accent"
+        actionLoading = false
+        actionEnabled = true
+        statusFooter = ""
+        statusFooterRed = false
         currentItem = item
     case .installing:
-        break
+        status = "installing"
+        actionTitle = updateString("AppUpdate.PreparingInstall")
+        actionColor = "secondary"
+        actionLoading = true
+        actionEnabled = false
+        statusFooter = ""
+        statusFooterRed = false
     }
-    
-    
-    if let item = currentItem {
-        entries.append(.desc(sectionId: sectionId, index: index, text: .plain(updateString("AppUpdate.Available")), data: InputDataGeneralTextData(detectBold: false, viewType: .textTopItem)))
-        index += 1
-        
-        entries.append(.sectionId(sectionId, type: .normal))
-        sectionId += 1
-    
-        let text = "**" + item.versionTitle + "**" + "\n" + item.updateText
-        entries.append(InputDataEntry.custom(sectionId: sectionId, index: index, value: .none, identifier: InputDataIdentifier(item.fileURL?.path ?? item.versionString), equatable: nil, comparable: nil, item: { initialSize, stableId in
-            return GeneralTextRowItem(initialSize, stableId: stableId, text: .plain(text), textColor: theme.colors.listGrayText, isTextSelectable: true, viewType: .textTopItem, fontSize: 13)
-        }))
-        index += 1
-    }
-    
-    
-    entries.append(.sectionId(sectionId, type: .normal))
-    sectionId += 1
-    let preferences: [(String, String, Bool, () -> Void)] = [
-        ("automaticCheck", "AppUpdate.AutomaticCheck", settings.automaticCheck, { changeUpdateSettings { $0.automaticCheck.toggle() } }),
-        ("automaticDownload", "AppUpdate.AutomaticDownload", settings.automaticDownload, { changeUpdateSettings { $0.automaticDownload.toggle() } }),
-        ("installOnQuit", "AppUpdate.InstallOnQuit", settings.installOnQuit, { changeUpdateSettings { $0.installOnQuit.toggle() } })
-    ]
-    for (position, preference) in preferences.enumerated() {
-        entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: InputDataIdentifier("updates." + preference.0), data: .init(name: updateString(preference.1), color: theme.colors.text, type: .switchable(preference.2), viewType: bestGeneralViewType(preferences, for: position), action: preference.3)))
-        index += 1
-    }
-    entries.append(.desc(sectionId: sectionId, index: index, text: .plain(updateString("AppUpdate.MacAutomaticNotice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-    index += 1
-    entries.append(.sectionId(sectionId, type: .normal))
-    sectionId += 1
-    let version = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") + ") · " + RegramUpdateArchitecture.current.rawValue
-    entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: InputDataIdentifier("updates.version"), data: .init(name: updateString("AppUpdate.CurrentVersion"), color: theme.colors.text, type: .context(version), viewType: .firstItem)))
-    index += 1
-    entries.append(.general(sectionId: sectionId, index: index, value: .none, error: nil, identifier: InputDataIdentifier("updates.github"), data: .init(name: updateString("AppUpdate.OpenGitHub"), color: theme.colors.text, type: .next, viewType: .lastItem, action: { NSWorkspace.shared.open(URL(string: "https://github.com/RegramDev/Regram-macos/releases")!) })))
-    return entries
+
+    let currentVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") + ") · " + RegramUpdateArchitecture.current.rawValue
+    return RegramAppUpdateSnapshot(
+        status: status,
+        actionTitle: actionTitle,
+        actionColor: actionColor,
+        actionLoading: actionLoading,
+        actionEnabled: actionEnabled,
+        statusFooter: statusFooter,
+        statusFooterRed: statusFooterRed,
+        version: currentItem?.versionTitle ?? "",
+        newestHeader: updateString("AppUpdate.Available"),
+        changelog: currentItem?.updateText ?? "",
+        automaticCheck: settings.automaticCheck,
+        automaticCheckTitle: updateString("AppUpdate.AutomaticCheck"),
+        automaticDownload: settings.automaticDownload,
+        automaticDownloadTitle: updateString("AppUpdate.AutomaticDownload"),
+        installOnQuit: settings.installOnQuit,
+        installOnQuitTitle: updateString("AppUpdate.InstallOnQuit"),
+        automaticNotice: updateString("AppUpdate.MacAutomaticNotice"),
+        currentVersionLabel: updateString("AppUpdate.CurrentVersion"),
+        currentVersion: currentVersion,
+        githubTitle: updateString("AppUpdate.OpenGitHub")
+    )
 }
 
-func RegramAppUpdateViewController() -> InputDataController {
-    let signal: Signal<InputDataSignalValue, NoError> = combineLatest(statePromise.get(), updaterSettings.get(), appearanceSignal) |> deliverOnMainQueue |> map { value, settings, _ in
-        return appUpdateEntries(state: value, settings: settings)
-    } |> map { InputDataSignalValue(entries: $0) }
-
-    return InputDataController(dataSignal: signal, title: updateString("AppUpdate.Title"), validateData: { data in
-        if let _ = data[_id_download_update] {
-            driver?.downloadUpdate()
+func RegramAppUpdateViewController(account: AnyObject? = nil) -> ViewController? {
+    let signal = combineLatest(statePromise.get(), updaterSettings.get(), appearanceSignal)
+        |> deliverOnMainQueue
+        |> map { value, settings, _ in
+            regramAppUpdateSnapshot(state: value, settings: settings)
         }
-        if let _ = data[_id_check_for_updates] {
-            regramCheckForUpdates()
+    let actions = RegramAppUpdateActions(
+        check: { regramCheckForUpdates() },
+        download: { driver?.downloadUpdate() },
+        install: { driver?.install(withToolAndRelaunch: true) },
+        toggleAutomaticCheck: { changeUpdateSettings { $0.automaticCheck.toggle() } },
+        toggleAutomaticDownload: { changeUpdateSettings { $0.automaticDownload.toggle() } },
+        toggleInstallOnQuit: { changeUpdateSettings { $0.installOnQuit.toggle() } },
+        openGitHub: {
+            if let url = URL(string: "https://github.com/RegramDev/Regram-macos/releases") {
+                NSWorkspace.shared.open(url)
+            }
         }
-        if let _ = data[_id_install_update] {
-            driver?.install(withToolAndRelaunch: true)
-        }
-        return .none
-    }, afterDisappear: {
-
-    }, hasDone: false, identifier: "app_update").analytics(.settingsAppUpdate)
+    )
+    return RegramAppUpdateLoomController(
+        environment: telegramLoomUI,
+        account: account,
+        title: updateString("AppUpdate.Title"),
+        state: signal,
+        actions: actions
+    )?.analytics(.settingsAppUpdate)
 }
 
 private func updateArchiveMatchesSHA256(at path: String, expectedSHA256: String, expectedSize: UInt64) -> Bool {
@@ -1648,6 +1669,7 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
     private var cancelDownload: (() -> Void)?
     private var installReply: ((SPUUserUpdateChoice) -> Void)?
     private var awaitingConfirmation: (() -> Void)?
+    private var awaitingConfirmationReply: ((SPUUserUpdateChoice) -> Void)?
     private var confirmedByUser = false
     private var retryTermination: (() -> Void)?
     private var received: UInt64 = 0
@@ -1960,7 +1982,11 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
                 dropStagedUpdate(self)
                 return
             }
-            awaitingConfirmation = { [weak self] in self?.proceedWithFoundUpdate(appcastItem, state: state, reply: reply) }
+            awaitingConfirmationReply = reply
+            awaitingConfirmation = { [weak self] in
+                self?.awaitingConfirmationReply = nil
+                self?.proceedWithFoundUpdate(appcastItem, state: state, reply: reply)
+            }
             updateSharedState { $0.withUpdatedLoadingState(.readyToInstall(appcastItem)) }
             return
         }
@@ -2055,7 +2081,9 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
     func install(withToolAndRelaunch relaunch: Bool, displayingUserInterface: Bool = true) {
         if let confirm = awaitingConfirmation {
             awaitingConfirmation = nil
+            awaitingConfirmationReply = nil
             confirmedByUser = true
+            requestedDownload = true
             updateSharedState { $0.withUpdatedLoadingState(.loading(item: self.updateItem, current: 0, total: 0)) }
             confirm()
             return
@@ -2103,6 +2131,10 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
         let pending = pendingDownloadReply
         pendingDownloadReply = nil
         pending?(.dismiss)
+        awaitingConfirmation = nil
+        let confirmationReply = awaitingConfirmationReply
+        awaitingConfirmationReply = nil
+        confirmationReply?(.dismiss)
         let cancel = cancelDownload
         cancelDownload = nil
         cancel?()
@@ -2273,7 +2305,7 @@ private func promoteStagedUpdate(_ staged: ExternalUpdateDriver, prepared: Bool)
         AppUpdateState(items: [staged.updateItem], loadingState: prepared ? .readyToInstall(staged.updateItem) : .hasUpdate(staged.updateItem))
     }
     previous?.cleanUpDownload()
-    removeUnusedUpdateDownloads(keeping: staged)
+    removeUpdateDownloads(createdBefore: Date(), keepingNewest: true)
 }
 
 private let updaterLaunchDate = Date()

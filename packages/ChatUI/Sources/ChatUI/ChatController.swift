@@ -1003,8 +1003,15 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
         }
 
         let isSavedMessagesThread = self.mode.isSavedMessagesThread
-        let copyProtectionEnabled = self.peerView.get()
-        |> map { view -> Bool in
+        let accountId = self.context.peerId.toInt64()
+        let copyProtectionEnabled = combineLatest(
+            self.peerView.get(),
+            regramPreferenceChanges(accountId: accountId, keys: ["allowSavingProtectedContent"])
+        )
+        |> map { view, settings -> Bool in
+            if settings["allowSavingProtectedContent"].bool {
+                return false
+            }
             guard !isSavedMessagesThread,
                   let view = view as? PeerView,
                   let peer = view.peers[view.peerId] else {
@@ -1497,7 +1504,23 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
         let reSieve = RegramAdFilterSession.get(context.account)
         let historyAdScope = RegramAdFilterWorkScope(session: reSieve, scope: .history(UUID()))
         let regramRevisionCounter = Atomic<Int64>(value: 0)
-        let regramTriggers = combineLatest(regramContentPreferenceChanges(accountId: context.peerId.toInt64()), regramQuickTranslationChanges(accountId: context.peerId.toInt64()), reSieve.changes(for: historyAdScope.scope))
+        let regramHistoryKeys: Set<String> = [
+            "blockedPeerIds", "messageFilterRules", "messageFilterDisabledPeerIds",
+            "reSieveEnabled", "reSieveDisabledPeerIds", RegramTemporaryReveal.preferenceKey,
+            "antiRevoke", "antiRevokePeerIds", "antiRevokeSkipBots",
+            "revokedMarkerStyle", "revokedMarkerText", "revokedMarkerColor", "revokedMarkerDimMessages",
+            "alignOwnMessagesLeft", "wideChannelPosts", "secondsInMessages", "showMessageId",
+            "automaticallyRevealSpoilers", "showForwardedMessageDate", "hideReactions",
+            "stickerSize", "stickerTimestamp", "quickTranslateButton",
+            "translationBackend", "translationLLMModel", "translationLLMAPIFormat",
+            "translationLLMBaseURL", "translationLLMEndpoint", "translationLLMPrompt",
+            "translationLLMTemperatureTenths", "translationLLMUseContext",
+            "translationConfigurationRevision", "serviceConfigurationRevision",
+            "features.enablePanguOnReceiving", "allowSavingProtectedContent",
+            "disableAllAds", "hideStories", "features.disableChatAvatarStories",
+            "localPremium", "saveEditHistory"
+        ]
+        let regramTriggers = combineLatest(regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: regramHistoryKeys), regramQuickTranslationChanges(accountId: context.peerId.toInt64()), reSieve.changes(for: historyAdScope.scope))
             |> map { _, _, _ in regramRevisionCounter.modify { $0 &+ 1 } }
         let renderingHistory = chatHistoryRenderingUpdates(combineLatest(historyViewUpdate, regramTriggers), visibility: self.visibility.get(), gate: historyRenderGate)
         let historyPeer = self.historyPeer
@@ -2405,7 +2428,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
             }
         }))
 
-        let peerPresentationPreferences = regramPreferenceChanges(accountId: context.peerId.toInt64()) |> map { [$0["hideStories"], $0["features.disableChatAvatarStories"], $0["localPremium"], $0["localPremiumEmojiStatus"], $0["disableAllAds"]] } |> distinctUntilChanged
+        let peerPresentationPreferences = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["hideStories", "features.disableChatAvatarStories", "localPremium", "localPremiumEmojiStatus", "disableAllAds"]) |> map { [$0["hideStories"], $0["features.disableChatAvatarStories"], $0["localPremium"], $0["localPremiumEmojiStatus"], $0["disableAllAds"]] } |> distinctUntilChanged
         let headerStateSignal = self.headerStateValue.get()
         presentationDisposable.add((peerPresentationPreferences |> mapToSignal { _ in combineLatest(titlePeerView |> take(1), headerStateSignal |> take(1)) } |> deliverOnMainQueue).start(next: { [weak self] titlePeer, headerState in
             guard let self else { return }
@@ -2499,7 +2522,9 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
                     }.updatedMainPeer(peerView != nil ? peerViewMainPeer(peerView!) : nil).withUpdatedCachedData(peerView?.cachedData).withUpdatedThreadInfo(threadInfo)
                 })
             }
-            self.genericView.inputView.isHidden = !self.genericView.showsInput || self.genericView.inputView.regramHidesChannelBottomButton || (self.chatInteraction.presentation.isNotAccessible && !self.canJoinInaccessibleCommunityChat())
+            let hidesInaccessible = self.chatInteraction.presentation.isNotAccessible && !self.canJoinInaccessibleCommunityChat()
+            self.genericView.hidesInaccessibleInput = hidesInaccessible
+            self.genericView.inputView.isHidden = !self.genericView.showsInput || self.genericView.inputView.regramHidesChannelBottomButton || hidesInaccessible || self.genericView.hidesDraggingInput
             self.genericView.syncScreenInputGlass(transition: .immediate)
             if !animated {
                 self.applyPresentation(self.chatInteraction.presentation, previous: ChatPresentationInterfaceState(chatLocation: self.chatLocation, chatMode: self.mode), animated: animated && self.didSetReady)
@@ -3638,11 +3663,15 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
 
     public override func draggingExited() {
         super.draggingExited()
-        genericView.inputView.isHidden = !genericView.showsInput || genericView.inputView.regramHidesChannelBottomButton || (chatInteraction.presentation.isNotAccessible && !canJoinInaccessibleCommunityChat())
+        let hidesInaccessible = chatInteraction.presentation.isNotAccessible && !canJoinInaccessibleCommunityChat()
+        genericView.hidesDraggingInput = false
+        genericView.hidesInaccessibleInput = hidesInaccessible
+        genericView.inputView.isHidden = !genericView.showsInput || genericView.inputView.regramHidesChannelBottomButton || hidesInaccessible
         genericView.syncScreenInputGlass(transition: .immediate)
     }
     public override func draggingEntered() {
         super.draggingEntered()
+        genericView.hidesDraggingInput = true
         genericView.inputView.isHidden = true
         genericView.syncScreenInputGlass(transition: .immediate)
     }

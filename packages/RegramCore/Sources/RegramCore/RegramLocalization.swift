@@ -4,7 +4,7 @@ public enum RegramLanguagePack {
     private static let tables: [String: [String: String]] = {
         var result: [String: [String: String]] = [:]
         for language in ["en", "zh-Hans", "zh-Hant"] {
-            guard let folder = Bundle.module.path(forResource: language, ofType: "lproj"),
+            guard let folder = Bundle.module.path(forResource: language, ofType: "lproj") ?? Bundle.module.path(forResource: language.lowercased(), ofType: "lproj"),
                   let values = NSDictionary(contentsOfFile: folder + "/Regram.strings") as? [String: String] else { continue }
             result[language] = values
         }

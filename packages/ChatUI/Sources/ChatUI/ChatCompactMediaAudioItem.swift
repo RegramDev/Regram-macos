@@ -149,7 +149,8 @@ final class ChatCompactMediaAudioItem: HostedRowItem, ChatCompactMediaHostedRow,
         self.sending = delivery.sending
         self.isFailed = delivery.failed
         var list = bubbled ? nil : ChatCompactChrome.List(message, itemType: type, interaction: interaction, presentation: presentation,
-                                                         incoming: incoming, read: read, storyAvatar: entry.additionalData.authorStoryStats != nil, delivery: delivery)
+                                                         incoming: incoming, read: read, storyAvatar: entry.additionalData.authorStoryStats != nil, delivery: delivery,
+                                                         quickTranslate: canQuickTranslate)
         guard bubbled || list?.attach(message, entry: entry, interaction: interaction, presentation: presentation,
                                       showsForward: kind != .music || ChatCompactForward.showsMusicForward(message)) == true else { return nil }
         listChrome = list

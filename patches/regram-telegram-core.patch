@@ -1114,7 +1114,7 @@ index 0000000000..df9efe44de
 +@end
 diff --git a/submodules/MtProtoKit/Sources/MTRGDNSMessage.m b/submodules/MtProtoKit/Sources/MTRGDNSMessage.m
 new file mode 100644
-index 0000000000..2329d16bac
+index 0000000000..dc6b68c724
 --- /dev/null
 +++ b/submodules/MtProtoKit/Sources/MTRGDNSMessage.m
 @@ -0,0 +1,160 @@
@@ -1165,7 +1165,6 @@ index 0000000000..2329d16bac
 +    if (![question isEqualToString:name] || offset + 4 > data.length || rgRead16(b + offset) != type || rgRead16(b + offset + 2) != 1) return nil;
 +    offset += 4; NSMutableDictionary *aliases = [NSMutableDictionary dictionary]; NSMutableArray *answers = [NSMutableArray array];
 +    uint16_t count = rgRead16(b + 6); if (count > 1024) return nil;
-+    if (rcode == 3) return count == 0 ? @{type == 16 ? @"records" : @"addresses": @[], @"ttl": @0} : nil;
 +    for (uint16_t i = 0; i < count; i++) {
 +        NSString *owner = rgName(b, data.length, &offset); if (!owner || offset + 10 > data.length) return nil;
 +        uint16_t kind = rgRead16(b + offset), cls = rgRead16(b + offset + 2), size = rgRead16(b + offset + 8); uint32_t ttl = rgRead32(b + offset + 4);
@@ -1188,6 +1187,7 @@ index 0000000000..2329d16bac
 +        }
 +        offset += size;
 +    }
++    if (rcode == 3) return answers.count == 0 ? @{type == 16 ? @"records" : @"addresses": @[], @"ttl": @0} : nil;
 +    uint32_t ttl = UINT32_MAX; NSMutableSet *seen = [NSMutableSet set];
 +    for (NSUInteger i = 0; i < 16 && ![seen containsObject:name]; i++) {
 +        [seen addObject:name]; NSMutableOrderedSet *addresses = [NSMutableOrderedSet orderedSet];
@@ -1218,7 +1218,6 @@ index 0000000000..2329d16bac
 +    }
 +    NSArray *records = json[@"Answer"] ?: @[];
 +    if (![records isKindOfClass:NSArray.class] || records.count > 1024) return nil;
-+    if (status == 3) return records.count ? nil : @{@"addresses": @[], @"ttl": @0};
 +    NSMutableDictionary *aliases = [NSMutableDictionary dictionary]; NSMutableArray *answers = [NSMutableArray array];
 +    for (id record in records) {
 +        if (![record isKindOfClass:NSDictionary.class] || ![record[@"name"] isKindOfClass:NSString.class] || ![record[@"type"] isKindOfClass:NSNumber.class] || ![record[@"data"] isKindOfClass:NSString.class]) continue;
@@ -1234,6 +1233,7 @@ index 0000000000..2329d16bac
 +            }
 +        }
 +    }
++    if (status == 3) return answers.count == 0 ? @{@"addresses": @[], @"ttl": @0} : nil;
 +    uint32_t ttl = UINT32_MAX; NSMutableSet *seen = [NSMutableSet set];
 +    for (NSUInteger i = 0; i < 16 && ![seen containsObject:name]; i++) {
 +        [seen addObject:name]; NSMutableOrderedSet *addresses = [NSMutableOrderedSet orderedSet];
@@ -2032,7 +2032,7 @@ index 0000000000..aeb2cd3da3
 +@end
 +#endif
 diff --git a/submodules/Postbox/Sources/MediaBox.swift b/submodules/Postbox/Sources/MediaBox.swift
-index 409b507448..098bde64a7 100644
+index 1e4743c84a..d0fb84f50d 100644
 --- a/submodules/Postbox/Sources/MediaBox.swift
 +++ b/submodules/Postbox/Sources/MediaBox.swift
 @@ -863,7 +863,7 @@ public final class MediaBox {
@@ -2053,7 +2053,7 @@ index 409b507448..098bde64a7 100644
                  }, completed: {
                      subscriber.putCompletion()
                  })
-@@ -1781,6 +1781,18 @@ public final class MediaBox {
+@@ -1729,6 +1729,18 @@ public final class MediaBox {
                                          }
                                      }
                                  }
@@ -2072,7 +2072,7 @@ index 409b507448..098bde64a7 100644
                              }))
                          }
                      }
-@@ -2449,6 +2461,7 @@ public final class MediaBox {
+@@ -2397,6 +2409,7 @@ public final class MediaBox {
                      }
                  }
                  
@@ -2080,7 +2080,7 @@ index 409b507448..098bde64a7 100644
                  for id in ids {
                      if !force {
                          if self.fileContexts[id] != nil {
-@@ -2467,6 +2480,7 @@ public final class MediaBox {
+@@ -2415,6 +2428,7 @@ public final class MediaBox {
                      unlink(paths.partial)
                      unlink(paths.partial + ".meta")
                      self.fileContexts.removeValue(forKey: id)
@@ -2088,7 +2088,7 @@ index 409b507448..098bde64a7 100644
                      count += 3
                      reportProgress(count)
                  }
-@@ -2478,11 +2492,13 @@ public final class MediaBox {
+@@ -2426,11 +2440,13 @@ public final class MediaBox {
                  }
                  
                  if notify {
@@ -2107,7 +2107,7 @@ index 409b507448..098bde64a7 100644
                              }
                          }
                      }
-@@ -2583,11 +2599,13 @@ public final class MediaBox {
+@@ -2531,11 +2547,13 @@ public final class MediaBox {
                  }
                  
                  if notify {
@@ -2160,10 +2160,10 @@ index bf03070633..146a4a770e 100644
                      updatedStatus = .Fetching(isActive: true, progress: progress)
                  } else {
 diff --git a/submodules/Postbox/Sources/Postbox.swift b/submodules/Postbox/Sources/Postbox.swift
-index f16f009289..d19a7666fe 100644
+index 2992179759..383e434838 100644
 --- a/submodules/Postbox/Sources/Postbox.swift
 +++ b/submodules/Postbox/Sources/Postbox.swift
-@@ -4739,6 +4739,46 @@ final class PostboxImpl {
+@@ -4750,6 +4750,46 @@ final class PostboxImpl {
          } |> switchToLatest
      }
      
@@ -2210,7 +2210,7 @@ index f16f009289..d19a7666fe 100644
      fileprivate func searchPeers(transaction: Transaction, query: String, predicate: ChatListFilterPredicate?) -> [RenderedPeer] {
          var peerIds = Set<PeerId>()
          var chatPeers: [RenderedPeer] = []
-@@ -4755,6 +4795,9 @@ final class PostboxImpl {
+@@ -4766,6 +4806,9 @@ final class PostboxImpl {
              }
          }
          chatPeerIds.append(contentsOf: additionalChatPeerIds)
@@ -2221,7 +2221,7 @@ index f16f009289..d19a7666fe 100644
          if let predicate {
              let globalNotificationSettings = self.getGlobalNotificationSettings(transaction: transaction)
 diff --git a/submodules/TelegramCore/Package.swift b/submodules/TelegramCore/Package.swift
-index 89bce5baa3..283cf27e62 100644
+index 9b1878067a..ce80191255 100644
 --- a/submodules/TelegramCore/Package.swift
 +++ b/submodules/TelegramCore/Package.swift
 @@ -18,6 +18,7 @@ let package = Package(
@@ -2243,7 +2243,7 @@ index 89bce5baa3..283cf27e62 100644
                              .product(name: "MtProtoKit", package: "MtProtoKit", condition: nil),
                             .product(name: "WebProxyTransport", package: "WebProxyTransport", condition: nil),
 diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
-index c3f81b5f19..6c0078e0f0 100644
+index 08c26a7267..79f47730a3 100644
 --- a/submodules/TelegramCore/Sources/Account/Account.swift
 +++ b/submodules/TelegramCore/Sources/Account/Account.swift
 @@ -1,4 +1,7 @@
@@ -2261,12 +2261,12 @@ index c3f81b5f19..6c0078e0f0 100644
 -                                        return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(authorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: phoneNumber, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: !supplementary)
 +                                        return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(authorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: phoneNumber, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig, awaitsLaunchLead: !supplementary, regramAccountPeerId: authorizedState.peerId.toInt64())
                                          |> map { network -> AccountResult in
-                                             return .authorized(Account(accountManager: accountManager, id: id, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, postbox: postbox, network: network, networkArguments: networkArguments, peerId: authorizedState.peerId, auxiliaryMethods: auxiliaryMethods, supplementary: supplementary, isSupportUser: isSupportUser, useLeanSyncCore: useLeanSyncCore))
+                                             return .authorized(Account(accountManager: accountManager, id: id, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, postbox: postbox, network: network, networkArguments: networkArguments, peerId: authorizedState.peerId, auxiliaryMethods: auxiliaryMethods, supplementary: supplementary, isSupportUser: isSupportUser, syncCoreVariant: syncCoreVariant))
                                          }
-@@ -1352,6 +1355,12 @@ public class Account {
+@@ -1353,6 +1356,12 @@ public class Account {
      public let hiddenStorySubscriptionsContext: StorySubscriptionsContext?
      
-     public init(accountManager: AccountManager<TelegramAccountManagerTypes>, id: AccountRecordId, basePath: String, testingEnvironment: Bool, postbox: Postbox, network: Network, networkArguments: NetworkInitializationArguments, peerId: PeerId, auxiliaryMethods: AccountAuxiliaryMethods, supplementary: Bool, isSupportUser: Bool, useLeanSyncCore: Bool = false) {
+     public init(accountManager: AccountManager<TelegramAccountManagerTypes>, id: AccountRecordId, basePath: String, testingEnvironment: Bool, postbox: Postbox, network: Network, networkArguments: NetworkInitializationArguments, peerId: PeerId, auxiliaryMethods: AccountAuxiliaryMethods, supplementary: Bool, isSupportUser: Bool, syncCoreVariant: LeanSyncCoreVariant = .old) {
 +        #if os(macOS)
 +        RegramAccountScope.shared.bind(postbox, accountId: peerId.toInt64())
 +        RegramAccountScope.shared.bind(network, accountId: peerId.toInt64())
@@ -2276,7 +2276,7 @@ index c3f81b5f19..6c0078e0f0 100644
          self.accountManager = accountManager
          self.id = id
          self.basePath = basePath
-@@ -1953,7 +1962,8 @@ public func standaloneStateManager(
+@@ -1956,7 +1965,8 @@ public func standaloneStateManager(
                                      phoneNumber: phoneNumber,
                                      useRequestTimeoutTimers: false,
                                      appConfiguration: .defaultValue,
@@ -2683,7 +2683,7 @@ index 1dba02a704..26b401f816 100644
                  case let .download(download):
                      return download.uploadPart(fileId: part.fileId, index: part.index, data: part.data, asBigPart: part.bigPart, bigTotalParts: part.bigTotalParts, useCompression: useCompression, onFloodWaitError: onFloodWaitError)
 diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
-index 1072269cd0..e5dc0de2a2 100644
+index 733fe86fd4..0975dd8f00 100644
 --- a/submodules/TelegramCore/Sources/Network/Network.swift
 +++ b/submodules/TelegramCore/Sources/Network/Network.swift
 @@ -1,3 +1,6 @@
@@ -3065,6 +3065,66 @@ index 5d933383fc..b406ed3174 100644
                                              })
                                          }
                                      default:
+diff --git a/submodules/TelegramCore/Sources/PendingMessages/StandaloneSendMessage.swift b/submodules/TelegramCore/Sources/PendingMessages/StandaloneSendMessage.swift
+index cbd41a9985..f0a6c8df34 100644
+--- a/submodules/TelegramCore/Sources/PendingMessages/StandaloneSendMessage.swift
++++ b/submodules/TelegramCore/Sources/PendingMessages/StandaloneSendMessage.swift
+@@ -839,7 +839,7 @@ private func sendUploadedGroupedMessageContent(
+     |> switchToLatest
+ }
+ 
+-public func standaloneSendMessage(account: Account, peerId: PeerId, text: String, attributes: [MessageAttribute], media: StandaloneMedia?, replyToMessageId: MessageId?, threadId: Int32? = nil) -> Signal<Float, StandaloneSendMessageError> {
++public func standaloneSendMessage(account: Account, peerId: PeerId, text: String, attributes: [MessageAttribute], media: StandaloneMedia?, replyToMessageId: MessageId?, threadId: Int64? = nil) -> Signal<Float, StandaloneSendMessageError> {
+     let content: Signal<StandaloneSendMessageEvent, StandaloneSendMessageError>
+     if let media = media {
+         switch media {
+@@ -885,7 +885,7 @@ public func standaloneSendMessage(account: Account, peerId: PeerId, text: String
+         }
+ }
+ 
+-private func sendMessageContent(account: Account, peerId: PeerId, attributes: [MessageAttribute], content: StandaloneMessageContent, threadId: Int32?) -> Signal<Void, StandaloneSendMessageError> {
++private func sendMessageContent(account: Account, peerId: PeerId, attributes: [MessageAttribute], content: StandaloneMessageContent, threadId: Int64?) -> Signal<Void, StandaloneSendMessageError> {
+     return account.postbox.transaction { transaction -> Signal<Void, StandaloneSendMessageError> in
+         if peerId.namespace == Namespaces.Peer.SecretChat {
+             // Secret chats cannot be written to from here.
+@@ -969,8 +969,16 @@ private func sendMessageContent(account: Account, peerId: PeerId, attributes: [M
+                             replyTo = .inputReplyToStory(.init(peer: inputPeer, storyId: replyToStoryId.id))
+                         }
+                     } else if let threadId {
+-                        flags |= 1 << 0
+-                        replyTo = .inputReplyToMessage(.init(flags: flags, replyToMsgId: threadId, topMsgId: threadId, replyToPeerId: nil, quoteText: nil, quoteEntities: nil, quoteOffset: nil, monoforumPeerId: nil, todoItemId: nil, pollOption: nil, quoteRich: nil))
++                        if peer.isMonoForum {
++                            if let monoforumInputPeer = transaction.getPeer(PeerId(threadId)).flatMap(apiInputPeer) {
++                                flags |= 1 << 0
++                                replyTo = .inputReplyToMonoForum(.init(monoforumPeerId: monoforumInputPeer))
++                            }
++                        } else if let topicId = Int32(exactly: threadId) {
++                            flags |= 1 << 0
++                            let replyFlags: Int32 = 1 << 0
++                            replyTo = .inputReplyToMessage(.init(flags: replyFlags, replyToMsgId: topicId, topMsgId: topicId, replyToPeerId: nil, quoteText: nil, quoteEntities: nil, quoteOffset: nil, monoforumPeerId: nil, todoItemId: nil, pollOption: nil, quoteRich: nil))
++                        }
+                     }
+ 
+                     sendMessageRequest = account.network.request(Api.functions.messages.sendMessage(flags: flags, peer: inputPeer, replyTo: replyTo, message: text, randomId: uniqueId, replyMarkup: nil, entities: messageEntities, scheduleDate: scheduleTime, scheduleRepeatPeriod: scheduleRepeatPeriod, sendAs: sendAsInputPeer, quickReplyShortcut: nil, effect: nil, allowPaidStars: allowPaidStars, suggestedPost: nil, richMessage: apiRichMessage))
+@@ -990,8 +998,16 @@ private func sendMessageContent(account: Account, peerId: PeerId, attributes: [M
+                             replyTo = .inputReplyToStory(.init(peer: inputPeer, storyId: replyToStoryId.id))
+                         }
+                     } else if let threadId {
+-                        flags |= 1 << 0
+-                        replyTo = .inputReplyToMessage(.init(flags: flags, replyToMsgId: threadId, topMsgId: threadId, replyToPeerId: nil, quoteText: nil, quoteEntities: nil, quoteOffset: nil, monoforumPeerId: nil, todoItemId: nil, pollOption: nil, quoteRich: nil))
++                        if peer.isMonoForum {
++                            if let monoforumInputPeer = transaction.getPeer(PeerId(threadId)).flatMap(apiInputPeer) {
++                                flags |= 1 << 0
++                                replyTo = .inputReplyToMonoForum(.init(monoforumPeerId: monoforumInputPeer))
++                            }
++                        } else if let topicId = Int32(exactly: threadId) {
++                            flags |= 1 << 0
++                            let replyFlags: Int32 = 1 << 0
++                            replyTo = .inputReplyToMessage(.init(flags: replyFlags, replyToMsgId: topicId, topMsgId: topicId, replyToPeerId: nil, quoteText: nil, quoteEntities: nil, quoteOffset: nil, monoforumPeerId: nil, todoItemId: nil, pollOption: nil, quoteRich: nil))
++                        }
+                     }
+                 
+                     if suggestedPost != nil {
 diff --git a/submodules/TelegramCore/Sources/Settings/PeerContactSettings.swift b/submodules/TelegramCore/Sources/Settings/PeerContactSettings.swift
 index 781ae41a03..51377b9e2e 100644
 --- a/submodules/TelegramCore/Sources/Settings/PeerContactSettings.swift
@@ -3211,7 +3271,7 @@ index d808db17e9..164e437384 100644
  }
  
 diff --git a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
-index 436b47dbb5..570ab4ecbd 100644
+index 40a0f7376b..e26880cdbb 100644
 --- a/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
 +++ b/submodules/TelegramCore/Sources/State/HistoryViewStateValidation.swift
 @@ -977,11 +977,7 @@ private func validateBatch(postbox: Postbox, network: Network, transaction: Tran
@@ -3299,7 +3359,7 @@ index 436b47dbb5..570ab4ecbd 100644
              var storeForwardInfo: StoreMessageForwardInfo?
              if let forwardInfo = currentMessage.forwardInfo {
 @@ -1664,6 +1674,7 @@ extension AccountStateManager.Impl {
-     func syncCoreHistoryValidationCommit(_ host: SyncCoreHost, token: SyncCoreToken, box: SyncCoreHistoryValidationBox) {
+     func syncCoreHistoryValidationCommit(_ host: any SyncCoreHosting, token: SyncCoreToken, box: SyncCoreHistoryValidationBox) {
          let queue = self.queue
          let postbox = self.postbox
 +        let accountPeerId = self.accountPeerId
@@ -4258,7 +4318,7 @@ index bfee4c32fc..0400d69575 100644
                  writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .mention, topMessageId: summary.range.maxId, count: summary.count, kind: .reset)
              }
 diff --git a/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift b/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
-index 7c45560168..858c3799fa 100644
+index e094003a6a..5b0b21d248 100644
 --- a/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
 +++ b/submodules/TelegramCore/Sources/State/ServerMessageMerge.swift
 @@ -6,7 +6,7 @@ import Postbox
@@ -4287,7 +4347,7 @@ index 7c45560168..858c3799fa 100644
              }
          }
      }
-@@ -41,5 +47,11 @@ func mergedServerMessageUpdate(previous previousMessage: Message, updated messag
+@@ -43,6 +49,12 @@ func mergedServerMessageUpdate(previous previousMessage: Message, updated messag
          updatedMedia = previousMessage.media
      }
  
@@ -4299,6 +4359,7 @@ index 7c45560168..858c3799fa 100644
 +
      return message.withUpdatedLocalTags(updatedLocalTags).withUpdatedFlags(updatedFlags).withUpdatedAttributes(updatedAttributes).withUpdatedMedia(updatedMedia)
  }
+ 
 diff --git a/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift b/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift
 index 4f072ed199..1634b33de9 100644
 --- a/submodules/TelegramCore/Sources/State/StoredMessageConfirmation.swift
@@ -4432,10 +4493,10 @@ index 8b053bf9e8..3994131c21 100644
                      addSynchronizePinnedChatsOperation(transaction: transaction, groupId: groupId)
                  }
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
-index e5be697c81..75a92563e6 100644
+index 6ff83ebff4..3e90915b37 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
 +++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Finalize.swift
-@@ -263,7 +263,7 @@ extension ReplayContext {
+@@ -274,7 +274,7 @@ extension ReplayContext {
              }).map({ $0.1 })
              for file in stickerFiles {
                  if let entry = CodableEntry(RecentMediaItem(file)) {
@@ -4534,7 +4595,7 @@ index 5244f7b51f..09ee3a5812 100644
              addedReactionEvents.append(generatedEvent)
          }
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift
-index f0fb1d560c..3662c99f82 100644
+index 1afb731463..a1d676d6fe 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift
 +++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift
 @@ -131,19 +131,15 @@ extension ReplayContext {
@@ -5317,7 +5378,7 @@ index 1257d6ab33..9c6009b9dc 100644
          } else {
              addedMessages.append(storeMessage)
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift
-index a8e5b04b9a..84fa19c3aa 100644
+index d5b37f2cc6..5a21577ee2 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift
 @@ -2,6 +2,9 @@ import Foundation
@@ -5329,8 +5390,8 @@ index a8e5b04b9a..84fa19c3aa 100644
 +#endif
  
  private class AdMessagesHistoryContextImpl {
-     final class CachedMessage: Equatable, Codable {
-@@ -451,7 +454,12 @@ private class AdMessagesHistoryContextImpl {
+     typealias CachedMessage = SponsoredMessageEntry
+@@ -145,7 +148,12 @@ private class AdMessagesHistoryContextImpl {
  
          self.stateValue = State(interPostInterval: nil, messages: [])
  
@@ -5344,7 +5405,7 @@ index a8e5b04b9a..84fa19c3aa 100644
              self.state.set(CachedState.getCached(postbox: account.postbox, peerId: peerId)
              |> mapToSignal { cachedState -> Signal<State, NoError> in
                  if let cachedState = cachedState, cachedState.timestamp >= Int32(Date().timeIntervalSince1970) - 5 * 60 {
-@@ -477,6 +485,11 @@ private class AdMessagesHistoryContextImpl {
+@@ -171,6 +179,11 @@ private class AdMessagesHistoryContextImpl {
      }
      
      func activate() {
@@ -5356,7 +5417,7 @@ index a8e5b04b9a..84fa19c3aa 100644
          if self.isActivated {
              return
          }
-@@ -631,10 +644,43 @@ private class AdMessagesHistoryContextImpl {
+@@ -276,10 +289,43 @@ private class AdMessagesHistoryContextImpl {
  public class AdMessagesHistoryContext {
      private let queue = Queue()
      private let impl: QueueLocalObject<AdMessagesHistoryContextImpl>
@@ -5400,7 +5461,7 @@ index a8e5b04b9a..84fa19c3aa 100644
          return Signal { subscriber in
              let disposable = MetaDisposable()
              
-@@ -647,9 +693,11 @@ public class AdMessagesHistoryContext {
+@@ -292,9 +338,11 @@ public class AdMessagesHistoryContext {
              
              return disposable
          }
@@ -6710,7 +6771,7 @@ index 0000000000..bbd3e9f625
 +    }
 +}
 diff --git a/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift b/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift
-index d9cc47c895..a917d63ad8 100644
+index ee1e3f6d5b..8a845e5099 100644
 --- a/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift
 +++ b/submodules/TelegramCore/Tests/ServerMessageMergeTests.swift
 @@ -31,6 +31,35 @@ final class ServerMessageMergeTests: XCTestCase {
@@ -6746,6 +6807,6 @@ index d9cc47c895..a917d63ad8 100644
 +        XCTAssertFalse(edited.attributes.contains { $0 is RegramTranslationMessageAttribute })
 +    }
 +
-     // A purchased paid post must not fall back to its locked preview.
-     func testUnlockedPaidMediaSurvives() {
-         let image = TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.CloudImage, id: 1), representations: [], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+     private let account = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(7))
+     private let like = MessageReaction.Reaction.builtin("👍")
+ 

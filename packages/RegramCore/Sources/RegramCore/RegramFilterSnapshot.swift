@@ -12,7 +12,7 @@ public struct RegramFilterSnapshot {
     public init(settings: RegramAccountSettings) {
         rules = settings.filterRules
         hasEnabledRules = rules.contains { $0.isEnabled && !$0.pattern.isEmpty }
-        hiddenAuthors = Set(settings["blockedPeerIds"].strings.compactMap(Int64.init))
+        hiddenAuthors = Set(settings["blockedPeerIds"].strings.compactMap(RegramPeerId.parseStoredBlockedId))
         ignoredChats = Set(settings["messageFilterDisabledPeerIds"].strings.compactMap(Int64.init))
         retainRevokedMessages = settings["antiRevoke"].bool
         retainedChats = Set(settings["antiRevokePeerIds"].strings.compactMap(Int64.init))
@@ -25,17 +25,18 @@ public struct RegramFilterSnapshot {
         (retainRevokedMessages || retainedChats.contains(peerId)) && (!excludeRevokedBots || !authorIsBot)
     }
 
-    public func shouldHide(text: String, peerId: Int64, authorId: Int64?, incoming: Bool) -> Bool {
-        shouldHide(peerId: peerId, authorId: authorId, incoming: incoming, text: { text })
+    public func shouldHide(text: String, peerId: Int64, authorId: Int64?, forwardedAuthorIds: [Int64] = [], incoming: Bool) -> Bool {
+        shouldHide(peerId: peerId, authorId: authorId, forwardedAuthorIds: forwardedAuthorIds, incoming: incoming, text: { text })
     }
 
-    public func shouldHide(peerId: Int64, authorId: Int64?, incoming: Bool, text: () -> String) -> Bool {
-        decision(peerId: peerId, authorId: authorId, incoming: incoming, text: text) == .hide
+    public func shouldHide(peerId: Int64, authorId: Int64?, forwardedAuthorIds: [Int64] = [], incoming: Bool, text: () -> String) -> Bool {
+        decision(peerId: peerId, authorId: authorId, forwardedAuthorIds: forwardedAuthorIds, incoming: incoming, text: text) == .hide
     }
 
-    public func decision(peerId: Int64, authorId: Int64?, incoming: Bool, text: () -> String) -> RGMessageFilter.Decision {
+    public func decision(peerId: Int64, authorId: Int64?, forwardedAuthorIds: [Int64] = [], incoming: Bool, text: () -> String) -> RGMessageFilter.Decision {
         guard incoming else { return .show }
         if let authorId, hiddenAuthors.contains(authorId) { return .hide }
+        if forwardedAuthorIds.contains(where: { hiddenAuthors.contains($0) }) { return .hide }
         guard !ignoredChats.contains(peerId), hasEnabledRules else { return .show }
         return RGMessageFilter.decision(text: text(), peerId: peerId, rules: rules)
     }
@@ -43,8 +44,23 @@ public struct RegramFilterSnapshot {
 
 public final class RegramTemporaryReveal {
     public static let shared = RegramTemporaryReveal()
+    public static let preferenceKey = "regram.temporaryReveal"
     private let lock = NSLock()
     private var deadlines: [String: TimeInterval] = [:]
+
+    public func activeRevealedPeerIds(accountId: Int64) -> Set<Int64> {
+        let now = ProcessInfo.processInfo.systemUptime
+        let prefix = "\(accountId):"
+        lock.lock()
+        defer { lock.unlock() }
+        var result = Set<Int64>()
+        for (entry, deadline) in deadlines where deadline > now && entry.hasPrefix(prefix) {
+            if let peerId = Int64(entry.dropFirst(prefix.count)) {
+                result.insert(peerId)
+            }
+        }
+        return result
+    }
 
     public func isRevealed(accountId: Int64, peerId: Int64) -> Bool {
         lock.lock()
@@ -65,7 +81,7 @@ public final class RegramTemporaryReveal {
         lock.lock()
         deadlines[key] = enabled ? deadline : nil
         lock.unlock()
-        NotificationCenter.default.post(name: RegramPreferences.didChange, object: accountId)
+        NotificationCenter.default.post(name: RegramPreferences.didChange, object: accountId, userInfo: [RegramPreferences.changedKeysUserInfoKey: Set([Self.preferenceKey])])
         guard enabled else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self] in
             guard let self else { return }
@@ -73,7 +89,7 @@ public final class RegramTemporaryReveal {
             guard self.deadlines[key] == deadline else { self.lock.unlock(); return }
             self.deadlines.removeValue(forKey: key)
             self.lock.unlock()
-            NotificationCenter.default.post(name: RegramPreferences.didChange, object: accountId)
+            NotificationCenter.default.post(name: RegramPreferences.didChange, object: accountId, userInfo: [RegramPreferences.changedKeysUserInfoKey: Set([Self.preferenceKey])])
         }
     }
 
@@ -83,6 +99,6 @@ public final class RegramTemporaryReveal {
         lock.lock()
         deadlines = deadlines.filter { !$0.key.hasPrefix("\(accountId):") }
         lock.unlock()
-        NotificationCenter.default.post(name: RegramPreferences.didChange, object: accountId)
+        NotificationCenter.default.post(name: RegramPreferences.didChange, object: accountId, userInfo: [RegramPreferences.changedKeysUserInfoKey: Set([Self.preferenceKey])])
     }
 }

@@ -1400,6 +1400,14 @@ public final class RegramAdFilterSession {
         return value
     }
 
+    private func canProject(_ message: Message, accountPeerId: PeerId, settings: RegramAccountSettings, revealedPeerIds: Set<Int64>) -> Bool {
+        guard rgCanCorrectAds(message), message.effectivelyIncoming(accountPeerId), rgIsAdFilteringPeer(message),
+            message.adAttribute == nil, message.activeEphemeralReplacementMessage == nil
+        else { return false }
+        let peerId = message.id.peerId.toInt64()
+        return settings.reSieveEnabled(for: peerId) && !revealedPeerIds.contains(peerId)
+    }
+
     private func canProject(_ message: Message, accountPeerId: PeerId) -> Bool {
         guard rgCanCorrectAds(message), message.effectivelyIncoming(accountPeerId), rgIsAdFilteringPeer(message),
             message.adAttribute == nil, message.activeEphemeralReplacementMessage == nil
@@ -1430,6 +1438,57 @@ public final class RegramAdFilterSession {
 
     public func isPrepared(_ message: Message, accountPeerId: PeerId, scope: Scope? = nil) -> Bool {
         !canProject(message, accountPeerId: accountPeerId) || prepared(message, scope: scope)?.completed == true
+    }
+
+    public func evaluateChatList(messages: [Message], accountPeerId: PeerId, scope: Scope?, settings: RegramAccountSettings, revealedPeerIds: Set<Int64>) -> (unprepared: Bool, hidden: Set<MessageId>, displayed: [Message]) {
+        guard settings["reSieveEnabled"].bool else {
+            return (false, [], messages)
+        }
+        struct Album: Hashable {
+            let peerId: PeerId
+            let namespace: Int32
+            let key: Int64
+        }
+        var unprepared = false
+        var values: [MessageId: Cached] = [:]
+        var hidden = Set<MessageId>()
+        for message in messages {
+            guard canProject(message, accountPeerId: accountPeerId, settings: settings, revealedPeerIds: revealedPeerIds) else { continue }
+            if let value = prepared(message, scope: scope) {
+                if !value.completed { unprepared = true }
+                values[message.id] = value
+                if value.projection?.disposition == .hide { hidden.insert(message.id) }
+            } else {
+                unprepared = true
+            }
+        }
+        var albums: [Album: [Message]] = [:]
+        for message in messages {
+            if let key = message.groupingKey {
+                albums[Album(peerId: message.id.peerId, namespace: message.id.namespace, key: key), default: []].append(message)
+            }
+        }
+        for members in albums.values {
+            let captions = members.filter {
+                !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || $0.attributes.contains { $0 is ReplyMarkupMessageAttribute }
+            }
+            guard !captions.isEmpty, captions.allSatisfy({ hidden.contains($0.id) }),
+                members.allSatisfy({ values[$0.id]?.preservesMedia == false })
+            else { continue }
+            for message in members where values[message.id]?.input.hasMedia == true { hidden.insert(message.id) }
+        }
+        var displayed: [Message] = []
+        displayed.reserveCapacity(messages.count)
+        for message in messages where !hidden.contains(message.id) {
+            let original = rgAdOriginalMessage(message)
+            if let value = values[original.id], let projection = value.projection, projection.disposition == .trim {
+                displayed.append(displayBody(original, value: value, projection: projection))
+            } else {
+                displayed.append(original)
+            }
+        }
+        return (unprepared, hidden, displayed)
     }
 
     public func hiddenMessageIds(in messages: [Message], accountPeerId: PeerId, scope: Scope? = nil) -> Set<MessageId> {
@@ -1513,6 +1572,10 @@ public final class RegramAdFilterSession {
         guard let value = projection(message, accountPeerId: accountPeerId, scope: scope), let projection = value.projection,
             projection.disposition == .trim || clearHiddenBody
         else { return message }
+        return displayBody(message, value: value, projection: projection)
+    }
+
+    private func displayBody(_ message: Message, value: Cached, projection: RGAdProjection) -> Message {
         let removed = projection.removedRanges
         let stripTranslation = projection.disposition == .hide || !removed.isEmpty
         if rgAdRichPage(message) != nil {

@@ -1,6 +1,6 @@
+import TGUIKit
 import TelegramContext
-import InputDataUI
 
-public func RegramTransferStatisticsController(context: any AccountContextProtocol) -> InputDataController {
+public func RegramTransferStatisticsController(context: any AccountContextProtocol) -> ViewController {
     RegramDiagnosticsController(context: context, focusSetting: "transfer")
 }

@@ -9,6 +9,7 @@ let deps: [(String, String)] = [
     ("TelegramUtils", "../TelegramUtils"),
     ("VideoPreload", "../VideoPreload"),
     ("TelegramMediaImages", "../TelegramMediaImages"),
+    ("MediaBoxAsset", "../MediaBoxAsset"),
     ("MediaFetchPolicy", "../MediaFetchPolicy"),
     ("MediaFileSaving", "../MediaFileSaving"),
     ("MessageUtils", "../MessageUtils"),

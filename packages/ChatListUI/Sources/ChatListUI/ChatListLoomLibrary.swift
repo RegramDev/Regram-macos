@@ -10,6 +10,8 @@ import TelegramTheme
 import TelegramUtils
 import MessageUtils
 import MessageTextUtils
+import ChatHistoryModel
+import RegramCore
 import HiddenChats
 import InputDataUI
 import PremiumStatusViews
@@ -89,12 +91,14 @@ public enum ChatListLoomLibrary {
     }
 
     public static func savedRecord(peer: Peer?, peerId: PeerId, messages: [Message], renderedPeer: EngineRenderedPeer, pinned: Bool, muted: Bool, context: any AccountContextProtocol) -> Value {
-        let message = messages.first
+        let accountId = context.peerId.toInt64()
+        let visibleMessages = messages.filter { !$0.rgIsRevoked && !regramShouldHideMessage($0, accountId: accountId) }
+        let message = visibleMessages.first(where: { !$0.text.isEmpty }) ?? visibleMessages.first
         var date = ""
         if let message = message {
             date = DateUtils.string(forMessageListDate: Int32(clamping: Int64(TimeInterval(message.timestamp) - context.timeDifference)))
         }
-        let attributed = ChatListLockdownPreview.text(chatListText(account: context.account, for: message, messagesCount: messages.count, renderedPeer: renderedPeer, draft: nil, folder: false, applyUserName: false, isPremium: context.isPremium), message: message).previewPrefix(lines: 2).trimmed
+        let attributed = ChatListLockdownPreview.text(chatListText(account: context.account, for: message, messagesCount: visibleMessages.count, renderedPeer: renderedPeer, draft: nil, folder: false, applyUserName: false, isPremium: context.isPremium), message: message).previewPrefix(lines: 2).trimmed
         let spans = ChatListLoomRows.spans(attributed, base: theme.colors.grayText, staticEmoji: context.isLite(.emoji))
         let text: String
         if case let .spans(parsed) = spans {
@@ -125,7 +129,7 @@ public enum ChatListLoomLibrary {
             if let user = peer as? TelegramUser, user.firstName == nil, user.lastName == nil {
                 row["peerKind"] = .string("deleted")
             } else {
-                row["title"] = .string(peer?.displayTitle ?? "")
+                row["title"] = .string(RGGroupRemarks.shared.name(accountId: accountId, peerId: peerId.toInt64()) ?? peer?.displayTitle ?? "")
             }
             row["avatar"] = .string(LoomPeerAvatars.name(peerId))
         }
@@ -189,7 +193,7 @@ public enum ChatListLoomLibrary {
         return [
             "icon.chatListOpenApps": { upright(icons.chatlist_apps) },
             "icon.chatListPinnedActive": { upright(icons.pinnedImageSelected) },
-            "icon.chatListMutedActive": { upright(icons.dialogMuteImageSelected) },
+            "icon.chatListMutedActive": { icons.dialogMuteImageSelected },
             "icon.chatListSecret": { upright(icons.secretImage) },
             "icon.chatListSecretActive": { upright(icons.secretImageSelected) },
             "icon.chatListSending": { upright(icons.sendingImage) },

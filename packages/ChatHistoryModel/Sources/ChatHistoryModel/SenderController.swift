@@ -525,7 +525,7 @@ public class Sender: NSObject {
                   let decoded = ImageDecodeClient.shared.decodeSynchronously(data, options: ImageDecodeOptions(probeOnly: true)) {
             let size = decoded.orientation >= 5 ? NSSize(width: decoded.originalSize.height, height: decoded.originalSize.width) : decoded.originalSize
             attrs.append(TelegramMediaFileAttribute.ImageSize(size: size.pixel))
-            attrs.append(TelegramMediaFileAttribute.FileName(fileName: path.nsstring.lastPathComponent))
+            attrs.append(TelegramMediaFileAttribute.FileName(fileName: RegramClipboardImages.displayFileName(for: path)))
             
             if mime.hasPrefix("image/webp") {
                 attrs.append(.Sticker(displayText: "", packReference: nil, maskData: nil))
@@ -537,12 +537,12 @@ public class Sender: NSObject {
             }
             
             attrs.append(TelegramMediaFileAttribute.ImageSize(size: size.pixel))
-            attrs.append(TelegramMediaFileAttribute.FileName(fileName: path.nsstring.lastPathComponent))
+            attrs.append(TelegramMediaFileAttribute.FileName(fileName: RegramClipboardImages.displayFileName(for: path)))
             attrs.append(.Sticker(displayText: "", packReference: nil, maskData: nil))
 
         } else {
             let getname:(String)->String = { path in
-                var result: String = path.nsstring.lastPathComponent
+                var result: String = RegramClipboardImages.displayFileName(for: path)
                 if result.contains("tg_temp_archive_") {
                     result = "Telegram Archive"
                 }

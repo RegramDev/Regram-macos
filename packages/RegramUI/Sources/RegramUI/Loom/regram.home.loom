@@ -1,0 +1,59 @@
+meta backKeyPassThrough = true
+meta swipeBackUsesDistanceThreshold = true
+
+import regramHome
+import ui
+
+state query = ""
+state data = ["placeholder": "", "empty": "", "groups": [], "searching": false] from regramHome.state(query)
+
+on open(id) {
+    regramHome.open(id)
+}
+
+SettingsScreen {
+    SectionGap().frame(height: 12)
+    Card(trailing: 0) {
+        SearchRow(text: $query, id: "search", placeholder: data.placeholder)
+    }
+    if data.searching && count(data.groups) == 0 {
+        VStack(spacing: 0) {
+            EmptyState(text: data.empty)
+        }.frame(height: 220).fillWidth()
+    } else {
+        for group in slice(data.groups, 0, 64) key group.id {
+            SectionGap()
+            if group.header != "" {
+                Header(text: group.header)
+            }
+            Card {
+                for row, i in slice(group.rows, 0, 250) key row.id {
+                    if i > 0 { RowSeparator(inset: row.icon != "" ? 34 : 0) }
+                    Row(id: row.destination, height: row.desc != "" ? 48 : listRowHeight) {
+                        if row.icon != "" {
+                            Image(row.icon).frame(width: 24, height: 24).margin(trailing: 10)
+                        }
+                        if row.desc != "" {
+                            VStack(spacing: 2, alignment: .leading) {
+                                if row.spans != nil {
+                                    Text(spans: row.spans).font(.row).lineLimit(1)
+                                } else {
+                                    Text(row.title).font(.row).color(.text).lineLimit(1)
+                                }
+                                Text(row.desc).font(.body).color(.secondary).lineLimit(1)
+                            }.padding(v: 6).grow(1)
+                        } else {
+                            if row.spans != nil {
+                                Text(spans: row.spans).font(.row).lineLimit(1).grow(1)
+                            } else {
+                                RowTitle(text: row.title)
+                            }
+                            Spacer()
+                        }
+                        RowNext()
+                    }
+                }
+            }
+        }
+    }
+}

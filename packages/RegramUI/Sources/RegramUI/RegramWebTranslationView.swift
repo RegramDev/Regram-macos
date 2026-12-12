@@ -3,6 +3,10 @@ import WebKit
 import TGUIKit
 import TelegramTheme
 
+private func regramNativeTextHeight(_ text: NSAttributedString, width: CGFloat) -> CGFloat {
+    ceil(text.boundingRect(with: NSSize(width: max(1, width - 4), height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + 2
+}
+
 final class RegramWebTranslationView: View {
     let webView: WKWebView
     let translate = NSButton(title: "", target: nil, action: nil)
