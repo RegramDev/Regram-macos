@@ -275,7 +275,7 @@ public struct RegramBottomBarSettings: Equatable {
 
 public extension RegramBottomBarSettings {
     static let storageKey = "bottomBarLayout"
-    static let preferenceKeys: Set<String> = [storageKey, "native.showContactsTab", "native.showCallsTab", "sidebarOrder", "sidebarHiddenTabs", "hideTabBar", "showTabNames", "tabBarWidthPercent"]
+    static let preferenceKeys: Set<String> = [storageKey, "native.showContactsTab", "native.showCallsTab", "native.showNewsTab", "sidebarOrder", "sidebarHiddenTabs", "hideTabBar", "showTabNames", "tabBarWidthPercent"]
 
     init(storedValues values: [String: String]) {
         self.init(

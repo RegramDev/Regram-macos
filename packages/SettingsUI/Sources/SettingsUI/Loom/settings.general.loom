@@ -6,7 +6,7 @@ meta swipeBackUsesDistanceThreshold = true
 
 import generalSettings
 
-state data = ["ready": false, "liteMode": false, "spellWhileTyping": false, "spellGrammar": false, "spellAuto": false, "emojiReplacements": false, "predictEmoji": true, "bigEmoji": false, "showAssistant": false, "contactsTab": false, "callsTab": false, "statusBar": false, "previewChats": false, "rtf": false, "largePhotos": false, "forceTouch": nil, "sending": "enter", "profileId": false, "plugins": false, "loomDeveloper": false] from generalSettings.state()
+state data = ["ready": false, "liteMode": false, "spellWhileTyping": false, "spellGrammar": false, "spellAuto": false, "emojiReplacements": false, "predictEmoji": true, "bigEmoji": false, "showAssistant": false, "contactsTab": false, "callsTab": false, "newsTab": true, "newsTabTitle": "", "statusBar": false, "previewChats": false, "rtf": false, "largePhotos": false, "forceTouch": nil, "sending": "enter", "profileId": false, "plugins": false, "loomDeveloper": false] from generalSettings.state()
 
 let forceTouchActions = ["edit": 0, "reply": 1, "forward": 2, "react": 4]
 
@@ -64,6 +64,10 @@ SettingsScreen {
                 RowSeparator()
             }
             SwitchRow(title: l10n("GeneralSettings.ShowCallsTab"), on: data.callsTab, id: "callsTab")
+            if data.newsTabTitle {
+                RowSeparator()
+                SwitchRow(title: data.newsTabTitle, on: data.newsTab, id: "newsTab")
+            }
             RowSeparator()
             SwitchRow(title: l10n("GeneralSettings.StatusBarItem"), on: data.statusBar, id: "statusBar")
             RowSeparator()

@@ -27,8 +27,8 @@ final class GeneralSettingsFlowTests: XCTestCase {
         runtime.perform(action: try XCTUnwrap(row.style.onTap), on: row)
     }
 
-    private static func state(predict: Bool = true, assistant: Bool = false, forceTouch: Int = 1, sending: String = "enter") -> Value {
-        var fields: [String: Value] = ["ready": .bool(true), "predictEmoji": .bool(predict), "showAssistant": .bool(assistant), "forceTouch": .int(forceTouch), "sending": .string(sending), "liteMode": .bool(true), "plugins": .bool(true)]
+    private static func state(predict: Bool = true, assistant: Bool = false, newsTabTitle: String = "", newsTab: Bool = true, forceTouch: Int = 1, sending: String = "enter") -> Value {
+        var fields: [String: Value] = ["ready": .bool(true), "predictEmoji": .bool(predict), "showAssistant": .bool(assistant), "newsTab": .bool(newsTab), "newsTabTitle": .string(newsTabTitle), "forceTouch": .int(forceTouch), "sending": .string(sending), "liteMode": .bool(true), "plugins": .bool(true)]
         for key in ["spellWhileTyping", "spellGrammar", "spellAuto", "emojiReplacements", "bigEmoji", "contactsTab", "callsTab", "statusBar", "previewChats", "rtf", "largePhotos", "profileId"] {
             fields[key] = .bool(false)
         }
@@ -92,5 +92,15 @@ final class GeneralSettingsFlowTests: XCTestCase {
         }
         pump(runtime)
         XCTAssertEqual(h.calls, ["open liteMode", "toggle spellGrammar", "toggle callsTab", "open shortcuts", "toggle rtf", "setForceTouch react", "setSending cmdEnter", "open calls", "toggle profileId", "open plugins"])
+    }
+
+    func testNewsTabRowAndToggle() throws {
+        let h = Harness()
+        let runtime = try runtime(h)
+        h.push?(Self.state(newsTabTitle: "Show News Tab", newsTab: true))
+        XCTAssertTrue(ids(runtime).contains("newsTab"))
+        try tap(runtime, "newsTab")
+        pump(runtime)
+        XCTAssertEqual(h.calls, ["toggle newsTab"])
     }
 }
