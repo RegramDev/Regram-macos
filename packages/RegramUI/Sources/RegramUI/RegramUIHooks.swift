@@ -14,7 +14,7 @@ public struct RegramUIHooks {
     public var openPeerInfo: (any AccountContextProtocol, PeerId) -> Void = { context, peerId in RegramUIHooks.shared.openPeer(context, peerId) }
     public var openNativeSettings: (any AccountContextProtocol, String) -> Void = { _, _ in }
     public var restartApplication: () -> Void = {}
-    public var makeUpdateController: () -> InputDataController? = { nil }
+    public var makeUpdateController: (any AccountContextProtocol) -> ViewController? = { _ in nil }
 
     public init() {}
     public static var shared = RegramUIHooks()

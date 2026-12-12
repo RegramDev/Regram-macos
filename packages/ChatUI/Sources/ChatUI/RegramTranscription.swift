@@ -8,16 +8,18 @@ import RegramCore
 import RegramServices
 
 func regramCanTranscribe(_ message: Message, settings: RegramAccountSettings, cachedData: CachedPeerData? = nil) -> Bool {
-    ["apple", "openAICompatible"].contains(settings["transcriptionBackend"].string) && message.id.namespace == Namespaces.Message.Cloud && message.id.peerId.namespace != Namespaces.Peer.SecretChat && !message.containsSecretMedia && !message.isCopyProtected(cachedData: cachedData) && !message.attributes.contains(where: { $0 is AutoclearTimeoutMessageAttribute })
+    ["apple", "openAICompatible"].contains(settings["transcriptionBackend"].string) && message.id.namespace == Namespaces.Message.Cloud && message.id.peerId.namespace != Namespaces.Peer.SecretChat && !message.containsSecretMedia && !message.isCopyProtected(cachedData: cachedData) && !message.attributes.contains(where: { $0 is AutoclearTimeoutMessageAttribute || $0 is AutoremoveTimeoutMessageAttribute || $0 is RGRevokedMessageAttribute })
 }
 
 private func regramDownloadAudio(account: Account, message: Message, file: TelegramMediaFile) -> Signal<String, RGTranscriptionError> {
     Signal { subscriber in
         let disposables = DisposableSet()
         let reference = MediaResourceReference.media(media: .message(message: MessageReference(message), media: file), resource: file.resource)
-        disposables.add(fetchedMediaResource(mediaBox: account.postbox.mediaBox, userLocation: .peer(message.id.peerId), userContentType: .audio, reference: reference).start())
+        disposables.add(fetchedMediaResource(mediaBox: account.postbox.mediaBox, userLocation: .peer(message.id.peerId), userContentType: .audio, reference: reference).start(error: { _ in
+            subscriber.putError(.download)
+        }))
         disposables.add((account.postbox.mediaBox.resourceData(file.resource) |> filter { $0.complete } |> take(1)).start(next: { data in
-            subscriber.putNext(data.path)
+            subscriber.putNext(data.storagePath)
             subscriber.putCompletion()
         }))
         return disposables
@@ -122,21 +124,22 @@ func regramTranscribeMessage(account: Account, message: Message, settings: Regra
     let resourceId = message.media.compactMap { $0 as? TelegramMediaFile }.first(where: { $0.isVoice || $0.isInstantVideo })?.resource.id
     return RegramTranscriptionTasks.shared.perform(key: regramTranscriptionTaskKey(accountId: accountId, messageId: messageId), revision: Int64(message.stableVersion), threadId: message.threadId) { [weak account] isCurrent in
         guard let account, isCurrent() else { return .fail(.cancelled) }
-        return account.postbox.transaction { transaction -> Message? in
-            if let cached = transaction.getPeerCachedData(peerId: messageId.peerId) as? CachedUserData, cached.flags.contains(.copyProtectionEnabled) || cached.flags.contains(.myCopyProtectionEnabled) { return nil }
-            return transaction.getMessage(messageId)
+        return account.postbox.transaction { transaction -> (Message, CachedPeerData?)? in
+            let cached = transaction.getPeerCachedData(peerId: messageId.peerId)
+            guard let current = transaction.getMessage(messageId), !current.isCopyProtected(cachedData: cached) else { return nil }
+            return (current, cached)
         }
         |> castError(RGTranscriptionError.self)
-        |> mapToSignal { current in
-            guard let current, isCurrent(), let resourceId, current.media.compactMap({ $0 as? TelegramMediaFile }).contains(where: { ($0.isVoice || $0.isInstantVideo) && $0.resource.id == resourceId }) else { return .fail(.cancelled) }
+        |> mapToSignal { value in
+            guard let (current, cached) = value, isCurrent(), let resourceId, current.media.compactMap({ $0 as? TelegramMediaFile }).contains(where: { ($0.isVoice || $0.isInstantVideo) && $0.resource.id == resourceId }) else { return .fail(.cancelled) }
             let currentSettings = RegramPreferences.shared.settings(accountId: accountId)
-            return regramPerformTranscription(account: account, message: current, settings: currentSettings, language: language, isCurrent: isCurrent)
+            return regramPerformTranscription(account: account, message: current, cachedData: cached, settings: currentSettings, language: language, isCurrent: isCurrent)
         }
     }
 }
 
-private func regramPerformTranscription(account: Account, message: Message, settings: RegramAccountSettings, language: String, isCurrent: @escaping () -> Bool) -> Signal<Void, RGTranscriptionError> {
-    guard regramCanTranscribe(message, settings: settings), let file = message.media.compactMap({ $0 as? TelegramMediaFile }).first(where: { $0.isVoice || $0.isInstantVideo }) else { return .fail(.invalidAudio) }
+private func regramPerformTranscription(account: Account, message: Message, cachedData: CachedPeerData?, settings: RegramAccountSettings, language: String, isCurrent: @escaping () -> Bool) -> Signal<Void, RGTranscriptionError> {
+    guard regramCanTranscribe(message, settings: settings, cachedData: cachedData), let file = message.media.compactMap({ $0 as? TelegramMediaFile }).first(where: { $0.isVoice || $0.isInstantVideo }) else { return .fail(.invalidAudio) }
     let accountId = account.peerId.toInt64()
     let external = settings["transcriptionBackend"].string == "openAICompatible"
     let configuration: RGSTTConfiguration?
@@ -152,11 +155,11 @@ private func regramPerformTranscription(account: Account, message: Message, sett
     |> timeout(180, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.timeout))
     |> mapToSignal { text in
         account.postbox.transaction { transaction -> Bool in
-            if let cached = transaction.getPeerCachedData(peerId: message.id.peerId) as? CachedUserData, cached.flags.contains(.copyProtectionEnabled) || cached.flags.contains(.myCopyProtectionEnabled) { return false }
+            let cached = transaction.getPeerCachedData(peerId: message.id.peerId)
             var applied = false
             transaction.updateMessage(message.id) { current in
                 let currentSettings = RegramPreferences.shared.settings(accountId: accountId)
-                guard isCurrent(), current.stableVersion == message.stableVersion, currentSettings.hasSameTranscriptionConfiguration(as: settings) else { return .skip }
+                guard isCurrent(), current.stableVersion == message.stableVersion, currentSettings.hasSameTranscriptionConfiguration(as: settings), regramCanTranscribe(current, settings: currentSettings, cachedData: cached) else { return .skip }
                 var attributes = current.attributes.filter { !($0 is AudioTranscriptionMessageAttribute) }
                 attributes.append(AudioTranscriptionMessageAttribute(id: 0, text: text, isPending: false, didRate: true, error: nil, source: external ? .external : .local))
                 applied = true

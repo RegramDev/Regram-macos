@@ -44,7 +44,7 @@ public struct RegramSettingsBackup: Codable, Equatable {
         .messages: ["messageBookmarksEnabled", "alignOwnMessagesLeft", "contextShowSelectFromUser", "contextShowSaveToCloud", "contextShowRestrict", "contextShowHideForwardName", "contextShowReport", "contextShowReply", "contextShowPin", "contextShowSaveMedia", "contextShowMessageReplies", "contextShowJson", "contextShowRepeatForward", "contextShowRepeatCopy", "contextShowEditHistory", "contextMenuOrder", "contextMenuDisabledItems", "mentionAsUserIdLink", "disableLinkPreview", "fixLinkPreviews", "linkPreviewXHost", "linkPreviewInstagramHost", "defaultEmojisFirst", "messageDoubleTapActionOutgoing", "messageDoubleTapAction", "messageDoubleTapActionWithoutEditPermission", "showMessageId", "automaticallyRevealSpoilers", "showForwardedMessageDate", "forceEmojiTab", "panguSpacing", "defaultOutgoingFormatting", "sendWithReturnKey", "hideRecordingButton", "disableSendAsButton", "chatPreferences", "features.autoInlineBotEnabled", "features.tapMessageRowToOpenContextMenu", "features.confirmUnpin", "features.enablePanguOnEditing", "features.enablePanguOnReceiving"],
         .privacy: ["hidePhoneInSettings", "profileDefaultTabGroupsInCommon", "showDC", "showCreationDate", "showRegDate", "showProfileId", "confirmCalls", "messageFilterRules", "blockedPeerIds", "messageFilterDisabledPeerIds", "reSieveEnabled", "reSieveDisabledPeerIds", "antiRevokePeerIds", "disableAllAds", "antiRevoke", "antiRevokeSkipBots", "revokedMarkerStyle", "revokedMarkerText", "revokedMarkerColor", "revokedMarkerDimMessages", "saveEditHistory", "antiAutoDelete", "antiSelfDestruct", "allowSavingProtectedContent", "allowDownloadingStories", "ghostDontReadStories", "ghostDontSendOnline", "ghostDontSendTyping", "storyStealthMode", "warnOnStoriesOpen", "features.hideSavedAndArchivedMessagesInList", "features.hidePrivateChatActivities", "features.disableChatAvatarStories"],
         .translation: ["sttBaseURL", "sttEndpoint", "sttModel", "sttLanguage", "sttPrompt", "translationLLMAPIFormat", "translationLLMBaseURL", "translationLLMEndpoint", "translationLLMModel", "translationLLMPrompt", "translationLLMUseContext", "translationLLMTemperatureTenths", "quickTranslateButton", "translationBackend", "transcriptionBackend", "outgoingLanguageTranslation"],
-        .media: ["clipboardOriginalImages", "forceBuiltInMic", "uploadSpeedBoost", "downloadSpeedBoost", "showMediaMetadata", "defaultVideoQuality", "customDoHEnabled", "customDoHEndpoint", "ipVersionPolicy", "disableBackupAddresses", "localDNSForProxyHost", "sendLargePhotos", "outgoingPhotoQuality", "native.enableVoipTcp"],
+        .media: ["clipboardOriginalImages", "forceBuiltInMic", "uploadSpeedBoost", "downloadSpeedBoost", "showMediaMetadata", "defaultVideoQuality", "customDoHEnabled", "customDoHEndpoint", "ipVersionPolicy", "disableBackupAddresses", "localDNSForProxyHost", "sendLargePhotos", "outgoingPhotoQuality", "native.enableVoipTcp", "maxAccountsLimit"],
         .notifications: ["pinnedMessageNotifications", "mentionsAndRepliesNotifications", "pinnedMessageNotificationsExceptions", "mentionsAndRepliesNotificationsExceptions", "filterNotifications"]
     ]
 
@@ -56,8 +56,22 @@ public struct RegramSettingsBackup: Codable, Equatable {
     }
 
     public static func read(from url: URL) throws -> RegramSettingsBackup {
-        guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= maximumBytes else { throw Failure.tooLarge }
-        return try decode(Data(contentsOf: url, options: .mappedIfSafe))
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true else { throw Failure.invalidValue("file") }
+        if let size = values.fileSize, size > maximumBytes { throw Failure.tooLarge }
+        guard let stream = InputStream(url: url) else { throw Failure.invalidValue("file") }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 16384)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count < 0 { throw stream.streamError ?? Failure.invalidValue("file") }
+            if count == 0 { break }
+            data.append(contentsOf: buffer[0..<count])
+            if data.count > maximumBytes { throw Failure.tooLarge }
+        }
+        return try decode(data)
     }
 
     public static func decode(_ data: Data) throws -> RegramSettingsBackup {
@@ -161,6 +175,7 @@ public struct RegramSettingsBackup: Codable, Equatable {
         case "translationLLMAPIFormat": if case let .string(v) = value { return v == "openai" || v == "anthropic" }; return false
         case "translationLLMBaseURL", "translationLLMEndpoint", "translationLLMModel": if case let .string(v) = value { return v.utf8.count <= 2048 }; return false
         case "stickerSize": if case let .integer(v) = value { return RGMediaPolicy.stickerSizeRange.contains(v) }; return false
+        case "maxAccountsLimit": if case let .integer(v) = value { return [4, 6, 8, 10, 12, 16, 20].contains(v) }; return false
         case "recentStickerLimit": if case let .integer(v) = value { return (1...1000).contains(v) }; return false
         case "bottomBarLayout":
             if case let .dictionary(v) = value { return v.count <= 13 && v.allSatisfy { $0.key.count < 32 && $0.value.count < 128 } }; return false
@@ -176,7 +191,13 @@ public struct RegramSettingsBackup: Codable, Equatable {
         case "fontImportedLatin", "fontImportedChinese":
             if case let .string(v) = value { return v.isEmpty || validFontSelection(v) }; return false
         case "sttLanguage", "fontFamily", "fontChineseFamily", "downloadSpeedBoost", "defaultVideoQuality", "defaultOutgoingFormatting", "chatListLines", "allChatsTitleLengthOverride", "messageDoubleTapActionOutgoing", "messageDoubleTapAction", "messageDoubleTapActionWithoutEditPermission","translationBackend", "transcriptionBackend", "nyStyle", "pinnedMessageNotifications", "mentionsAndRepliesNotifications":
-            if case let .string(v) = value { return v.utf8.count <= 256 }; return false
+            guard case let .string(v) = value, v.utf8.count <= 256 else { return false }
+            if key == "downloadSpeedBoost", v == "maximum" { return true }
+            if key == "chatListLines", ["1", "2", "3", "4"].contains(v) { return true }
+            if let setting = RegramSetting.byKey[key], !setting.choices.isEmpty {
+                return setting.accepts(RegramSetting.migrated(key: key, value: value))
+            }
+            return true
         default: if case .bool = value { return true }; return false
         }
     }

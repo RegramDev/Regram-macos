@@ -438,7 +438,7 @@ public class MGalleryPhotoItem: MGalleryItem {
     }
     
     public override var backgroundColor: NSColor {
-        if !entry.regramCanExport(accountId: context.peerId.toInt64()) {
+        if !entry.regramCanExport(accountId: context.peerId.toInt64(), cachedData: cachedPeerData) {
             return .clear
         } else {
             return theme.colors.transparentBackground

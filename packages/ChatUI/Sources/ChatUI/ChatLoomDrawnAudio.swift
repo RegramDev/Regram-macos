@@ -441,7 +441,7 @@ struct ChatLoomDrawnAudio {
         var pill = CGPoint(x: 0, y: 0)
         if parameters.transcribeData != nil {
             let s = Self.transcribeSize
-            if presentation.isBubble, !presentation.isIncoming {
+            if presentation.isBubble, !item.isLeftAligned {
                 control = CGRect(x: 0, y: size.height - s.height, width: s.width, height: s.height)
                 pill.x = s.width + 2
             } else {

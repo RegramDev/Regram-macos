@@ -253,7 +253,7 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
             mediaDraftContentType: nil
         )
         let rootEntry: UIChatListEntry = .chat(rootItem, [], nil, filter: .allChats, generalStatus: nil, selectedForum: nil, appearMode: .normal, hideContent: false, folders: nil, communityCategories: [:], canPreviewChat: false, assistantReply: false)
-        if let record = ChatListLoomRows.record(rootEntry, key: Self.rootKey, groupId: .root, savedMessages: false, context: context, width: rowWidth, dates: dateCache, topicsOverride: false) {
+        if let record = ChatListLoomRows.record(rootEntry, key: Self.rootKey, groupId: .root, savedMessages: false, context: context, width: rowWidth, dates: dateCache, topicsOverride: false, allowCompact: false) {
             let titleOverride = kind != .channelMessages ? localizedString("Chat.Sidebar.AllMessages") : nil
             built.append((Self.rootKey, Self.patchRow(record, titleOverride: titleOverride)))
             peers.append(contentsOf: ChatListLoomRows.avatarPeers(rootItem))
@@ -274,7 +274,7 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
             let rowKey = "t.\(threadId)"
             let space = PeerActivitySpace(peerId: parentPeer.peerId, category: .thread(threadId))
             let entry: UIChatListEntry = .chat(item, activities[space] ?? [], nil, filter: .allChats, generalStatus: nil, selectedForum: nil, appearMode: .normal, hideContent: false, folders: nil, communityCategories: [:], canPreviewChat: false, assistantReply: false)
-            guard let record = ChatListLoomRows.record(entry, key: rowKey, groupId: .root, savedMessages: kind == .savedMessages, context: context, width: rowWidth, dates: dateCache, topicsOverride: false) else {
+            guard let record = ChatListLoomRows.record(entry, key: rowKey, groupId: .root, savedMessages: kind == .savedMessages, context: context, width: rowWidth, dates: dateCache, topicsOverride: false, allowCompact: false) else {
                 continue
             }
             let titleOverride: String?

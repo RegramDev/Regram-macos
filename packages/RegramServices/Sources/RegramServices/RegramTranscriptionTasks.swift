@@ -76,27 +76,43 @@ public final class RegramTranscriptionTasks {
         return entries[key]?.snapshot
     }
 
+    private struct SideEffects {
+        var disposables: [Disposable] = []
+        var outcomes: [(Promise<Outcome>, Outcome)] = []
+        var starts: [Entry] = []
+        var publishedSnapshots: [RegramTranscriptionTaskSnapshot]?
+
+        func run(_ startEntry: (Entry) -> Void, publish: ([RegramTranscriptionTaskSnapshot]) -> Void) {
+            for disposable in disposables { disposable.dispose() }
+            for (promise, outcome) in outcomes { promise.set(.single(outcome)) }
+            if let snapshots = publishedSnapshots { publish(snapshots) }
+            for entry in starts { startEntry(entry) }
+        }
+    }
+
     public func perform(key: RegramTranscriptionTaskKey, revision: Int64, threadId: Int64? = nil, operation: @escaping (@escaping () -> Bool) -> Signal<Void, RGTranscriptionError>) -> Signal<Void, RGTranscriptionError> {
         Signal { subscriber in
             let entry: Entry
+            var effects = SideEffects()
             self.lock.lock()
             if let existing = self.entries[key], existing.state == .running, existing.revision == revision {
                 entry = existing
             } else {
                 if let previous = self.entries[key], previous.state == .running {
-                    self.finish(previous, state: .cancelled, outcome: .failure(.cancelled))
+                    self.finish(previous, state: .cancelled, outcome: .failure(.cancelled), effects: &effects)
                 }
                 entry = Entry(key: key, revision: revision, threadId: threadId, operation: operation)
                 self.entries[key] = entry
                 self.prune()
                 if self.suspended {
-                    self.finish(entry, state: .interrupted, outcome: .failure(.cancelled))
+                    self.finish(entry, state: .interrupted, outcome: .failure(.cancelled), effects: &effects)
                 } else {
-                    self.publish()
-                    self.start(entry)
+                    effects.publishedSnapshots = self.currentSnapshotsLocked()
+                    effects.starts.append(entry)
                 }
             }
             self.lock.unlock()
+            effects.run({ self.start($0) }, publish: { self.updates.set($0) })
             return entry.outcome.get().start(next: { outcome in
                 switch outcome {
                 case .success: subscriber.putNext(()); subscriber.putCompletion()
@@ -107,54 +123,74 @@ public final class RegramTranscriptionTasks {
     }
 
     public func cancel(_ key: RegramTranscriptionTaskKey) {
+        var effects = SideEffects()
         lock.lock()
-        defer { lock.unlock() }
-        guard let entry = entries[key], entry.state == .running else { return }
-        finish(entry, state: .cancelled, outcome: .failure(.cancelled))
+        if let entry = entries[key], entry.state == .running {
+            finish(entry, state: .cancelled, outcome: .failure(.cancelled), effects: &effects)
+        }
+        lock.unlock()
+        effects.run({ self.start($0) }, publish: { self.updates.set($0) })
     }
 
     public func retry(_ key: RegramTranscriptionTaskKey) {
+        var effects = SideEffects()
         lock.lock()
-        defer { lock.unlock() }
-        guard !suspended, let previous = entries[key], previous.state != .running else { return }
-        let entry = Entry(key: key, revision: previous.revision, threadId: previous.threadId, operation: previous.operation)
-        entries[key] = entry
-        publish()
-        start(entry)
+        if !suspended, let previous = entries[key], previous.state != .running {
+            let entry = Entry(key: key, revision: previous.revision, threadId: previous.threadId, operation: previous.operation)
+            entries[key] = entry
+            effects.publishedSnapshots = currentSnapshotsLocked()
+            effects.starts.append(entry)
+        }
+        lock.unlock()
+        effects.run({ self.start($0) }, publish: { self.updates.set($0) })
     }
 
     public func cancelAccount(_ accountId: Int64) {
+        var effects = SideEffects()
         lock.lock()
-        defer { lock.unlock() }
         let removed = entries.values.filter { $0.key.accountId == accountId }
         for entry in removed {
-            if entry.state == .running { finish(entry, state: .cancelled, outcome: .failure(.cancelled)) }
+            if entry.state == .running { finish(entry, state: .cancelled, outcome: .failure(.cancelled), effects: &effects) }
             entries.removeValue(forKey: entry.key)
         }
-        publish()
+        effects.publishedSnapshots = currentSnapshotsLocked()
+        lock.unlock()
+        effects.run({ self.start($0) }, publish: { self.updates.set($0) })
     }
 
     public func suspend() {
+        var effects = SideEffects()
         lock.lock()
-        defer { lock.unlock() }
         suspended = true
         for entry in Array(entries.values) where entry.state == .running {
-            finish(entry, state: .interrupted, outcome: .failure(.cancelled))
+            finish(entry, state: .interrupted, outcome: .failure(.cancelled), effects: &effects)
         }
+        lock.unlock()
+        effects.run({ self.start($0) }, publish: { self.updates.set($0) })
     }
 
     public func resume() {
+        var effects = SideEffects()
         lock.lock()
-        defer { lock.unlock() }
         suspended = false
-        for key in entries.values.filter({ $0.state == .interrupted }).map(\.key) { retry(key) }
+        for previous in Array(entries.values) where previous.state == .interrupted {
+            let entry = Entry(key: previous.key, revision: previous.revision, threadId: previous.threadId, operation: previous.operation)
+            entries[previous.key] = entry
+            effects.starts.append(entry)
+        }
+        if !effects.starts.isEmpty {
+            effects.publishedSnapshots = currentSnapshotsLocked()
+        }
+        lock.unlock()
+        effects.run({ self.start($0) }, publish: { self.updates.set($0) })
     }
 
     public func clearFinished(accountId: Int64) {
         lock.lock()
-        defer { lock.unlock() }
         entries = entries.filter { $0.key.accountId != accountId || $0.value.state == .running || $0.value.state == .interrupted }
-        publish()
+        let snapshots = currentSnapshotsLocked()
+        lock.unlock()
+        updates.set(snapshots)
     }
 
     private func start(_ entry: Entry) {
@@ -166,27 +202,33 @@ public final class RegramTranscriptionTasks {
         }
         entry.request.set(entry.operation(isCurrent).start(error: { [weak self, weak entry] error in
             guard let self, let entry else { return }
+            var effects = SideEffects()
             self.lock.lock()
-            defer { self.lock.unlock() }
-            guard isCurrent() else { return }
-            self.finish(entry, state: .failed, outcome: .failure(error))
+            if self.entries[entry.key] === entry && entry.state == .running && !self.suspended {
+                self.finish(entry, state: .failed, outcome: .failure(error), effects: &effects)
+            }
+            self.lock.unlock()
+            effects.run({ self.start($0) }, publish: { self.updates.set($0) })
         }, completed: { [weak self, weak entry] in
             guard let self, let entry else { return }
+            var effects = SideEffects()
             self.lock.lock()
-            defer { self.lock.unlock() }
-            guard isCurrent() else { return }
-            self.finish(entry, state: .completed, outcome: .success)
+            if self.entries[entry.key] === entry && entry.state == .running && !self.suspended {
+                self.finish(entry, state: .completed, outcome: .success, effects: &effects)
+            }
+            self.lock.unlock()
+            effects.run({ self.start($0) }, publish: { self.updates.set($0) })
         }))
     }
 
-    private func finish(_ entry: Entry, state: RegramTranscriptionTaskState, outcome: Outcome) {
+    private func finish(_ entry: Entry, state: RegramTranscriptionTaskState, outcome: Outcome, effects: inout SideEffects) {
         entry.state = state
         entry.updatedAt = Date().timeIntervalSince1970
         if case let .failure(error) = outcome { entry.error = error.localizedDescription }
-        entry.request.dispose()
-        entry.outcome.set(.single(outcome))
+        effects.disposables.append(entry.request)
+        effects.outcomes.append((entry.outcome, outcome))
         prune()
-        publish()
+        effects.publishedSnapshots = currentSnapshotsLocked()
     }
 
     private func prune() {
@@ -195,7 +237,7 @@ public final class RegramTranscriptionTasks {
         for entry in finished.prefix(max(0, entries.count - 100)) { entries.removeValue(forKey: entry.key) }
     }
 
-    private func publish() {
-        updates.set(entries.values.map(\.snapshot).sorted { $0.updatedAt > $1.updatedAt })
+    private func currentSnapshotsLocked() -> [RegramTranscriptionTaskSnapshot] {
+        entries.values.map(\.snapshot).sorted { $0.updatedAt > $1.updatedAt }
     }
 }

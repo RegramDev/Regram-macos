@@ -96,7 +96,7 @@ extension ChatCompactChrome {
 
         init?(_ message: Message, itemType: ChatItemType, interaction: ChatInteraction, presentation: TelegramPresentationTheme,
               incoming: Bool, read: Bool, allowBot: Bool = false, storyAvatar: Bool = false, delivery: (sending: Bool, failed: Bool) = (false, false),
-              group: [Message] = []) {
+              group: [Message] = [], quickTranslate: Bool? = nil) {
             let context = interaction.interactionContext
             guard let chat = ChatCompactChrome.chat(message, interaction: interaction, isIncoming: incoming, allowBot: allowBot),
                   let peer = message.chatPeer(context.peerId) else { return nil }
@@ -107,7 +107,7 @@ extension ChatCompactChrome {
             self.incoming = incoming
             self.avatarColumn = ChatCompactChrome.listAvatarColumn(interaction)
             self.wideChannelPosts = ChatCompactChrome.usesWideChannelPosts(message, accountId: context.peerId.toInt64())
-            self.quickTranslate = regramQuickTranslationIsAvailable(message: message, isIncoming: incoming, interaction: interaction)
+            self.quickTranslate = quickTranslate ?? regramQuickTranslationIsAvailable(message: message, isIncoming: incoming, interaction: interaction)
             let time = Date(timeIntervalSince1970: TimeInterval(message.timestamp) - context.timeDifference)
             let gray = presentation.colors.grayText
             let dateString = ChatCompactChrome.stampAttributedString(message, group: group, interaction: interaction, date: time, color: gray, font: .normal(.short), includeBotPrefix: true)
@@ -303,7 +303,7 @@ extension ChatCompactChrome {
             if row.isSharable {
                 let presentation = row.presentation
                 let side = floorToScreenPixels(presentation.scaleFactor, (26 + 4) * 1.05)
-                let y = row.regramCanQuickTranslate ? max(34, stamp.maxY) : stamp.maxY
+                let y = row.regramCanQuickTranslate ? stamp.maxY + 34 : stamp.maxY
                 let frame = CGRect(x: row.width - 20 - (29 + 4) * 1.05, y: y, width: side, height: side)
                 let wallpaper = presentation.backgroundMode.hasWallpaper
                 chrome.share = .init(frame: frame,

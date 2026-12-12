@@ -1,16 +1,16 @@
-import Foundation
+import ChatHistoryModel
 import Cocoa
-import TGUIKit
-import SwiftSignalKit
-import TelegramCore
-import Postbox
-import TelegramContext
-import TelegramTheme
-import TelegramUtils
+import Foundation
 import InputDataUI
+import Postbox
 import RegramCore
 import RegramSignals
-import ChatHistoryModel
+import SwiftSignalKit
+import TGUIKit
+import TelegramContext
+import TelegramCore
+import TelegramTheme
+import TelegramUtils
 
 private struct CommonMessageGroupChoice: Equatable {
     let peerId: PeerId
@@ -272,10 +272,10 @@ private final class CommonGroupMessagesSearch {
         requests[peerId] = request
         let location = SearchMessagesLocation.peer(peerId: peerId, fromId: authorPeerId, tags: nil, reactions: nil, threadId: nil, minDate: nil, maxDate: nil)
         let signal = context.engine.messages.searchMessages(location: location, query: "", state: oldCursor, limit: RegramMessageSearchPolicy.pageSize)
-        |> map { result, cursor -> (SearchMessagesResult, SearchMessagesState)? in (result, cursor) }
-        |> take(1)
-        |> timeout(25, queue: .mainQueue(), alternate: .single(nil))
-        |> deliverOnMainQueue
+            |> map { result, cursor -> (SearchMessagesResult, SearchMessagesState)? in (result, cursor) }
+            |> take(1)
+            |> timeout(25, queue: .mainQueue(), alternate: .single(nil))
+            |> deliverOnMainQueue
         request.set(signal.start(next: { [weak self, weak group] response in
             guard let self, let group, self.generation == token, self.visible, !self.paused else { return }
             self.requests.removeValue(forKey: peerId)?.dispose()
@@ -315,57 +315,54 @@ private final class CommonGroupMessagesSearch {
     }
 }
 
-private func commonGroupMessagesEntries(_ state: CommonGroupMessagesState, context: any AccountContextProtocol, authorPeerId: PeerId, search: CommonGroupMessagesSearch) -> [InputDataEntry] {
-    var entries: [InputDataEntry] = [.sectionId(0, type: .normal)]
-    var index: Int32 = 0
-    entries.append(.general(sectionId: 1, index: index, value: .none, error: nil, identifier: InputDataIdentifier("commonGroupMessages.author"), data: .init(name: state.authorTitle.isEmpty ? regramString("CommonGroups.PageTitle") : state.authorTitle, color: theme.colors.text, type: .next, viewType: .firstItem, action: { RegramUIHooks.shared.openPeerInfo(context, authorPeerId) })))
-    index += 1
-    let choices = [ContextMenuItem(regramString("CommonGroups.All"), handler: { search.selectGroup(nil) }, state: state.selectedGroup == nil ? .on : .off)] + state.groups.map { group in
-        ContextMenuItem(group.title, handler: { search.selectGroup(group.peerId) }, state: state.selectedGroup == group.peerId ? .on : .off)
-    }
-    let selected = state.groups.first { $0.peerId == state.selectedGroup }?.title ?? regramString("CommonGroups.All")
-    entries.append(.general(sectionId: 1, index: index, value: .none, error: nil, identifier: InputDataIdentifier("commonGroupMessages.filter"), data: .init(name: regramString("CommonGroups.Filter"), color: theme.colors.text, type: .contextSelector(selected, choices), viewType: .lastItem, enabled: !state.groups.isEmpty && !state.loadingGroups)))
-    index += 1
-    entries.append(.desc(sectionId: 1, index: index, text: .plain(String(format: regramString("CommonGroups.LoadedSummary"), state.rows.count, state.searchedGroups, state.selectedGroup == nil ? state.groups.count : 1)), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-    index += 1
-    entries.append(.sectionId(2, type: .normal))
-    entries.append(contentsOf: regramSearchMessageEntries(state.rows, context: context, sectionId: 3, index: &index))
-    if !state.available || state.rows.isEmpty || state.failed || state.paused {
-        let key = !state.available ? "CommonGroups.Unavailable" : state.loadingGroups ? "CommonGroups.LoadingGroups" : state.loading ? "CommonGroups.Loading" : state.failed ? "CommonGroups.PartialFailure" : state.paused ? "CommonGroups.Paused" : state.groups.isEmpty ? "CommonGroups.NoGroups" : "CommonGroups.Empty"
-        entries.append(.desc(sectionId: 3, index: index, text: .plain(regramString(key)), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-        index += 1
-    }
-    if state.available {
-        entries.append(.sectionId(4, type: .normal))
-        let key = state.loading ? "CommonGroups.Cancel" : state.paused ? "CommonGroups.Continue" : state.failed ? "CommonGroups.Retry" : "CommonGroups.Refresh"
-        entries.append(.general(sectionId: 5, index: index, value: .none, error: nil, identifier: InputDataIdentifier("commonGroupMessages.primary"), data: .init(name: regramString(key), color: theme.colors.accent, type: .none, viewType: state.hasMore && !state.loading ? .firstItem : .singleItem, action: search.primaryAction)))
-        index += 1
-        if state.hasMore && !state.loading {
-            entries.append(.general(sectionId: 5, index: index, value: .none, error: nil, identifier: InputDataIdentifier("commonGroupMessages.more"), data: .init(name: regramString("CommonGroups.LoadMore"), color: theme.colors.accent, type: .none, viewType: .lastItem, enabled: !state.paused && !state.failed, action: search.loadMore)))
-            index += 1
-        } else if !state.hasMore && !state.loading {
-            entries.append(.desc(sectionId: 5, index: index, text: .plain(regramString("CommonGroups.AllLoaded")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-            index += 1
-        }
-    }
-    entries.append(.desc(sectionId: 5, index: index, text: .plain(regramString("CommonGroups.Scope")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-    return entries
-}
-
-public func RegramCommonGroupMessagesController(context: any AccountContextProtocol, authorPeerId: PeerId) -> InputDataController {
+public func RegramCommonGroupMessagesController(context: any AccountContextProtocol, authorPeerId: PeerId) -> ViewController {
     let search = CommonGroupMessagesSearch(context: context, authorPeerId: authorPeerId)
-    let signal = combineLatest(search.state.get(), appearanceSignal) |> deliverOnMainQueue |> map { state, _ in
-        InputDataSignalValue(entries: commonGroupMessagesEntries(state, context: context, authorPeerId: authorPeerId, search: search))
-    }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("CommonGroups.PageTitle"), removeAfterDisappear: false, hasDone: false, identifier: "regram.commonGroupMessages")
-    controller.contextObject = search
-    controller.didAppear = { _ in search.resume() }
-    controller.willDisappear = { _ in search.pause() }
-    controller.didLoad = { controller, _ in
-        controller.tableView.setScrollHandler { position in
-            if case .bottom = position.direction { search.loadMore() }
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(search.state.get(), appearanceSignal) |> map { state, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
+        let groupChoices: [(value: PeerId?, title: String)] = [(nil, regramString("CommonGroups.All"))] + state.groups.map { (Optional($0.peerId), $0.title) }
+        let summary = String(format: regramString("CommonGroups.LoadedSummary"), state.rows.count, state.searchedGroups, state.selectedGroup == nil ? state.groups.count : 1)
+        page.section(id: "header", footer: summary) { rows in
+            rows.append(page.linkRow(id: "commonGroupMessages.author", title: state.authorTitle.isEmpty ? regramString("CommonGroups.PageTitle") : state.authorTitle, action: {
+                RegramUIHooks.shared.openPeerInfo(context, authorPeerId)
+            }))
+            rows.append(page.selectorRow(id: "commonGroupMessages.filter", title: regramString("CommonGroups.Filter"), current: state.selectedGroup, options: groupChoices, enabled: !state.groups.isEmpty && !state.loadingGroups, onSelect: { search.selectGroup($0) }))
         }
+        let statusKey: String? = (!state.available || state.rows.isEmpty || state.failed || state.paused)
+            ? (!state.available ? "CommonGroups.Unavailable" : state.loadingGroups ? "CommonGroups.LoadingGroups" : state.loading ? "CommonGroups.Loading" : state.failed ? "CommonGroups.PartialFailure" : state.paused ? "CommonGroups.Paused" : state.groups.isEmpty ? "CommonGroups.NoGroups" : "CommonGroups.Empty")
+            : nil
+        if state.rows.isEmpty, let key = statusKey {
+            page.section(id: "messages") { rows in
+                rows.append(page.emptyRow(id: "commonGroupMessages.empty", title: regramString(key), loading: state.available && state.loading))
+            }
+        } else {
+            page.section(id: "messages", footer: statusKey.map(regramString) ?? "") { rows in
+                rows.append(contentsOf: regramSearchMessageRows(state.rows, page: page, context: context))
+            }
+        }
+        if state.available {
+            let key = state.loading ? "CommonGroups.Cancel" : state.paused ? "CommonGroups.Continue" : state.failed ? "CommonGroups.Retry" : "CommonGroups.Refresh"
+            var footers: [String] = []
+            if !state.hasMore && !state.loading { footers.append(regramString("CommonGroups.AllLoaded")) }
+            footers.append(regramString("CommonGroups.Scope"))
+            page.section(id: "controls", footer: footers.joined(separator: "\n")) { rows in
+                rows.append(page.actionRow(id: "commonGroupMessages.primary", title: regramString(key), loading: state.loading && !state.rows.isEmpty, action: search.primaryAction))
+                if state.hasMore && !state.loading {
+                    rows.append(page.actionRow(id: "commonGroupMessages.more", title: regramString("CommonGroups.LoadMore"), enabled: !state.paused && !state.failed, action: search.loadMore))
+                }
+            }
+        } else {
+            page.section(id: "scope", footer: regramString("CommonGroups.Scope")) { _ in }
+        }
+        return (page, page.buildState())
     }
-    controller.onDeinit = { search.dispose() }
-    return controller
+    return host.makeController(
+        context: context,
+        title: regramString("CommonGroups.PageTitle"),
+        identifier: "regram.commonGroupMessages",
+        state: signal,
+        onAppear: { search.resume() },
+        onDisappear: { search.pause() },
+        onDeinit: { search.dispose() }
+    )
 }

@@ -256,7 +256,7 @@ final class ChatListLoomBody {
             screen.set("previewLines", .int(layout.messageLines))
         }
         applyRegramChatListPreferences()
-        screenResources.regramPreferencesDisposable.set((regramPreferenceChanges(accountId: context.peerId.toInt64()) |> deliverOnMainQueue).start(next: { _ in
+        screenResources.regramPreferencesDisposable.set((regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["compactChatList", "chatListLines", "hideChatListSeparators", "features.communityAvatarTapAction"]) |> deliverOnMainQueue).start(next: { _ in
             applyRegramChatListPreferences()
         }))
         screenResources.backingObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeBackingPropertiesNotification, object: context.window, queue: .main) { [weak self] notification in

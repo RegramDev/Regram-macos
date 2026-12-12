@@ -93,7 +93,8 @@ public struct UIChatListBuyStarsAction : UIChatListTextAction {
     public var info: NSAttributedString
     
     public func action() {
-        AppActions.perform(.featureShowStarsProlongSubscriptionTopup, context, (context.window, .init(context.myPeer!), 500))
+        guard let myPeer = context.myPeer else { return }
+        AppActions.perform(.featureShowStarsProlongSubscriptionTopup, context, (context.window, .init(myPeer), 500))
     }
     
     public func dismiss() {
@@ -651,7 +652,10 @@ fileprivate func makeChatListEntryItem(_ entry: AppearanceWrapperEntry<UIChatLis
     case let .aiChat(item, appearMode, hideContent):
         return AIChatListRowItem(initialSize, context: arguments.context, stableId: entry.stableId, item: item, appearMode: appearMode, hideContent: hideContent)
     case let .htmlDemo(_, id):
-        return HTMLDemoChatListRowItem(initialSize, context: arguments.context, stableId: entry.stableId, chat: ChatHTMLDemoHooks.shared.chatPreview(id)!)
+        guard let preview = ChatHTMLDemoHooks.shared.chatPreview(id) else {
+            return ChatListRow(initialSize, stableId: entry.stableId)
+        }
+        return HTMLDemoChatListRowItem(initialSize, context: arguments.context, stableId: entry.stableId, chat: preview)
     }
 }
 
@@ -1133,7 +1137,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         
         let storyState: Signal<EngineStorySubscriptions?, NoError>
         if self.mode.groupId == .root {
-            storyState = regramPreferenceChanges(accountId: context.peerId.toInt64()) |> map { $0["hideStories"].bool } |> distinctUntilChanged |> mapToSignal { hidden in
+            storyState = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["hideStories"]) |> map { $0["hideStories"].bool } |> distinctUntilChanged |> mapToSignal { hidden in
                 hidden ? .single(nil) : combineLatest(context.engine.messages.storySubscriptions(isHidden: true), HiddenChatsContext.context(for: context.account).visibility) |> map { stories, visibility in
                     return Optional(visibility.apply(to: stories))
                 }
@@ -1191,7 +1195,18 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
         let regramRefreshRevision = Atomic<Int64>(value: 0)
         let regramFilterRevision = Atomic<Int64>(value: 0)
         let regramPreviousEntryIds = Atomic<Set<UIChatListEntryId>>(value: [])
-        let regramFilterChanges = regramContentPreferenceChanges(accountId: context.peerId.toInt64()) |> map { _ -> Int64 in regramFilterRevision.modify { $0 &+ 1 } }
+        let regramChatListKeys: Set<String> = [
+            "blockedPeerIds", "messageFilterRules", "messageFilterDisabledPeerIds",
+            "reSieveEnabled", "reSieveDisabledPeerIds", RegramTemporaryReveal.preferenceKey,
+            "antiRevoke", "antiRevokePeerIds", "antiRevokeSkipBots",
+            "compactChatList", "chatListLines", "hideChatListSeparators",
+            "hideStories", "features.hideSavedAndArchivedMessagesInList",
+            "features.hidePrivateChatActivities", "features.communityAvatarTapAction",
+            "features.chatListSwipeAction", "features.showArchiveInFolders",
+            "allowSavingProtectedContent", "unlimitedPinnedChats",
+            "features.keepNewChatsVisibleAtTop", "disableChatSwipeOptions", "localPremium"
+        ]
+        let regramFilterChanges = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: regramChatListKeys) |> map { _ -> Int64 in regramFilterRevision.modify { $0 &+ 1 } }
         let regramArchiveGroup: Signal<EngineChatList.GroupItem?, NoError> = makeRegramArchiveGroupSignal(account: context.account, accountId: context.peerId.toInt64(), filterSignal: filterSignal, hiddenChats: hiddenChats)
         let keywordAppearance = combineLatest(appearanceSignal, regramFilterChanges, regramRemarkChanges(accountId: context.peerId.toInt64()), regramPreviewCoordinator.changes.get()) |> map { appearance, _, _, _ in
             _ = regramRefreshRevision.modify { $0 &+ 1 }
@@ -1551,7 +1566,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             requestMoreIn(direction, self?.loomShownList.with { $0 } ?? previousChatList.with { $0 })
         }
         
-        let filterView = combineLatest(chatListFilterPreferences(engine: context.engine), regramPreferenceChanges(accountId: context.peerId.toInt64())) |> map { filters, settings -> ChatListFolders in
+        let filterView = combineLatest(chatListFilterPreferences(engine: context.engine), regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["allChatsHidden"])) |> map { filters, settings -> ChatListFolders in
             let list = settings["allChatsHidden"].bool ? filters.list.filter { $0 != .allChats } : filters.list
             return ChatListFolders(list: list, sidebar: filters.sidebar, showTags: filters.showTags)
         } |> deliverOnMainQueue |> distinctUntilChanged
@@ -1618,7 +1633,16 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
                         .withUpdatedSidebar(filters.sidebar)
                         .withUpdatedShowTags(filters.showTags)
                     if first, let startupId, let startup = tabs.first(where: { startupId == -1 ? ($0 == .allChats) : (ChatListUIHooks.shared.chatListFilterId($0) == startupId) }) {
-                        current = current.withUpdatedFilter(startup)
+                        let candidate = current.withUpdatedFilter(startup)
+                        let freeLimit = context.premiumLimits.dialog_filters_limit_default
+                        if !ChatListAgentsFolder.isAgents(startup), chatListFolderSelectionIsLocked(candidate, selectsAnotherFolder: true, isPremium: context.isPremium, freeLimit: freeLimit) {
+                            let fallback = tabs.first(where: { tab in
+                                ChatListAgentsFolder.isAgents(tab) || !chatListFolderSelectionIsLocked(current.withUpdatedFilter(tab), selectsAnotherFolder: true, isPremium: context.isPremium, freeLimit: freeLimit)
+                            })
+                            current = current.withUpdatedFilter(fallback)
+                        } else {
+                            current = candidate
+                        }
                     } else if !first, let updated = tabs.first(where: { ChatListUIHooks.shared.chatListFilterId($0) == ChatListUIHooks.shared.chatListFilterId(current.filter) }) {
                         current = current.withUpdatedFilter(updated)
                     } else {
@@ -2420,7 +2444,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
 }
 
 private func makeRegramArchiveGroupSignal(account: Account, accountId: Int64, filterSignal: Signal<FilterData, NoError>, hiddenChats: HiddenChatsContext) -> Signal<EngineChatList.GroupItem?, NoError> {
-    let inputs = combineLatest(regramPreferenceChanges(accountId: accountId), filterSignal, hiddenChats.visibility)
+    let inputs = combineLatest(regramPreferenceChanges(accountId: accountId, keys: ["features.showArchiveInFolders", "features.hideSavedAndArchivedMessagesInList"]), filterSignal, hiddenChats.visibility)
     let state: Signal<(Bool, HiddenChatsVisibility), NoError> = inputs |> map { settings, filter, visibility in
         let enabled = settings["features.showArchiveInFolders"].bool && !settings["features.hideSavedAndArchivedMessagesInList"].bool && filter.filter != .allChats
         return (enabled, visibility)

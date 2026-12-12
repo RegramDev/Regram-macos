@@ -1,46 +1,52 @@
-import Cocoa
-import TGUIKit
-import SwiftSignalKit
-import TelegramContext
-import TelegramTheme
-import Localization
-import InputDataUI
 import AlertsUI
+import Cocoa
+import InputDataUI
+import Localization
 import RegramCore
 import RegramSignals
+import SwiftSignalKit
+import TGUIKit
+import TelegramContext
+import TelegramTheme
 
-public func RegramTranslationSettingsController(context: any AccountContextProtocol, focusSetting: String? = nil) -> InputDataController {
+public func RegramTranslationSettingsController(context: any AccountContextProtocol, focusSetting: String? = nil) -> ViewController {
     let accountId = context.peerId.toInt64()
-    let signal = combineLatest(regramPreferenceChanges(accountId: accountId), appearanceSignal) |> map { settings, _ -> InputDataSignalValue in
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(regramPreferenceChanges(accountId: accountId), appearanceSignal) |> map { settings, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
         let backend = settings["translationBackend"].string
-        let options = ["default", "google", "yandex", "transmart", "llm", "system"].map { option in
-            ContextMenuItem(regramString("Settings.Translation.Backend." + option), handler: {
-                if option == "system" {
-                    guard #available(macOS 15.0, *) else { alert(for: context.window, info: regramString("translation.systemUnavailable")); return }
-                }
-                RegramPreferences.shared.update(accountId: accountId) { $0["translationBackend"] = .string(option) }
-            }, state: backend == option ? .on : .off)
+        let backendOptions = ["default", "google", "yandex", "transmart", "llm", "system"].map { option in
+            (value: option, title: regramString("Settings.Translation.Backend." + option))
         }
         let llmModel = settings["translationLLMModel"].string.trimmingCharacters(in: .whitespacesAndNewlines)
         let sttBackend = settings["transcriptionBackend"].string
-        var rows: [InputDataEntry] = [
-            .sectionId(0, type: .normal),
-            .desc(sectionId: 1, index: 0, text: .plain(L.language.translateMessagesHeader), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem)),
-            .general(sectionId: 1, index: 1, value: .none, error: nil, identifier: InputDataIdentifier("settings.translation.translationBackend"), data: .init(name: regramString("Settings.Translation.Backend"), color: theme.colors.text, type: .contextSelector(regramString("Settings.Translation.Backend." + backend), options), viewType: .firstItem))
-        ]
-        rows.append(.general(sectionId: 1, index: 3, value: .none, error: nil, identifier: InputDataIdentifier("settings.translation.llmTranslationSettings"), data: .init(name: regramString("LLMTranslation.Title"), color: theme.colors.text, type: llmModel.isEmpty ? .next : .nextContext(llmModel), viewType: .innerItem, action: { context.bindings.rootNavigation().push(RegramServiceController(context: context, purpose: .translation)) })))
-        rows.append(.general(sectionId: 1, index: 4, value: .none, error: nil, identifier: InputDataIdentifier("settings.translation.quickTranslateButton"), data: .init(name: regramString("Settings.Translation.QuickTranslateButton"), color: theme.colors.text, type: .switchable(settings["quickTranslateButton"].bool), viewType: .innerItem, action: { RegramPreferences.shared.update(accountId: accountId) { $0["quickTranslateButton"] = .bool(!$0["quickTranslateButton"].bool) } })))
-        rows.append(.general(sectionId: 1, index: 5, value: .none, error: nil, identifier: InputDataIdentifier("settings.translation.languageSettings"), data: .init(name: L.language.translateMessagesChannel, color: theme.colors.text, type: .next, viewType: .lastItem, action: { RegramUIHooks.shared.openNativeSettings(context, "translation") })))
-        rows.append(.desc(sectionId: 1, index: 6, text: .markdown(regramString("Common.NoTelegramPremiumNeeded").replacingOccurrences(of: "%@", with: "Telegram Premium"), linkHandler: { _ in }), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-        rows.append(.sectionId(2, type: .normal))
-        rows.append(.desc(sectionId: 3, index: 7, text: .plain(regramString("Settings.Section.Speech")), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem)))
-        rows.append(.general(sectionId: 3, index: 8, value: .none, error: nil, identifier: InputDataIdentifier("pro.translation.transcriptionSettings"), data: .init(name: regramString("RG.STTSettings"), color: theme.colors.text, type: .nextContext(regramString("Settings.Transcription.Backend." + sttBackend)), viewType: .singleItem, action: {
-            context.bindings.rootNavigation().push(RegramServiceController(context: context, purpose: .transcription))
-        })))
-        rows.append(.desc(sectionId: 3, index: 9, text: .plain(regramString("Settings.Editor.transcriptionSettings.Description")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-        return InputDataSignalValue(entries: rows)
+        let notice = regramString("Common.NoTelegramPremiumNeeded").replacingOccurrences(of: "%@", with: "Telegram Premium")
+        page.section(id: "translation_main", header: L.language.translateMessagesHeader, footer: notice) { rows in
+            rows.append(page.selectorRow(id: "settings.translation.translationBackend", title: regramString("Settings.Translation.Backend"), current: backend, options: backendOptions, onSelect: { option in
+                if option == "system" {
+                    guard #available(macOS 15.0, *) else {
+                        alert(for: context.window, info: regramString("translation.systemUnavailable"))
+                        return
+                    }
+                }
+                RegramPreferences.shared.update(accountId: accountId) { $0["translationBackend"] = .string(option) }
+            }))
+            rows.append(page.linkRow(id: "settings.translation.llmTranslationSettings", title: regramString("LLMTranslation.Title"), value: llmModel, action: {
+                context.bindings.rootNavigation().push(RegramServiceController(context: context, purpose: .translation))
+            }))
+            rows.append(page.toggleRow(id: "settings.translation.quickTranslateButton", title: regramString("Settings.Translation.QuickTranslateButton"), on: settings["quickTranslateButton"].bool, action: {
+                RegramPreferences.shared.update(accountId: accountId) { $0["quickTranslateButton"] = .bool(!$0["quickTranslateButton"].bool) }
+            }))
+            rows.append(page.linkRow(id: "settings.translation.languageSettings", title: L.language.translateMessagesChannel, action: {
+                RegramUIHooks.shared.openNativeSettings(context, "translation")
+            }))
+        }
+        page.section(id: "translation_speech", header: regramString("Settings.Section.Speech"), footer: regramString("Settings.Editor.transcriptionSettings.Description")) { rows in
+            rows.append(page.linkRow(id: "pro.translation.transcriptionSettings", title: regramString("RG.STTSettings"), value: regramString("Settings.Transcription.Backend." + sttBackend), action: {
+                context.bindings.rootNavigation().push(RegramServiceController(context: context, purpose: .transcription))
+            }))
+        }
+        return (page, page.buildState(focusItem: focusSetting))
     }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("Settings.ProCategory.translation"), removeAfterDisappear: false, hasDone: false, identifier: "regram.translation")
-    regramFocusSettings(controller, page: "settings.translation", item: focusSetting)
-    return controller
+    return host.makeController(context: context, title: regramString("Settings.ProCategory.translation"), identifier: "regram.translation", state: signal)
 }

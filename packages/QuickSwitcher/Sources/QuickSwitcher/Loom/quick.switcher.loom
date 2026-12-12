@@ -123,8 +123,9 @@ on activate(id) {
         if item != nil {
             if item.kind == "addAccount" {
                 let accounts = filter(list.items, x => x.kind == "peer")
-                if count(accounts) == list.accountsLimit && !any(accounts, a => a.premium) {
-                    quickSwitcher.accountsLimit(count(accounts))
+                let totalAccounts = list.totalAccountsCount ?? count(accounts)
+                if totalAccounts >= list.accountsLimit {
+                    quickSwitcher.accountsLimit(totalAccounts)
                 } else {
                     quickSwitcher.addAccount()
                 }

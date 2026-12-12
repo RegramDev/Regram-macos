@@ -364,7 +364,7 @@ final class ChatCompactAttachmentItem: HostedRowItem, ChatCompactMediaChromeRow,
         } else {
             guard var list = ChatCompactChrome.List(attachment, itemType: itemType, interaction: interaction, presentation: presentation,
                                                     incoming: incoming, read: isRead, storyAvatar: entry.additionalData.authorStoryStats != nil,
-                                                    delivery: delivery),
+                                                    delivery: delivery, quickTranslate: canQuickTranslate),
                   list.attach(attachment, entry: entry, interaction: interaction, presentation: presentation) else { return nil }
             self.listChrome = list
             self.mediaChrome = nil
@@ -694,7 +694,7 @@ final class ChatCompactAttachmentItem: HostedRowItem, ChatCompactMediaChromeRow,
         if let markup = layout.markup {
             let origin: CGPoint
             if isBubbled {
-                origin = CGPoint(x: layout.bubble.minX + (isIncoming ? ChatCompactRowGeometry.additionInset : 0), y: layout.bubble.maxY + ChatCompactChrome.markupInset)
+                origin = CGPoint(x: layout.bubble.minX + (isLeftAligned ? ChatCompactRowGeometry.additionInset : 0), y: layout.bubble.maxY + ChatCompactChrome.markupInset)
             } else {
                 let bottom = max(layout.content.maxY, layout.captionFrame?.maxY ?? 0, layout.reactions?.maxY ?? 0)
                 origin = CGPoint(x: layout.content.minX, y: bottom + ChatHistoryMetrics.defaultContentInnerInset)

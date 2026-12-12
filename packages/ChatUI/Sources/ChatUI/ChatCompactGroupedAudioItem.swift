@@ -64,6 +64,7 @@ final class ChatCompactGroupedAudioItem: HostedRowItem, ChatCompactMediaHostedRo
     }
 
     private(set) var captions: [Caption] = []
+    var regramTranslatableMessage: Message? { captions.first?.message ?? parent }
     var caption: ChatHostSelectableText? { captions.first?.host }
     private(set) var trackFrames: [CGRect] = []
     private(set) var captionFrames: [CGRect] = []
@@ -117,7 +118,11 @@ final class ChatCompactGroupedAudioItem: HostedRowItem, ChatCompactMediaHostedRo
         let context = interaction.interactionContext
         let bubbled = entry.renderType == .bubble
         let alignedLeft = ChatCompactChrome.isLeftAligned(isIncoming: isIncoming, isBubbled: bubbled, accountId: context.peerId.toInt64())
-        let canQuickTranslate = regramQuickTranslationIsAvailable(message: parent, isIncoming: isIncoming, interaction: interaction)
+        let firstCaptionMessage: Message? = captionEntries.lazy.compactMap { entry in
+            if case let .MessageEntry(message, _, _, _, _, _, _) = entry { return message }
+            return nil
+        }.first
+        let canQuickTranslate = regramQuickTranslationIsAvailable(message: firstCaptionMessage ?? parent, isIncoming: isIncoming, interaction: interaction)
         let delivery = ChatCompactChrome.Delivery.state(files.map { $0.0 }, updating: entry.additionalData.updatingMedia != nil)
         var list: ChatCompactChrome.List?
         var chrome: ChatCompactChrome.Layout?
@@ -140,7 +145,7 @@ final class ChatCompactGroupedAudioItem: HostedRowItem, ChatCompactMediaHostedRo
             chrome = layout
         } else {
             list = ChatCompactChrome.List(parent, itemType: itemType, interaction: interaction, presentation: presentation,
-                                          incoming: isIncoming, read: isRead, storyAvatar: entry.additionalData.authorStoryStats != nil, delivery: delivery, group: files.map { $0.0 })
+                                          incoming: isIncoming, read: isRead, storyAvatar: entry.additionalData.authorStoryStats != nil, delivery: delivery, group: files.map { $0.0 }, quickTranslate: canQuickTranslate)
             guard list?.attach(parent, entry: first, interaction: interaction, presentation: presentation,
                                showsForward: files[0].2 != .music || ChatCompactForward.showsMusicForward(parent)) == true,
                   let comments = ChatCompactChrome.media(parent, entry: first, interaction: interaction, presentation: presentation, chat: list?.chat) else { return nil }

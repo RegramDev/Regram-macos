@@ -144,10 +144,12 @@ private func settingsRootSource<Context: AccountContextProtocol>(peerView:PeerVi
         has2fa = true
     }
 
+    let accountId = context.peerId.toInt64()
+    let regramSettings = RegramPreferences.shared.settings(accountId: accountId)
     let currentAccount = hiddenChatsPrivate && !context.isSupport ? accounts.first(where: { $0.account.id == context.account.id }) : nil
     let otherAccounts = context.isSupport ? [] : accounts.filter { $0.account.id != context.account.id }
 
-    let effectiveLimit = context.premiumIsBlocked ? normalAccountsLimit : normalAccountsLimit + 1
+    let effectiveLimit = RegramAccountLimitPolicy.effectiveLimit(settings: regramSettings)
     let addAccountTargets: [AccountWithInfo]? = accounts.count < effectiveLimit && !context.isSupport ? accounts : nil
 
     var showsWallet = false
@@ -180,9 +182,6 @@ private func settingsRootSource<Context: AccountContextProtocol>(peerView:PeerVi
             tonBalance = ton.balance
         }
     }
-
-    let accountId = context.peerId.toInt64()
-    let regramSettings = RegramPreferences.shared.settings(accountId: accountId)
     let languageCode = language.primaryLanguage.languageCode
     let hidePermissionWarning = regramSettings["features.hideTabBarPermissionWarnings"].bool
 
@@ -343,7 +342,7 @@ final class SettingsRootData<Context: AccountContextProtocol> {
         } else {
             walletBalance = .single(nil)
         }
-        let regramAppearance = combineLatest(appearanceSignal, regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["hidePhoneInSettings", "messageBookmarksEnabled", "features.hideTabBarPermissionWarnings"]), RegramBranding.selection) |> map { appearance, _, selectedIcon in (appearance, selectedIcon) }
+        let regramAppearance = combineLatest(appearanceSignal, regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["hidePhoneInSettings", "messageBookmarksEnabled", "features.hideTabBarPermissionWarnings", "maxAccountsLimit"]), RegramBranding.selection) |> map { appearance, _, selectedIcon in (appearance, selectedIcon) }
         let apply = combineLatest(queue: prepareQueue, context.account.viewTracker.peerView(context.account.peerId), context.sharedContext.activeAccountsWithInfo, regramAppearance, settings.get(), appUpdateState, sessionsCount, AppActions.perform(.notificationAuthorizationStatus, context) ?? .single(.authorized), twoStepConfiguration.get(), storyStats, attachBots.get(), starsState, tonState, combineLatest(walletBalance, AppActions.perform(.settingsDictatorStatus, context) ?? .single(nil), lockdownState.get(), AppActions.perform(.hiddenChatsIsPrivate, context) ?? .single(false))) |> map { peerView, accounts, appearanceAndIcon, settings, appUpdateState, sessionsCount, unAuthStatus, twoStepConfiguration, storyStats, attachMenuBots, stars, ton, walletAndAssistant -> SettingsRootSource in
             let (appearance, selectedIcon) = appearanceAndIcon
             let (walletBalance, dictator, _, hiddenChatsPrivate) = walletAndAssistant

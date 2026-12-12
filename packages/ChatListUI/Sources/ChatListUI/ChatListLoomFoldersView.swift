@@ -70,7 +70,7 @@ final class ChatListLoomFoldersView: View, HorizontalScrollConsuming {
             screen.loomView?.shouldScroll = { [weak self] event in
                 self?.handleStripScroll(event) != true
             }
-            preferencesDisposable.set((regramPreferenceChanges(accountId: context.peerId.toInt64()) |> deliverOnMainQueue).start(next: { [weak self] _ in
+            preferencesDisposable.set((regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["compactFolderNames", "features.hideFolderUnreadCount", "features.chatListFolderTabDisplayMode", "allChatsHidden", "native.foldersAtBottom"]) |> deliverOnMainQueue).start(next: { [weak self] _ in
                 self?.refreshFolders(animated: false)
             }))
             needsLayout = true

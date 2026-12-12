@@ -101,7 +101,7 @@ func dockIcon(d, i) {
     let locked = !data.premium && contains(d.fileName ?? "", "Premium")
     let id = d.fileName ?? str(i)
     return ["id": id, "image": d.local ? "appearance.dock:" + id : "", "loading": !d.local, "locked": locked,
-            "selected": dockSelected(d.fileName, locked), "label": dockLabel(d.fileName), "x": 20 + (i % 4) * 60, "y": 20 + floor(i / 4) * 70]
+            "selected": dockSelected(d.fileName, locked), "label": d.label ?? dockLabel(d.fileName), "x": 20 + (i % 4) * 60, "y": 20 + floor(i / 4) * 70]
 }
 
 on change(slot) {

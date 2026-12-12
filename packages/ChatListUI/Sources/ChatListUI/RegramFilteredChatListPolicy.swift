@@ -29,8 +29,8 @@ func regramChatListPreviewUpperBound(_ messages: [Message]) -> MessageIndex? {
 
 func regramChatListMessageIsHidden(_ message: Message, filter: RegramFilterSnapshot) -> Bool {
     if message.rgIsRevoked { return true }
-    guard !filter.isEmpty, !message.flags.intersection(.IsIncomingMask).isEmpty else { return false }
-    return filter.shouldHide(peerId: message.id.peerId.toInt64(), authorId: message.author?.id.toInt64(), incoming: true, text: { regramMessageText(message) })
+    guard !filter.isEmpty, message.flags.contains(.Incoming) else { return false }
+    return filter.shouldHide(peerId: message.id.peerId.toInt64(), authorId: message.author?.id.toInt64(), forwardedAuthorIds: regramForwardedPeerIds(message).map { $0.toInt64() }, incoming: true, text: { regramMessageText(message) })
 }
 
 func regramChatListMessageIsHidden(_ message: Message, accountId: Int64, filter: RegramFilterSnapshot, revision: Int64) -> Bool {
@@ -51,7 +51,7 @@ struct RegramChatListPreparedVisibility {
     private var hidden: [MessageId: Value] = [:]
 
     init(messages: [Message], accountId: Int64, filter: RegramFilterSnapshot, revision: Int64) {
-        for message in messages where message.rgIsRevoked || (!filter.isEmpty && !message.flags.intersection(.IsIncomingMask).isEmpty) {
+        for message in messages where message.rgIsRevoked || (!filter.isEmpty && message.flags.contains(.Incoming)) {
             let payload = RegramMessageFilterPayload(message)
             if message.rgIsRevoked || payload.shouldHide(accountId: accountId, filter: filter, revision: revision) {
                 hidden[message.id] = Value(version: message.stableVersion, payload: payload)
@@ -101,7 +101,7 @@ func regramChatListCanReadHiddenUnread(transaction: Transaction, snapshot: Regra
           transaction.getTopPeerMessageIndex(peerId: peerId) == snapshot.sourceTop,
           transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud) == snapshot.sourceTop,
           let source = transaction.getMessage(snapshot.sourceTop.id), source.index == snapshot.sourceTop,
-          !source.flags.intersection(.IsIncomingMask).isEmpty else { return false }
+          source.flags.contains(.Incoming) else { return false }
 
     let sourceMessages = transaction.getMessageGroup(source.id) ?? [source]
     guard regramChatListSourceKeys(sourceMessages) == snapshot.sourceMessages,
@@ -119,7 +119,7 @@ func regramChatListCanReadHiddenUnread(transaction: Transaction, snapshot: Regra
     let recentMessages = transaction.getMessages(peerId: peerId, namespace: Namespaces.Message.Cloud, from: .upperBound(peerId: peerId, namespace: Namespaces.Message.Cloud), includeFrom: true, to: .lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud), limit: 50)
     guard Set(recentMessages.map(\.id)).count == recentMessages.count,
           recentMessages.allSatisfy({ $0.id.peerId == peerId && $0.id.namespace == Namespaces.Message.Cloud }) else { return false }
-    let unreadMessages = recentMessages.filter { !$0.flags.intersection(.IsIncomingMask).isEmpty && !actualReadState.isIncomingMessageIndexRead($0.index) }
+    let unreadMessages = recentMessages.filter { $0.flags.contains(.Incoming) && !actualReadState.isIncomingMessageIndexRead($0.index) }
     return unreadMessages.count == Int(unreadCount) && unreadMessages.allSatisfy { $0.id.id <= snapshot.sourceTop.id.id && isHidden($0) }
 }
 

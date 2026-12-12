@@ -708,7 +708,7 @@ enum ChatListLoomRows {
     static let spaceRecordShape = LoomShape.of(sorted: ["id", "kind"])
 
     static func record(_ entry: UIChatListEntry, key: String, groupId: EngineChatList.Group, savedMessages: Bool = false, context: any AccountContextProtocol, width: CGFloat = 0, dates: DateCache? = nil, topicsOverride: Bool? = nil,
-                       previousFolderTagTopicWidth: CGFloat = 0, ignoresDraft: Bool = false, previewMessages: [Message]? = nil) -> Value? {
+                       previousFolderTagTopicWidth: CGFloat = 0, ignoresDraft: Bool = false, previewMessages: [Message]? = nil, allowCompact: Bool = true) -> Value? {
         guard case let .chat(item, activities, addition, _, _, selectedForum, appearMode, hideContent, _, _, canPreview, assistantReply) = entry else { return nil }
         let renderedPeer = item.renderedPeer
         guard let peer = renderedPeer.chatMainPeer?._asPeer() else {
@@ -730,7 +730,7 @@ enum ChatListLoomRows {
         let originalMessages = item.messages.map { $0._asMessage() }
         let messages = (previewMessages ?? originalMessages).filter { !$0.rgIsRevoked && !regramShouldHideMessage($0, accountId: context.peerId.toInt64()) }
         let message = messages.first(where: { !$0.text.isEmpty }) ?? messages.first
-        let latestMessage = originalMessages.first ?? message
+        let latestMessage = messages.first ?? (originalMessages.isEmpty ? nil : (previewMessages == nil && originalMessages.count == messages.count ? originalMessages.first : nil))
         let isSecret = renderedPeer.peers[renderedPeer.peerId]?._asPeer() is TelegramSecretChat
         let colors = theme.colors
 
@@ -779,7 +779,7 @@ enum ChatListLoomRows {
         let closed = draft == nil && latestMessage != nil && closedTopic
         let state = closed ? "" : outgoingState(item: item, message: latestMessage, draft: draft, peer: peer, threadData: thread?.data, context: context)
 
-        let hasGram = chatListHasUnreadIncomingGramTransfer(originalMessages, readState: item.readCounters, accountPeerId: context.peerId)
+        let hasGram = chatListHasUnreadIncomingGramTransfer(messages, readState: item.readCounters, accountPeerId: context.peerId)
         let mention = item.hasUnseenMentions && !hasGram
         let reaction = item.hasUnseenReactions && !hasGram
         let poll = item.hasUnseenPollVotes && !hasGram
@@ -808,7 +808,7 @@ enum ChatListLoomRows {
                 return .record([
                     "image": .string(previewMediaName(row: key, index: index, message: preview.message, media: preview.media)),
                     "play": .bool(video.map { !$0.isAnimated } ?? false),
-                    "protected": .bool(preview.message.containsSecretMedia || preview.message.isCopyProtected() || preview.message.paidContent != nil),
+                    "protected": .bool(preview.message.containsSecretMedia || preview.message.paidContent != nil || !regramCanSaveMessage(preview.message, accountId: context.peerId.toInt64())),
                     "spoiler": .bool(preview.message.isMediaSpoilered),
                 ])
             }
@@ -947,7 +947,7 @@ enum ChatListLoomRows {
         let hideActivities = regramSettings["features.hidePrivateChatActivities"].bool && peer is TelegramUser
         let visibleActivities = (hideActivities || !item.topForumTopicItems.isEmpty) ? [] : activities
         let activity = activityRecord(visibleActivities, peerId: renderedPeer.peerId, colors: colors)
-        let isCompactLayout = regramLayout.compact && !isTopic && context.layout != .minimisize && !hideContent
+        let isCompactLayout = allowCompact && regramLayout.compact && !isTopic && context.layout != .minimisize && !hideContent
         let rowH: Double
         if isCompactLayout {
             let hasSender = senderSpans.count > 0

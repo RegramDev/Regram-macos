@@ -452,6 +452,20 @@
 "GroupRemark.OriginalName" = "Original group name: %@";
 "GroupRemark.Title" = "Group Remark";
 "GroupRemark.UseOriginalName" = "Use Original Group Name";
+"HiddenUsers.AddById.Action" = "Add ID to Hidden Senders";
+"HiddenUsers.AddById.Added" = "Added to Hidden Senders.";
+"HiddenUsers.AddById.Duplicate" = "This ID is already in Hidden Senders.";
+"HiddenUsers.AddById.Header" = "Add by Peer or Channel ID";
+"HiddenUsers.AddById.Invalid" = "Enter a valid numeric Peer or Channel ID.";
+"HiddenUsers.AddById.Kind" = "ID Type";
+"HiddenUsers.AddById.Kind.auto" = "Auto";
+"HiddenUsers.AddById.Kind.channel" = "Channel / Supergroup";
+"HiddenUsers.AddById.Kind.group" = "Legacy Group";
+"HiddenUsers.AddById.Kind.postbox" = "Raw Postbox Peer ID";
+"HiddenUsers.AddById.Kind.user" = "User / Bot";
+"HiddenUsers.AddById.Notice" = "Supports Bot API channel IDs (-100…), group IDs (-…), plain numeric IDs, and raw Postbox Peer IDs. Messages forwarded from hidden channels or users are also hidden.";
+"HiddenUsers.AddById.Placeholder" = "-1001234567890 or User ID";
+"HiddenUsers.AddFromChats" = "Choose from Chats";
 "HiddenUsers.Empty" = "No hidden users yet. Open a user's or bot's profile and turn on \"Hide This User's Messages\".";
 "HiddenUsers.Notice" = "Messages from these users and bots are hidden everywhere. Click to open the chat; right-click to unhide.";
 "HiddenUsers.Title" = "Hidden Users";
@@ -969,6 +983,8 @@
 "Settings.HidePhoneInSettingsUI.Notice" = "This will only hide your phone number from the settings interface. To hide it from others, go to Privacy and Security.";
 "Settings.HideReactions" = "Hide Reactions";
 "Settings.Link.Copy" = "Copy Setting Link";
+"Settings.MaxAccountsLimit" = "Max Logged-In Accounts";
+"Settings.MaxAccountsLimit.Notice" = "Sets how many accounts can be signed in at once across the sidebar, Settings, and Quick Switcher (4–20).";
 "Settings.MediaLoading.Title" = "Downloads & Playback";
 "Settings.MediaLoadingExperiment" = "Faster Media Loading (Experimental)";
 "Settings.MediaLoadingExperiment.Notice" = "Prepare photos and videos ahead of time and reduce waits when scrolling back. Turn off to compare with the original behavior.";
@@ -2532,6 +2548,7 @@
 "menu.favoriteSticker" = "Add to Favorites";
 "menu.forward" = "Forward";
 "menu.forwardNoQuote" = "Forward Without Sender Name";
+"menu.hideOriginalSender" = "Hide Original Sender";
 "menu.hideSender" = "Hide This Sender";
 "menu.json" = "JSON";
 "menu.messageReplies" = "View Replies";

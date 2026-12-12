@@ -581,38 +581,36 @@ private func buildChatMenuItems(
         if let replacementMessage = data.message.activeEphemeralReplacementMessage {
             var items: [ContextMenuItem] = []
 
-            if !protected {
-                if let textLayout = data.textLayout?.0, !textLayout.attributedString.string.isEmpty {
-                    items.append(ContextMenuItem(L.chat.contextCopyText, handler: { [weak textLayout] in
-                        guard let textLayout else {
-                            return
-                        }
-                        let attributedString: NSAttributedString
-                        if textLayout.selectedRange.hasSelectText, let range = textLayout.attributedString.range.intersection(textLayout.selectedRange.range) {
-                            attributedString = textLayout.attributedString.attributedSubstring(from: range)
-                        } else {
-                            attributedString = textLayout.attributedString
-                        }
-                        if !LinkHooks.shared.globalLinkExecutor().copyAttributedString(attributedString) {
-                            copyToClipboard(attributedString.string)
-                        }
-                    }, itemImage: MenuAnimation.menu_copy.value).regramAction(.copy))
-                } else if let richAttribute = data.message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute {
-                    let (text, _) = richTextPlainPreview(from: richAttribute.fullInstantPage ?? richAttribute.instantPage)
-                    if !text.isEmpty {
-                        items.append(ContextMenuItem(L.chat.contextCopyText, handler: {
-                            copyToClipboard(text)
-                        }, itemImage: MenuAnimation.menu_copy.value).regramAction(.copy))
+            if canCopyText, let textLayout = data.textLayout?.0, !textLayout.attributedString.string.isEmpty {
+                items.append(ContextMenuItem(L.chat.contextCopyText, handler: { [weak textLayout] in
+                    guard let textLayout else {
+                        return
                     }
-                } else if !data.message.text.isEmpty {
+                    let attributedString: NSAttributedString
+                    if textLayout.selectedRange.hasSelectText, let range = textLayout.attributedString.range.intersection(textLayout.selectedRange.range) {
+                        attributedString = textLayout.attributedString.attributedSubstring(from: range)
+                    } else {
+                        attributedString = textLayout.attributedString
+                    }
+                    if !LinkHooks.shared.globalLinkExecutor().copyAttributedString(attributedString) {
+                        copyToClipboard(attributedString.string)
+                    }
+                }, itemImage: MenuAnimation.menu_copy.value).regramAction(.copy))
+            } else if canCopyText, let richAttribute = data.message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute {
+                let (text, _) = richTextPlainPreview(from: richAttribute.fullInstantPage ?? richAttribute.instantPage)
+                if !text.isEmpty {
                     items.append(ContextMenuItem(L.chat.contextCopyText, handler: {
-                        copyToClipboard(data.message.text)
+                        copyToClipboard(text)
                     }, itemImage: MenuAnimation.menu_copy.value).regramAction(.copy))
-                } else if data.image != nil, let resourceData = data.resourceData, resourceData.complete {
-                    items.append(ContextMenuItem(L.chat.contextCopyMedia, handler: {
-                        copyImageToPasteboard(path: resourceData.storagePath, message: data.message, interaction: chatInteraction)
-                    }, itemImage: MenuAnimation.menu_copy_media.value, keyEquivalent: .cmdc).regramAction(.copy))
                 }
+            } else if canCopyText, !data.message.text.isEmpty {
+                items.append(ContextMenuItem(L.chat.contextCopyText, handler: {
+                    copyToClipboard(data.message.text)
+                }, itemImage: MenuAnimation.menu_copy.value).regramAction(.copy))
+            } else if !data.message.containsSecretMedia, regramCanSaveMessage(data.message, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData), data.image != nil, let resourceData = data.resourceData, resourceData.complete {
+                items.append(ContextMenuItem(L.chat.contextCopyMedia, handler: {
+                    copyImageToPasteboard(path: resourceData.storagePath, message: data.message, interaction: chatInteraction)
+                }, itemImage: MenuAnimation.menu_copy_media.value, keyEquivalent: .cmdc).regramAction(.copy))
             }
 
             if canForwardMessage(replacementMessage, chatInteraction: data.chatInteraction) {
@@ -855,7 +853,7 @@ private func buildChatMenuItems(
                     ChatNavigationHooks.shared.reportSponsoredAd(context, adAttribute.opaqueId, {
                         chatInteraction.removeAd(adAttribute.opaqueId)
                     }, context.window)
-                }, itemImage: MenuAnimation.menu_restrict.value))
+                }, itemImage: MenuAnimation.menu_restrict.value).regramAction(.report))
             } else {
                 items.append(ContextMenuItem(L.chat.messageSponsoredWhat, handler: {
                     let link = L.chat.messageAdUrl
@@ -907,7 +905,7 @@ private func buildChatMenuItems(
                         _ = showModalProgress(signal: context.blockedPeersContext.add(peerId: author.id), for: context.window).start()
                     }
                 })
-            }, itemImage: MenuAnimation.menu_restrict.value))
+            }, itemImage: MenuAnimation.menu_restrict.value).regramAction(.restrict))
         }
 
         if data.message.id.namespace == Namespaces.Message.ScheduledCloud, let peer = data.peer, !isService  {

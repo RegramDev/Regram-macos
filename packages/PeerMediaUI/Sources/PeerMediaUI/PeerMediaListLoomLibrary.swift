@@ -17,6 +17,7 @@ import TGUIKit
 import TelegramContext
 import TelegramCore
 import TelegramMediaImages
+import MediaBoxAsset
 import MediaFetchPolicy
 import MediaFileSaving
 import TelegramTheme
@@ -504,7 +505,7 @@ private final class PeerMediaInstantVideoLayer: LoomHostedLayer {
     private var windowObservers: [NSObjectProtocol] = []
 
     init(path: String) {
-        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: URL(fileURLWithPath: path)))
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: mediaBoxAsset(path: path, pathExtension: "mp4")))
         player.isMuted = true
         if let playerLayer = layer as? AVPlayerLayer {
             playerLayer.player = player

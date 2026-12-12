@@ -535,7 +535,7 @@ public enum StarGiftNftLoomLibrary {
                 && AppActions.perform(.starsCanManageOnchainGift, context, gift) != true
         }
 
-        func okText(_ context: (any AccountContextProtocol)) -> String {
+        func okText(_ context: (any AccountContextProtocol), localUpgradePurchaseId: String? = nil) -> String {
             if isConfirmingOnchainSale {
                 return L.starGift.nftControllerWaitingForConfirmation
             }
@@ -543,7 +543,12 @@ public enum StarGiftNftLoomLibrary {
                 return L.starGift.nftAcceptGift
             }
             switch source {
-            case .preview:
+            case let .preview(_, preview):
+                if localUpgradePurchaseId != nil,
+                   let generic = gift.generic,
+                   let price = regramLocalGiftUpgradePrice(gift: generic, preview: preview, at: context.timestamp) {
+                    return L.gift.upgradePay(L.star.listItemCount(Int(price)))
+                }
                 return L.modal.ok
             case let .quickLook(peer, gift):
                 if let purpose {
@@ -761,7 +766,7 @@ public enum StarGiftNftLoomLibrary {
         private var state: State
 
         var opensWithoutButton: Bool {
-            state.okText(context).isEmpty
+            state.okText(context, localUpgradePurchaseId: localUpgradePurchaseId).isEmpty
         }
         private var started = false
         private var observers: [UUID: (Value) -> Void] = [:]
@@ -2717,7 +2722,7 @@ public enum StarGiftNftLoomLibrary {
 
         func buildStateValue() -> Value {
             let modalWidth: CGFloat = 340
-            let okText = state.okText(context)
+            let okText = state.okText(context, localUpgradePurchaseId: localUpgradePurchaseId)
             let okHidden = okText.isEmpty
             let uniqueGift = state.gift.unique
             let canManageListing = uniqueGift.map {

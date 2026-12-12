@@ -364,7 +364,7 @@ public class ChatMediaContentView: Control, NSDraggingSource, NSPasteboardItemDa
                 if let parameters = parameters, parameters.isProtected {
                     canDrag = false
                 } else if let context = context {
-                    canDrag = regramCanSaveMessage(parent, accountId: context.peerId.toInt64())
+                    canDrag = regramCanSaveMessage(parent, accountId: context.peerId.toInt64(), cachedData: parameters?.feedInteraction?.presentation.cachedData)
                 } else {
                     canDrag = !parent.containsSecretMedia && !parent.isCopyProtected()
                 }

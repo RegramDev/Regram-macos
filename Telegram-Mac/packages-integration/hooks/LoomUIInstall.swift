@@ -63,6 +63,8 @@ import MonetizationUI
 import DataUsageUI
 import StoriesUI
 import NewsUI
+import RegramCore
+import RegramSignals
 
 private var loomScreenOverrides: URL? {
     #if DEBUG
@@ -384,8 +386,12 @@ let telegramLoomLibraries: LoomLibraries = {
     }
     libraries.implementSource("account.canAdd") { _, call, update in
         guard let context = account(call) else { return {} }
-        let disposable = (context.sharedContext.activeAccountsWithInfo |> deliverOnMainQueue).start(next: { info in
-            update(.bool(info.accounts.count < 3))
+        let accountId = context.peerId.toInt64()
+        let limitSignal = regramPreferenceChanges(accountId: accountId, keys: ["maxAccountsLimit"]) |> map { _ in
+            RegramAccountLimitPolicy.effectiveLimit(accountId: accountId)
+        }
+        let disposable = (combineLatest(context.sharedContext.activeAccountsWithInfo, limitSignal) |> deliverOnMainQueue).start(next: { info, limit in
+            update(.bool(info.accounts.count < limit))
         })
         return { disposable.dispose() }
     }
@@ -664,14 +670,7 @@ func loomSymbolImage(_ name: String, colors: ColorPalette) -> CGImage? {
     let key = "\(name)|\(String(describing: color))" as NSString
     if let cached = loomSymbolImages.object(forKey: key) { return cached }
     guard #available(macOS 11.0, *), let base = NSImage(systemSymbolName: parts[1], accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: .regular)) else { return nil }
-    var image = base.precomposed(color)
-    if parts.count == 5, let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: image.colorSpace ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: image.bitmapInfo.rawValue) {
-        context.interpolationQuality = .none
-        context.translateBy(x: 0, y: CGFloat(image.height))
-        context.scaleBy(x: 1, y: -1)
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        image = context.makeImage() ?? image
-    }
+    let image = base.precomposed(color)
     loomSymbolImages.setObject(image, forKey: key)
     return image
 }
@@ -836,9 +835,9 @@ func telegramLoomTheme(_ presentation: TelegramPresentationTheme) -> LoomTheme {
     named["icon.giftUnique"] = { TelegramThemeHooks.shared.image(.iconNFTUnique).precomposed(colors.accent) }
     named["icon.giftTransferable"] = { TelegramThemeHooks.shared.image(.iconNFTTransferable).precomposed(colors.accent) }
     named["icon.giftTradable"] = { TelegramThemeHooks.shared.image(.iconNFTTradable).precomposed(colors.accent) }
-    named["icon.folderShareCreate"] = { loomRowsFlipped(icons.group_invite_via_link) }
-    named["icon.folderShareLink"] = { loomRowsFlipped(icons.folder_invite_link) }
-    named["icon.folderShareRevokedLink"] = { loomRowsFlipped(icons.folder_invite_link_revoked) }
+    named["icon.folderShareCreate"] = { icons.group_invite_via_link }
+    named["icon.folderShareLink"] = { icons.folder_invite_link }
+    named["icon.folderShareRevokedLink"] = { icons.folder_invite_link_revoked }
     named["icon.stickersRemove"] = { icons.stickersRemove }
     named["icon.businessLinksAdd"] = { TelegramThemeHooks.shared.image(.iconBusinessLinksAdd).precomposed(colors.accent) }
     named["icon.businessLink"] = {
@@ -1489,12 +1488,12 @@ func loomNamedImages(check: CGImage?, icons: TelegramIconsTheme, upright: @escap
         "icon.peerMediaDownloadFilePause": { icons.peerMediaDownloadFilePause },
         "icon.deleteItem": { icons.deleteItem },
         "icon.chatListPinned": { upright(icons.pinnedImage) },
-        "icon.chatListMuted": { upright(icons.dialogMuteImage) },
+        "icon.chatListMuted": { icons.dialogMuteImage },
         "icon.newChatCamera": { icons.newChatCamera },
         "icon.deleteItemDisabled": { icons.deleteItemDisabled },
         "icon.resort": { icons.resort },
         "icon.stickersAddFeatured": { upright(icons.stickersAddFeatured) },
-        "icon.stickersAddedFeatured": { upright(icons.stickersAddedFeatured) },
+        "icon.stickersAddedFeatured": { icons.stickersAddedFeatured },
         "icon.installedStickersSuggest": { upright(icons.installed_stickers_suggest) },
         "icon.installedStickersLoop": { upright(icons.installed_stickers_loop) },
         "icon.installedStickersTrending": { upright(icons.installed_stickers_trending) },
@@ -1505,7 +1504,7 @@ func loomNamedImages(check: CGImage?, icons: TelegramIconsTheme, upright: @escap
         "icon.dataStorageUsage": { upright(TelegramThemeHooks.shared.image(.iconStorageUsage).precomposed(flipVertical: true)) },
         "icon.dataNetworkUsage": { upright(TelegramThemeHooks.shared.image(.iconNetworkUsage).precomposed(flipVertical: true)) },
         "icon.recentDismiss": { icons.recentDismiss },
-        "icon.statisticsShares": { upright(icons.channel_stats_shares) },
+        "icon.statisticsShares": { icons.channel_stats_shares },
         "icon.statisticsReactions": { icons.channel_stats_likes },
         "icon.clearChatHistory": { upright(icons.destruct_clear_history) },
         "icon.chatGroupToggleSelected": { icons.chatGroupToggleSelected },
@@ -1521,6 +1520,8 @@ func loomNamedImages(check: CGImage?, icons: TelegramIconsTheme, upright: @escap
         "icon.chatSearchUp": { upright(icons.chatSearchUp) },
         "icon.chatSearchUpDisabled": { upright(icons.chatSearchUpDisabled) },
         "icon.chatSearchDown": { upright(icons.chatSearchDown) },
+        "icon.chevronUp": { icons.chatSearchUp },
+        "icon.chevronDown": { icons.chatSearchDown },
         "icon.chatFilterAdd": { upright(icons.chat_filter_add) },
         "icon.proxyConnectedListItem": { icons.proxyConnectedListItem },
         "icon.proxyNextWaitingListItem": { icons.proxyNextWaitingListItem },

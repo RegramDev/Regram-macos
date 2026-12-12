@@ -1,7 +1,7 @@
 import Postbox
+import TGUIKit
 import TelegramContext
-import InputDataUI
 
-public func RegramChatSettingsController(context: any AccountContextProtocol, peerId: PeerId, focusSetting: String? = nil) -> InputDataController {
+public func RegramChatSettingsController(context: any AccountContextProtocol, peerId: PeerId, focusSetting: String? = nil) -> ViewController {
     RegramChatPreferencesController(context: context, peerId: peerId, focusSetting: focusSetting)
 }

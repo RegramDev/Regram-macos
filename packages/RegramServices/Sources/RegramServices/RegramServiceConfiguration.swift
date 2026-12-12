@@ -7,7 +7,7 @@ public func regramLLMConfiguration(settings: RegramAccountSettings) throws -> RG
     return RGLLMTranslationConfiguration(
         format: RGLLMAPIFormat(rawValue: settings[prefix + "APIFormat"].string) ?? .openai,
         baseURL: settings[prefix + "BaseURL"].string,
-        endpoint: "",
+        endpoint: settings[prefix + "Endpoint"].string,
         apiKey: try RegramCredentials.shared.read(purpose: .translation),
         model: settings[prefix + "Model"].string,
         prompt: settings[prefix + "Prompt"].string,

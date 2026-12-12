@@ -113,12 +113,12 @@ extension PremiumLimitController.LimitType {
         case let .about(count):
             return CGFloat(counts != nil ? count : limits.about_length_limit_default) / CGFloat(limits.about_length_limit_premium)
         case let .accounts(count):
-            if count == 3 {
-                return 0.5
+            if count <= 1 {
+                return 0
             } else if count == 2 {
                 return 0.3
-            } else if count == 1 {
-                return 0
+            } else if count == 3 {
+                return 0.5
             } else {
                 return 1
             }

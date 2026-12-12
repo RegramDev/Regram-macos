@@ -491,6 +491,11 @@ class SharedAccountContext {
 
                     
                     var existingAccountPeerKeys = Set<AccountPeerKey>()
+                    if let currentAccounts = self.activeAccountsValue?.accounts {
+                        for entry in currentAccounts {
+                            existingAccountPeerKeys.insert(AccountPeerKey(peerId: entry.1.peerId, isTestingEnvironment: entry.1.testingEnvironment))
+                        }
+                    }
                     for accountRecord in addedAccounts {
                         if let account = accountRecord.1 {
                             if existingAccountPeerKeys.contains(AccountPeerKey(peerId: account.peerId, isTestingEnvironment: account.testingEnvironment)) {

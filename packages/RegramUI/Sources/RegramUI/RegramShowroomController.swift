@@ -1,15 +1,15 @@
-import Cocoa
-import TGUIKit
-import SwiftSignalKit
-import TelegramCore
-import TelegramContext
-import TelegramTheme
-import InputDataUI
 import AlertsUI
+import ChatHistoryModel
+import Cocoa
+import InputDataUI
+import PhoneNumberUtils
 import RegramCore
 import RegramSignals
-import ChatHistoryModel
-import PhoneNumberUtils
+import SwiftSignalKit
+import TGUIKit
+import TelegramContext
+import TelegramCore
+import TelegramTheme
 
 private struct RegramShowroomState: Equatable {
     var local: RGLocalGiftsState
@@ -18,9 +18,10 @@ private struct RegramShowroomState: Equatable {
     var rating: String
     var stars: String
     var ton: String
+    var inputSync: Int = 0
 }
 
-public func RegramShowroomController(context: any AccountContextProtocol, focusSetting: String? = nil) -> InputDataController {
+public func RegramShowroomController(context: any AccountContextProtocol, focusSetting: String? = nil) -> ViewController {
     let account = regramLocalGiftsAccount(context: context)
     let initial = RGLocalGiftsStore.shared.state(account: account)
     func phoneParts(_ number: String) -> (String, String) {
@@ -30,89 +31,132 @@ public func RegramShowroomController(context: any AccountContextProtocol, focusS
     }
     let parts = phoneParts(initial.phoneNumber)
     let initialState = RegramShowroomState(local: initial, phoneCode: parts.0, phoneNumber: parts.1, rating: String(initial.ratingLevel), stars: String(initial.balance), ton: RGLocalGiftCurrency.ton.text(for: initial.tonBalance))
-    let state = Atomic(value: initialState)
+    let stateBox = Atomic(value: initialState)
     let promise = ValuePromise(initialState, ignoreRepeated: true)
     let disposables = DisposableSet()
     func update(_ f: (inout RegramShowroomState) -> Void) {
-        promise.set(state.modify { current in var current = current; f(&current); return current })
+        promise.set(stateBox.modify { current in var copy = current; f(&copy); return copy })
     }
-    func result(_ value: Result<RGLocalGiftsState, RGLocalGiftsError>) {
+    func handleResult(_ value: Result<RGLocalGiftsState, RGLocalGiftsError>) {
         if case let .failure(error) = value { alert(for: context.window, info: regramLocalGiftError(error)) }
     }
     func savePhone(_ enabled: Bool) {
-        let current = state.with { $0 }
-        guard !enabled || RGLocalGiftsStore.normalizedPhone(countryCode: current.phoneCode, number: current.phoneNumber) != nil else { alert(for: context.window, info: regramString("LocalPhone.Invalid")); return }
+        let current = stateBox.with { $0 }
+        guard !enabled || RGLocalGiftsStore.normalizedPhone(countryCode: current.phoneCode, number: current.phoneNumber) != nil else {
+            alert(for: context.window, info: regramString("LocalPhone.Invalid"))
+            return
+        }
         let number = enabled ? RGLocalGiftsStore.normalizedPhone(countryCode: current.phoneCode, number: current.phoneNumber)! : RGLocalGiftsStore.shared.state(account: account).phoneNumber
-        result(RGLocalGiftsStore.shared.setPhone(account: account, enabled: enabled, number: number))
+        handleResult(RGLocalGiftsStore.shared.setPhone(account: account, enabled: enabled, number: number))
     }
     func saveRating(_ enabled: Bool) {
-        let current = state.with { $0 }
-        guard !enabled || Int32(current.rating.trimmingCharacters(in: .whitespacesAndNewlines)).map({ (-RGLocalGiftsStore.maximumRatingLevel...RGLocalGiftsStore.maximumRatingLevel).contains($0) }) == true else { alert(for: context.window, info: regramString("LocalRating.Invalid")); return }
+        let current = stateBox.with { $0 }
+        guard !enabled || Int32(current.rating.trimmingCharacters(in: .whitespacesAndNewlines)).map({ (-RGLocalGiftsStore.maximumRatingLevel...RGLocalGiftsStore.maximumRatingLevel).contains($0) }) == true else {
+            alert(for: context.window, info: regramString("LocalRating.Invalid"))
+            return
+        }
         let level = enabled ? Int32(current.rating.trimmingCharacters(in: .whitespacesAndNewlines))! : RGLocalGiftsStore.shared.state(account: account).ratingLevel
-        result(RGLocalGiftsStore.shared.setRating(account: account, enabled: enabled, level: level))
+        handleResult(RGLocalGiftsStore.shared.setRating(account: account, enabled: enabled, level: level))
     }
     func saveBalance(_ currency: RGLocalGiftCurrency) {
-        let current = state.with { $0 }
-        guard let amount = currency.amount(from: currency == .stars ? current.stars : current.ton) else { alert(for: context.window, info: regramString("LocalGifts.InvalidAmount")); return }
-        result(RGLocalGiftsStore.shared.setBalance(account: account, balance: amount, currency: currency))
+        let current = stateBox.with { $0 }
+        guard let amount = currency.amount(from: currency == .stars ? current.stars : current.ton) else {
+            alert(for: context.window, info: regramString("LocalGifts.InvalidAmount"))
+            return
+        }
+        handleResult(RGLocalGiftsStore.shared.setBalance(account: account, balance: amount, currency: currency))
     }
     disposables.add(regramLocalGiftsState(context: context).start(next: { local in
         update { current in
-            if current.local.phoneNumber != local.phoneNumber { let parts = phoneParts(local.phoneNumber); current.phoneCode = parts.0; current.phoneNumber = parts.1 }
-            if current.local.ratingLevel != local.ratingLevel { current.rating = String(local.ratingLevel) }
-            if current.local.balance != local.balance { current.stars = String(local.balance) }
-            if current.local.tonBalance != local.tonBalance { current.ton = RGLocalGiftCurrency.ton.text(for: local.tonBalance) }
+            var changedInputs = false
+            if current.local.phoneNumber != local.phoneNumber {
+                let parts = phoneParts(local.phoneNumber)
+                current.phoneCode = parts.0
+                current.phoneNumber = parts.1
+                changedInputs = true
+            }
+            if current.local.ratingLevel != local.ratingLevel {
+                current.rating = String(local.ratingLevel)
+                changedInputs = true
+            }
+            if current.local.balance != local.balance {
+                current.stars = String(local.balance)
+                changedInputs = true
+            }
+            if current.local.tonBalance != local.tonBalance {
+                current.ton = RGLocalGiftCurrency.ton.text(for: local.tonBalance)
+                changedInputs = true
+            }
+            if current.local.enabled != local.enabled {
+                changedInputs = true
+            }
+            if changedInputs { current.inputSync += 1 }
             current.local = local
         }
     }))
-    let signal = combineLatest(promise.get(), regramPreferenceChanges(accountId: context.peerId.toInt64()), appearanceSignal) |> map { state, settings, _ -> InputDataSignalValue in
-        var page = RegramPageBuilder(page: "localGifts")
-        page.section()
-        page.row("localPremium", title: regramString("LocalPremium.Title"), type: .switchable(settings["localPremium"].bool), action: { RegramPreferences.shared.update(accountId: context.peerId.toInt64()) { $0["localPremium"] = .bool(!$0["localPremium"].bool) } })
-        page.text(regramString("LocalPremium.Notice") + "\n" + regramString("Showroom.PremiumRefresh"))
-        page.section("LocalPhone.Title")
-        page.input("phone", value: state.phoneCode, title: "+ " + regramString("LocalPhone.CountryCode"), limit: 4)
-        page.input("phoneNumber", value: state.phoneNumber, title: regramString("LocalPhone.Number"), limit: 40)
-        page.row("phoneEnabled", title: regramString("LocalPhone.Enabled"), type: .switchable(state.local.phoneEnabled), action: { savePhone(!RGLocalGiftsStore.shared.state(account: account).phoneEnabled) })
-        page.row("savePhone", title: regramString("LocalPhone.Save"), action: { savePhone(true) })
-        page.text(regramString("LocalPhone.Hint"))
-        page.section("LocalRating.Title")
-        page.input("rating", value: state.rating, title: regramString("LocalRating.Level"), placeholder: "0", limit: 6)
-        page.row("ratingEnabled", title: regramString("LocalRating.Enabled"), type: .switchable(state.local.ratingEnabled), action: { saveRating(!RGLocalGiftsStore.shared.state(account: account).ratingEnabled) })
-        page.row("saveRating", title: regramString("LocalRating.Save"), action: { saveRating(true) })
-        page.text(regramString("LocalRating.Level") + "\n" + regramString("LocalRating.Hint"))
-        page.section()
-        page.row("enabled", title: regramString("LocalGifts.Enabled"), type: .switchable(state.local.enabled), action: { result(RGLocalGiftsStore.shared.setEnabled(account: account, enabled: !RGLocalGiftsStore.shared.state(account: account).enabled)) })
-        page.text(regramString("LocalGifts.Notice"))
-        if state.local.enabled {
-            page.section("LocalGifts.Balance")
-            page.input("balance", value: state.stars, title: regramString("LocalGifts.Balance"), placeholder: "0", limit: 16)
-            page.row("saveBalance", title: regramString("LocalGifts.SaveBalance"), action: { saveBalance(.stars) })
-            page.row("currentBalance", title: regramString("LocalGifts.CurrentBalance"), type: .context(String(state.local.balance)))
-            page.text(regramString("LocalGifts.BalanceHint") + "\n" + regramString("LocalGifts.NativeHint"))
-            page.section("LocalGifts.TonBalance")
-            page.input("tonBalance", value: state.ton, title: regramString("LocalGifts.TonBalance"), placeholder: "0", limit: 26)
-            page.row("saveTonBalance", title: regramString("LocalGifts.SaveTonBalance"), action: { saveBalance(.ton) })
-            page.row("walletCard", title: regramString("LocalWallet.Enabled"), type: .switchable(state.local.walletCardEnabled), action: { result(RGLocalGiftsStore.shared.setWalletCardEnabled(account: account, enabled: !RGLocalGiftsStore.shared.state(account: account).walletCardEnabled)) })
-            page.text(regramString("LocalGifts.TonHint") + "\n" + regramString("LocalWallet.Hint"))
-        }
-        return InputDataSignalValue(entries: page.entries)
-    }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("Showroom.Title"), updateDatas: { values in
-        update { current in
-            if let value = values[InputDataIdentifier("localGifts.phone")]?.stringValue { current.phoneCode = value }
-            if let value = values[InputDataIdentifier("localGifts.phoneNumber")]?.stringValue { current.phoneNumber = value }
-            if let value = values[InputDataIdentifier("localGifts.rating")]?.stringValue { current.rating = value }
-            if let value = values[InputDataIdentifier("localGifts.balance")]?.stringValue { current.stars = value }
-            if let value = values[InputDataIdentifier("localGifts.tonBalance")]?.stringValue { current.ton = value }
-        }
-        return .fail(.none)
-    }, removeAfterDisappear: false, hasDone: false, identifier: "regram.localGifts")
-    controller.onDeinit = { disposables.dispose() }
-    regramFocusSettings(controller, page: "localGifts", item: focusSetting)
-    return controller
-}
 
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(promise.get(), regramPreferenceChanges(accountId: context.peerId.toInt64()), appearanceSignal) |> map { state, settings, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
+        page.section(id: "premium", footer: regramString("LocalPremium.Notice") + "\n" + regramString("Showroom.PremiumRefresh")) { rows in
+            rows.append(page.toggleRow(id: "localGifts.localPremium", title: regramString("LocalPremium.Title"), on: settings["localPremium"].bool, action: {
+                RegramPreferences.shared.update(accountId: context.peerId.toInt64()) { $0["localPremium"] = .bool(!$0["localPremium"].bool) }
+            }))
+        }
+        page.section(id: "phone", header: regramString("LocalPhone.Title"), footer: regramString("LocalPhone.Hint")) { rows in
+            rows.append(page.inputRow(id: "localGifts.phone", text: state.phoneCode, label: "+ " + regramString("LocalPhone.CountryCode"), limit: 4, onChange: { value in
+                update { $0.phoneCode = value }
+            }))
+            rows.append(page.inputRow(id: "localGifts.phoneNumber", text: state.phoneNumber, label: regramString("LocalPhone.Number"), limit: 40, onChange: { value in
+                update { $0.phoneNumber = value }
+            }))
+            rows.append(page.toggleRow(id: "localGifts.phoneEnabled", title: regramString("LocalPhone.Enabled"), on: state.local.phoneEnabled, action: {
+                savePhone(!RGLocalGiftsStore.shared.state(account: account).phoneEnabled)
+            }))
+            rows.append(page.actionRow(id: "localGifts.savePhone", title: regramString("LocalPhone.Save"), action: { savePhone(true) }))
+        }
+        page.section(id: "rating", header: regramString("LocalRating.Title"), footer: regramString("LocalRating.Level") + "\n" + regramString("LocalRating.Hint")) { rows in
+            rows.append(page.inputRow(id: "localGifts.rating", text: state.rating, label: regramString("LocalRating.Level"), placeholder: "0", limit: 6, onChange: { value in
+                update { $0.rating = value }
+            }))
+            rows.append(page.toggleRow(id: "localGifts.ratingEnabled", title: regramString("LocalRating.Enabled"), on: state.local.ratingEnabled, action: {
+                saveRating(!RGLocalGiftsStore.shared.state(account: account).ratingEnabled)
+            }))
+            rows.append(page.actionRow(id: "localGifts.saveRating", title: regramString("LocalRating.Save"), action: { saveRating(true) }))
+        }
+        page.section(id: "giftsToggle", footer: regramString("LocalGifts.Notice")) { rows in
+            rows.append(page.toggleRow(id: "localGifts.enabled", title: regramString("LocalGifts.Enabled"), on: state.local.enabled, action: {
+                handleResult(RGLocalGiftsStore.shared.setEnabled(account: account, enabled: !RGLocalGiftsStore.shared.state(account: account).enabled))
+            }))
+        }
+        if state.local.enabled {
+            page.section(id: "stars", header: regramString("LocalGifts.Balance"), footer: regramString("LocalGifts.BalanceHint") + "\n" + regramString("LocalGifts.NativeHint")) { rows in
+                rows.append(page.inputRow(id: "localGifts.balance", text: state.stars, label: regramString("LocalGifts.Balance"), placeholder: "0", limit: 16, onChange: { value in
+                    update { $0.stars = value }
+                }))
+                rows.append(page.actionRow(id: "localGifts.saveBalance", title: regramString("LocalGifts.SaveBalance"), action: { saveBalance(.stars) }))
+                rows.append(page.valueRow(id: "localGifts.currentBalance", title: regramString("LocalGifts.CurrentBalance"), value: String(state.local.balance)))
+            }
+            page.section(id: "ton", header: regramString("LocalGifts.TonBalance"), footer: regramString("LocalGifts.TonHint") + "\n" + regramString("LocalWallet.Hint")) { rows in
+                rows.append(page.inputRow(id: "localGifts.tonBalance", text: state.ton, label: regramString("LocalGifts.TonBalance"), placeholder: "0", limit: 26, onChange: { value in
+                    update { $0.ton = value }
+                }))
+                rows.append(page.actionRow(id: "localGifts.saveTonBalance", title: regramString("LocalGifts.SaveTonBalance"), action: { saveBalance(.ton) }))
+                rows.append(page.toggleRow(id: "localGifts.walletCard", title: regramString("LocalWallet.Enabled"), on: state.local.walletCardEnabled, action: {
+                    handleResult(RGLocalGiftsStore.shared.setWalletCardEnabled(account: account, enabled: !RGLocalGiftsStore.shared.state(account: account).walletCardEnabled))
+                }))
+            }
+        }
+        return (page, page.buildState(focusItem: focusSetting, inputSync: state.inputSync))
+    }
+    return host.makeController(
+        context: context,
+        title: regramString("Showroom.Title"),
+        identifier: "regram.localGifts",
+        state: signal,
+        onDeinit: { disposables.dispose() }
+    )
+}
 
 func regramLocalGiftError(_ error: RGLocalGiftsError) -> String {
     let key: String

@@ -96,7 +96,7 @@ public struct ChatTranslationState: Codable, Equatable {
 
 private func cachedChatTranslationState(engine: TelegramEngine, peerId: EnginePeer.Id) -> Signal<ChatTranslationState?, NoError> {
     let key = ValueBoxKey(length: 8)
-    key.setInt64(0, value: peerId.id._internalGetInt64Value())
+    key.setInt64(0, value: peerId.toInt64())
     
     return engine.data.subscribe(TelegramEngine.EngineData.Item.ItemCache.Item(collectionId: ApplicationSpecificItemCacheCollectionId.translationState, id: key))
     |> map { entry -> ChatTranslationState? in
@@ -107,7 +107,7 @@ private func cachedChatTranslationState(engine: TelegramEngine, peerId: EnginePe
 
 private func updateChatTranslationState(engine: TelegramEngine, peerId: EnginePeer.Id, state: ChatTranslationState?) -> Signal<Never, NoError> {
     let key = ValueBoxKey(length: 8)
-    key.setInt64(0, value: peerId.id._internalGetInt64Value())
+    key.setInt64(0, value: peerId.toInt64())
     
     if let state = state {
         return engine.itemCache.put(collectionId: ApplicationSpecificItemCacheCollectionId.translationState, id: key, item: state)
@@ -118,7 +118,7 @@ private func updateChatTranslationState(engine: TelegramEngine, peerId: EnginePe
 
 public func updateChatTranslationStateInteractively(engine: TelegramEngine, peerId: EnginePeer.Id, _ f: @escaping (ChatTranslationState) -> ChatTranslationState) -> Signal<Never, NoError> {
     let key = ValueBoxKey(length: 8)
-    key.setInt64(0, value: peerId.id._internalGetInt64Value())
+    key.setInt64(0, value: peerId.toInt64())
     
     return engine.data.get(TelegramEngine.EngineData.Item.ItemCache.Item(collectionId: ApplicationSpecificItemCacheCollectionId.translationState, id: key))
     |> map { entry -> ChatTranslationState? in
@@ -735,7 +735,8 @@ public final class ChatLiveTranslateContext {
 
 
         
-        let should: Signal<(ChatTranslationState?, Appearance, Bool, Bool, String, Bool, CachedPeerData?), NoError> = combineLatest(queue: self.queue, cachedData, translationState, baseAppSettings(accountManager: context.sharedContext.accountManager), appearanceSignal, getPeerView(peerId: context.peerId, postbox: context.account.postbox), autoTranslate, regramPreferenceChanges(accountId: context.peerId.toInt64())) |> map { cachedData, translationState, settings, appearance, peer, autoTranslate, regramSettings in
+        let translationKeys = Set(RegramSetting.all.map(\.key).filter { $0.hasPrefix("translation") || $0 == "serviceConfigurationRevision" })
+        let should: Signal<(ChatTranslationState?, Appearance, Bool, Bool, String, Bool, CachedPeerData?), NoError> = combineLatest(queue: self.queue, cachedData, translationState, baseAppSettings(accountManager: context.sharedContext.accountManager), appearanceSignal, getPeerView(peerId: context.peerId, postbox: context.account.postbox), autoTranslate, regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: translationKeys)) |> map { cachedData, translationState, settings, appearance, peer, autoTranslate, regramSettings in
             let customBackend = regramSettings["translationBackend"].string != "default"
             
             var isHidden: Bool
@@ -1055,12 +1056,24 @@ public final class ChatLiveTranslateContext {
                 guard let previous = self.translationSources[key], previous != source else { return nil }
                 return key
             }
-            self.translationSources = batch.sources
+            if self.translationSources.count > 2048 {
+                self.translationSources = batch.sources
+            } else {
+                for (key, source) in batch.sources {
+                    self.translationSources[key] = source
+                }
+            }
             if !changedKeys.isEmpty {
                 self.translationScheduler?.reset(generation: state.regramGeneration)
             }
             self.updateState { current in
                 var current = current
+                if !changedKeys.isEmpty {
+                    current.result = current.result.filter { _, value in
+                        if case .loading = value { return false }
+                        return true
+                    }
+                }
                 for key in changedKeys {
                     current.result.removeValue(forKey: key)
                 }

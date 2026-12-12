@@ -1,0 +1,67 @@
+meta presentation = "modal"
+meta button = "Translate.Apply"
+meta buttonEnabled = "canSend"
+meta closeButton = true
+meta returnKey = "primary"
+meta width = 430
+meta height = 380
+
+import regramChatForms
+import ui
+
+state data = ["targetHeader": "", "originalText": "", "translatedText": "", "error": "", "busy": false, "retryTitle": "", "cancelTitle": "", "canSend": false] from regramChatForms.outgoingTranslation()
+state canSend = false
+
+on change(slot) {
+    if slot == "data" {
+        canSend = data.canSend
+    }
+}
+
+on primary() {
+    if data.canSend {
+        regramChatForms.acceptOutgoingTranslation()
+    }
+}
+
+on cancel() {
+    regramChatForms.cancelOutgoingTranslation()
+    ui.done()
+}
+
+on disappear() {
+    regramChatForms.cancelOutgoingTranslation()
+}
+
+on open(id) {
+    if id == "retry" {
+        regramChatForms.retryOutgoingTranslation()
+    }
+}
+
+Screen {
+    SectionGap().frame(height: 10)
+    if data.targetHeader != "" {
+        Header(text: data.targetHeader)
+    }
+    Card {
+        Text(data.originalText).font(.body).color(.secondary).selectable().padding(h: rowInset, v: 12).fillWidth()
+    }
+    if data.translatedText != "" {
+        SectionGap()
+        Card {
+            Text(data.translatedText).font(.row).color(.text).selectable().padding(h: rowInset, v: 12).fillWidth()
+        }
+    }
+    if data.error != "" {
+        Text(data.error).font(.caption).color(.red).padding(leading: headerInset, top: 8, bottom: 2, trailing: pageInset)
+    }
+    SectionGap()
+    Card {
+        Row(id: "retry") {
+            RowTitle(text: data.busy ? data.cancelTitle : data.retryTitle, color: "accent")
+            Spacer()
+            if data.busy { RowLoading() }
+        }
+    }
+}

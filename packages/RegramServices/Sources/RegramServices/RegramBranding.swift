@@ -112,6 +112,11 @@ public enum RegramBranding {
         return nil
     }
 
+    public static func cachedRenderedIcon(_ name: String, dark: Bool, pixelSize: Int) -> CGImage? {
+        let key = "\(name):\(dark ? "d" : "l"):\(pixelSize)" as NSString
+        return renderedCache.object(forKey: key)
+    }
+
     public static func renderedIcon(_ name: String, dark: Bool, pixelSize: Int) -> CGImage? {
         let key = "\(name):\(dark ? "d" : "l"):\(pixelSize)" as NSString
         if let cached = renderedCache.object(forKey: key) { return cached }

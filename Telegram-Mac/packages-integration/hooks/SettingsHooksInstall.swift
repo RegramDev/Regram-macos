@@ -241,7 +241,7 @@ func installSettingsUIHooks() {
         #endif
     }, pushAppUpdate: { navigation in
         #if !APP_STORE
-        if let controller = AppUpdateViewController() {
+        if let controller = RegramAppUpdateViewController() {
             navigation.push(controller, false)
         }
         #endif
@@ -260,7 +260,7 @@ func installSettingsUIHooks() {
         return ChatLoomAppearancePreview(interaction: interaction, layout: .editor)
     }
     hooks.regramControllerIdentifier = { controller in
-        return (controller as? RegramUI.InputDataController)?.identifier
+        return regramLoomScreenIdentifier(controller)
     }
     hooks.selectNotificationExceptionPeer = { window, context, category, excludePeerIds, title in
         let settings: SelectPeerSettings

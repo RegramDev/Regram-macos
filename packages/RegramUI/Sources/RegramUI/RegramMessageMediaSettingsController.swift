@@ -1,14 +1,14 @@
 import Cocoa
-import TGUIKit
-import SwiftSignalKit
-import TelegramCore
-import TelegramContext
-import TelegramTheme
-import Localization
+import InAppSettings
 import InputDataUI
+import Localization
 import RegramCore
 import RegramSignals
-import InAppSettings
+import SwiftSignalKit
+import TGUIKit
+import TelegramContext
+import TelegramCore
+import TelegramTheme
 
 private enum RegramParityRow {
     case header(String)
@@ -36,23 +36,10 @@ private struct RegramMessageMediaState: Equatable {
     var sendsLargePhotos = FastSettings.sendLargePhotos
 }
 
-private final class RegramMessageMediaArguments {
-    let context: any AccountContextProtocol
-    let set: (String, RegramValue) -> Void
-    let toggle: (String) -> Void
-    let tab: (String) -> Void
-    let open: (String) -> Void
-    init(context: any AccountContextProtocol, set: @escaping (String, RegramValue) -> Void, toggle: @escaping (String) -> Void, tab: @escaping (String) -> Void, open: @escaping (String) -> Void) {
-        self.context = context
-        self.set = set
-        self.toggle = toggle
-        self.tab = tab
-        self.open = open
-    }
-}
-
 private func regramParityText(_ key: String) -> String {
-    if key.hasPrefix("setting.") || ["Media.ClipboardOriginalImages", "Media.ClipboardOriginalImages.Notice", "Bookmarks.Title"].contains(key) { return regramString(key) }
+    if key.hasPrefix("setting.") || ["Media.ClipboardOriginalImages", "Media.ClipboardOriginalImages.Notice", "Bookmarks.Title"].contains(key) {
+        return regramString(key)
+    }
     let text = regramString("ios." + key)
     let argument: String
     switch key {
@@ -198,124 +185,31 @@ private func regramParityValueTitle(_ key: String, _ value: RegramValue) -> Stri
     return regramParityText(prefix + value.string)
 }
 
-private func regramMessageMediaEntries(_ state: RegramMessageMediaState, category: String, arguments: RegramMessageMediaArguments) -> [InputDataEntry] {
-    let tabs = category == "messages" ? ["messageActions", "chatList", "folders"] : category == "media" ? ["media", "photos", "stickers", "recording"] : []
-    var rows: [InputDataEntry] = [.sectionId(0, type: .normal)]
-    var section: Int32 = 1
-    var index: Int32 = 0
-    if !tabs.isEmpty {
-        rows.append(.custom(sectionId: section, index: index, value: .none, identifier: InputDataIdentifier("parity_tabs"), equatable: InputDataEquatable(state.tab), comparable: nil, item: { size, stableId in
-            regramSegmentedRowItem(size, stableId: stableId, labels: tabs.map { regramParityText("Settings.CategoryTab." + $0) }, selected: tabs.firstIndex(of: state.tab) ?? 0, changed: { index in
-                arguments.tab(tabs[index])
-            })
-        }))
-        index += 1
-    }
-    let values: [RegramParityRow]
-    if category == "input" { values = regramParitySupplement("input") + regramParityRows("input") + regramParitySupplement("pangu") }
-    else if category == "messages", state.tab == "messageActions" { values = regramParitySupplement("messages") + regramParityRows(state.tab) }
-    else if category == "media", state.tab == "media" { values = regramParitySupplement("media") + regramParityRows(state.tab) }
-    else { values = regramParityRows(state.tab) }
-    for (offset, value) in values.enumerated() {
-        let identifier = InputDataIdentifier("parity_" + (value.controlKey ?? category + "_" + state.tab + "_" + String(offset)))
-        let hasPrevious = offset > 0 && values[offset - 1].controlKey != nil
-        let hasNext = offset + 1 < values.count && values[offset + 1].controlKey != nil
-        let viewType: GeneralViewType = hasPrevious ? (hasNext ? .innerItem : .lastItem) : (hasNext ? .firstItem : .singleItem)
-        func general(_ title: String, _ type: GeneralInteractedType, enabled: Bool = true, action: @escaping () -> Void = {}) {
-            rows.append(.general(sectionId: section, index: index, value: .none, error: nil, identifier: identifier, data: .init(name: title, color: theme.colors.text, type: type, viewType: viewType, enabled: enabled, action: action)))
-        }
-        switch value {
-        case let .header(key):
-            if index > 0 { rows.append(.sectionId(section, type: .normal)); section += 1 }
-            rows.append(.desc(sectionId: section, index: index, text: .plain(regramParityText(key)), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem)))
-        case let .notice(key):
-            rows.append(.desc(sectionId: section, index: index, text: .plain(regramParityText(key)), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-        case let .toggle(key, title, inverted):
-            let current: Bool
-            switch key {
-            case "sendWithReturnKey": current = state.sendWithReturn
-            case "sendLargePhotos": current = state.sendsLargePhotos
-            default: current = state.settings[key].bool
-            }
-            general(regramParityText(title), .switchable(inverted ? !current : current), action: { arguments.toggle(key) })
-        case let .picker(key, title):
-            if key == "features.chatListStartupFolderMode" {
-                let current = state.settings[key].string
-                var selectedTitle = regramParityText("features.ChatListStartupFolder." + current)
-                let folders = state.folders.compactMap { filter -> (id: Int32, title: String)? in
-                    if case let .filter(id, title, _, _) = filter { return (id, title.text) }
-                    return nil
-                }
-                let selectedId = RegramChatListPolicy.startupFolderId(settings: state.settings, accountId: arguments.context.peerId.toInt64(), folders: folders)
-                if current == "specific", case let .named(title)? = RegramChatListPolicy.startupFolder(settings: state.settings) { selectedTitle = title }
-                var items = ["telegram", "last"].map { mode in ContextMenuItem(regramParityText("features.ChatListStartupFolder." + mode), handler: { arguments.set(key, .string(mode)) }, state: current == mode ? .on : .off, removeTail: false) }
-                for filter in state.folders {
-                    let name: String
-                    let folder: RegramChatListPolicy.StartupFolder
-                    switch filter {
-                    case .allChats:
-                        name = regramParityText("Native.AllChats")
-                        folder = .allChats
-                    case let .filter(_, title, _, _):
-                        name = title.text
-                        folder = .named(name)
-                    }
-                    let selected = current == "specific" && selectedId == (filter.id == 0 ? -1 : filter.id)
-                    if selected { selectedTitle = name }
-                    items.append(ContextMenuItem(name, handler: {
-                        arguments.set("features.startupFolders", folder.storedValue)
-                    }, state: selected ? .on : .off, removeTail: false))
-                }
-                general(regramParityText(title), .contextSelector(selectedTitle, items))
-            } else {
-                let current = state.settings[key]
-                let options = RegramSetting.byKey[key]?.choices ?? []
-                let items = options.map { value in ContextMenuItem(regramParityValueTitle(key, value), handler: { arguments.set(key, value) }, state: current == value ? .on : .off) }
-                general(regramParityText(title), .contextSelector(regramParityValueTitle(key, current), items))
-            }
-        case let .slider(key):
-            if index > 0 { rows.append(.sectionId(section, type: .normal)); section += 1 }
-            let range = key == "stickerSize" ? RGMediaPolicy.stickerSizeRange : 0...100
-            let value = min(range.upperBound, max(range.lowerBound, state.settings[key].integer))
-            rows.append(.custom(sectionId: section, index: index, value: .none, identifier: identifier, equatable: InputDataEquatable(value), comparable: nil, item: { size, stableId in
-                regramSliderRowItem(size, stableId: stableId, title: regramParityText(key == "outgoingPhotoQuality" ? "Native.Quality" : "Settings.Stickers.Size"), value: Int(value), range: Int(range.lowerBound)...Int(range.upperBound), changed: { arguments.set(key, .integer(Int64($0))) })
-            }))
-        case let .action(id, title):
-            let summary: String
-            switch id {
-            case "inlineBotRules": summary = regramString(state.settings["features.autoInlineBotEnabled"].bool ? "ChatPreferences.On" : "ChatPreferences.Off")
-            case "linkPreviewSettings": summary = regramString(state.settings["fixLinkPreviews"].bool ? "ChatPreferences.On" : "ChatPreferences.Off")
-            default: summary = ""
-            }
-            general(regramParityText(title), summary.isEmpty ? .next : .nextContext(summary), action: { arguments.open(id) })
-        }
-        index += 1
-    }
-    return rows
-}
-
-private func regramMessageMediaController(context: any AccountContextProtocol, category: String, initialTab: String?, focus: String?) -> InputDataController {
+private func regramMessageMediaController(context: any AccountContextProtocol, category: String, initialTab: String?, focus: String?) -> ViewController {
     let accountId = context.peerId.toInt64()
     let tabs = category == "messages" ? ["messageActions", "chatList", "folders"] : category == "media" ? ["media", "photos", "stickers", "recording"] : ["input"]
-    let focus = focus.map { value -> String in
+    let resolvedFocus = focus.map { value -> String in
         if value == "startupFolder" { return "features.chatListStartupFolderMode" }
         if RegramSetting.byKey[value] == nil, RegramSetting.byKey["features." + value] != nil { return "features." + value }
         if RegramSetting.byKey[value] == nil, RegramSetting.byKey["native." + value] != nil { return "native." + value }
         return value
     }
-    let focusTab = focus.flatMap { target in tabs.first(where: { tab in regramParityRows(tab).contains(where: { $0.controlKey == target }) }) }
+    let focusTab = resolvedFocus.flatMap { target in tabs.first(where: { tab in regramParityRows(tab).contains(where: { $0.controlKey == target }) }) }
     let selected = initialTab.flatMap { tabs.contains($0) ? $0 : nil } ?? focusTab ?? tabs[0]
     let initial = RegramMessageMediaState(settings: RegramPreferences.shared.settings(accountId: accountId), tab: selected)
-    let state = Atomic(value: initial)
+    let stateBox = Atomic(value: initial)
     let promise = ValuePromise(initial, ignoreRepeated: true)
     let disposables = DisposableSet()
-    func update(_ transform: (inout RegramMessageMediaState) -> Void) { promise.set(state.modify { value in var value = value; transform(&value); return value }) }
-    let arguments = RegramMessageMediaArguments(context: context, set: { key, value in
+    func update(_ transform: (inout RegramMessageMediaState) -> Void) {
+        promise.set(stateBox.modify { value in var copy = value; transform(&copy); return copy })
+    }
+    func setSetting(_ key: String, _ value: RegramValue) {
         RegramPreferences.shared.update(accountId: accountId) {
             $0[key] = value
             if key == "features.startupFolders" { $0["features.chatListStartupFolderMode"] = .string("specific") }
         }
-    }, toggle: { key in
+    }
+    func toggleSetting(_ key: String) {
         if key == "sendWithReturnKey" {
             let sendWithReturn = FastSettings.sendingType != .enter
             FastSettings.changeSendingType(sendWithReturn ? .enter : .cmdEnter)
@@ -329,7 +223,8 @@ private func regramMessageMediaController(context: any AccountContextProtocol, c
             return
         }
         RegramPreferences.shared.update(accountId: accountId) { $0[key] = .bool(!$0[key].bool) }
-    }, tab: { tab in update { $0.tab = tab } }, open: { id in
+    }
+    func openSubpage(_ id: String) {
         let controller: ViewController?
         switch id {
         case "chatPreferences": controller = RegramChatPreferencesController(context: context)
@@ -339,21 +234,11 @@ private func regramMessageMediaController(context: any AccountContextProtocol, c
         default: controller = nil
         }
         if let controller { context.bindings.rootNavigation().push(controller) }
-    })
-    let signal = combineLatest(promise.get(), appearanceSignal) |> map { state, _ in InputDataSignalValue(entries: regramMessageMediaEntries(state, category: category, arguments: arguments)) }
-    var didFocus = false
-    let controller = RegramFormController(dataSignal: signal, title: regramParityText("Settings.ProCategory." + category), removeAfterDisappear: false, hasDone: false, identifier: "regram.pro." + category, afterTransaction: { controller in
-        guard !didFocus, let focus else { return }
-        controller.tableView.enumerateItems { item in
-            if let id = (item.stableId.base as? InputDataEntryId)?.identifier, id.identifier == "parity_" + focus {
-                didFocus = true
-                controller.tableView.scroll(to: .center(id: item.stableId, innerId: nil, animated: true, focus: .init(focus: true), inset: 0), inset: NSEdgeInsets(), toVisible: true)
-                return false
-            }
-            return true
-        }
-    })
-    disposables.add(regramPreferenceChanges(accountId: accountId).start(next: { settings in update { $0.settings = settings } }))
+    }
+
+    disposables.add(regramPreferenceChanges(accountId: accountId).start(next: { settings in
+        update { $0.settings = settings }
+    }))
     let inputObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { _ in
         update {
             $0.sendWithReturn = FastSettings.sendingType == .enter
@@ -361,19 +246,165 @@ private func regramMessageMediaController(context: any AccountContextProtocol, c
         }
     }
     disposables.add(ActionDisposable { NotificationCenter.default.removeObserver(inputObserver) })
-    disposables.add((context.engine.peers.updatedChatListFilters() |> deliverOnMainQueue).start(next: { folders in update { $0.folders = folders } }))
-    controller.onDeinit = { disposables.dispose() }
-    return controller
+    disposables.add((context.engine.peers.updatedChatListFilters() |> deliverOnMainQueue).start(next: { folders in
+        update { $0.folders = folders }
+    }))
+
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(promise.get(), appearanceSignal) |> map { state, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
+        let values: [RegramParityRow]
+        if category == "input" {
+            values = regramParitySupplement("input") + regramParityRows("input") + regramParitySupplement("pangu")
+        } else if category == "messages", state.tab == "messageActions" {
+            values = regramParitySupplement("messages") + regramParityRows(state.tab)
+        } else if category == "media", state.tab == "media" {
+            values = regramParitySupplement("media") + regramParityRows(state.tab)
+        } else {
+            values = regramParityRows(state.tab)
+        }
+
+        var currentHeader = ""
+        var currentRows: [RegramLoomRow] = []
+        var sectionCounter = 0
+
+        func flushSection(footer: String = "") {
+            guard !currentRows.isEmpty || !currentHeader.isEmpty || !footer.isEmpty else { return }
+            let capturedRows = currentRows
+            let header = currentHeader
+            page.section(id: "sec_\(state.tab)_\(sectionCounter)", header: header, footer: footer) { rows in
+                rows.append(contentsOf: capturedRows)
+            }
+            sectionCounter += 1
+            currentHeader = ""
+            currentRows = []
+        }
+
+        for value in values {
+            switch value {
+            case let .header(key):
+                flushSection()
+                currentHeader = regramParityText(key)
+            case let .notice(key):
+                flushSection(footer: regramParityText(key))
+            case let .toggle(key, title, inverted):
+                let current: Bool
+                switch key {
+                case "sendWithReturnKey": current = state.sendWithReturn
+                case "sendLargePhotos": current = state.sendsLargePhotos
+                default: current = state.settings[key].bool
+                }
+                currentRows.append(page.toggleRow(id: "parity." + key, title: regramParityText(title), on: inverted ? !current : current, action: {
+                    toggleSetting(key)
+                }))
+            case let .picker(key, title):
+                if key == "features.chatListStartupFolderMode" {
+                    let current = state.settings[key].string
+                    let folders = state.folders.compactMap { filter -> (id: Int32, title: String)? in
+                        if case let .filter(id, title, _, _) = filter { return (id, title.text) }
+                        return nil
+                    }
+                    let selectedId = RegramChatListPolicy.startupFolderId(settings: state.settings, accountId: accountId, folders: folders)
+                    var options: [(value: String, title: String)] = ["telegram", "last"].map { mode in
+                        ("mode:" + mode, regramParityText("features.ChatListStartupFolder." + mode))
+                    }
+                    var currentToken = "mode:" + current
+                    for (folderIndex, filter) in state.folders.enumerated() {
+                        let name: String
+                        let token: String
+                        switch filter {
+                        case .allChats:
+                            name = regramParityText("Native.AllChats")
+                            token = "folder:allChats"
+                        case let .filter(_, title, _, _):
+                            name = title.text
+                            token = "folder:\(folderIndex):\(name)"
+                        }
+                        let isSelected = current == "specific" && selectedId == (filter.id == 0 ? -1 : filter.id)
+                        if isSelected { currentToken = token }
+                        options.append((token, name))
+                    }
+                    currentRows.append(page.selectorRow(id: "parity." + key, title: regramParityText(title), current: currentToken, options: options, onSelect: { token in
+                        if token.hasPrefix("mode:") {
+                            setSetting(key, .string(String(token.dropFirst(5))))
+                        } else if token == "folder:allChats" {
+                            setSetting("features.startupFolders", RegramChatListPolicy.StartupFolder.allChats.storedValue)
+                        } else if token.hasPrefix("folder:") {
+                            let rest = token.dropFirst(7)
+                            if let colon = rest.firstIndex(of: ":") {
+                                let name = String(rest[rest.index(after: colon)...])
+                                setSetting("features.startupFolders", RegramChatListPolicy.StartupFolder.named(name).storedValue)
+                            }
+                        }
+                    }))
+                } else {
+                    let current = state.settings[key]
+                    let options = (RegramSetting.byKey[key]?.choices ?? []).map { choice in
+                        (value: choice, title: regramParityValueTitle(key, choice))
+                    }
+                    currentRows.append(page.selectorRow(id: "parity." + key, title: regramParityText(title), current: current, options: options, onSelect: { choice in
+                        setSetting(key, choice)
+                    }))
+                }
+            case let .slider(key):
+                flushSection()
+                let range = key == "stickerSize" ? RGMediaPolicy.stickerSizeRange : 0...100
+                let lower = Double(range.lowerBound)
+                let upper = Double(range.upperBound)
+                let span = max(1.0, upper - lower)
+                let raw = min(range.upperBound, max(range.lowerBound, state.settings[key].integer))
+                let normalized = (Double(raw) - lower) / span
+                currentRows.append(page.sliderRow(
+                    id: "parity." + key,
+                    title: regramParityText(key == "outgoingPhotoQuality" ? "Native.Quality" : "Settings.Stickers.Size"),
+                    value: normalized,
+                    markers: ["\(range.lowerBound)%", "\(range.upperBound)%"],
+                    displayValue: "\(raw)%",
+                    onChange: { sliderValue in
+                        let clamped = max(0.0, min(1.0, sliderValue))
+                        let next = Int64((lower + clamped * span).rounded())
+                        setSetting(key, .integer(min(range.upperBound, max(range.lowerBound, next))))
+                    }
+                ))
+            case let .action(id, title):
+                let summary: String
+                switch id {
+                case "inlineBotRules": summary = regramString(state.settings["features.autoInlineBotEnabled"].bool ? "ChatPreferences.On" : "ChatPreferences.Off")
+                case "linkPreviewSettings": summary = regramString(state.settings["fixLinkPreviews"].bool ? "ChatPreferences.On" : "ChatPreferences.Off")
+                default: summary = ""
+                }
+                currentRows.append(page.linkRow(id: "parity." + id, title: regramParityText(title), value: summary, action: {
+                    openSubpage(id)
+                }))
+            }
+        }
+        flushSection()
+
+        let loomTabs: [RegramLoomTab] = tabs.count > 1 ? tabs.map {
+            RegramLoomTab(id: $0, title: regramParityText("Settings.CategoryTab." + $0))
+        } : []
+        let selectedIndex = tabs.firstIndex(of: state.tab) ?? 0
+        return (page, page.buildState(tabs: loomTabs, selectedTab: selectedIndex, focusItem: resolvedFocus))
+    }
+
+    return host.makeController(
+        context: context,
+        title: regramParityText("Settings.ProCategory." + category),
+        identifier: "regram.pro." + category,
+        state: signal,
+        onTab: { tabId in update { $0.tab = tabId } },
+        onDeinit: { disposables.dispose() }
+    )
 }
 
-public func RegramMessagesSettingsController(context: any AccountContextProtocol, initialTab: String? = nil, focus: String? = nil) -> InputDataController {
+public func RegramMessagesSettingsController(context: any AccountContextProtocol, initialTab: String? = nil, focus: String? = nil) -> ViewController {
     regramMessageMediaController(context: context, category: "messages", initialTab: initialTab, focus: focus)
 }
 
-public func RegramInputSettingsController(context: any AccountContextProtocol, focus: String? = nil) -> InputDataController {
+public func RegramInputSettingsController(context: any AccountContextProtocol, focus: String? = nil) -> ViewController {
     regramMessageMediaController(context: context, category: "input", initialTab: nil, focus: focus)
 }
 
-public func RegramMediaSettingsController(context: any AccountContextProtocol, initialTab: String? = nil, focus: String? = nil) -> InputDataController {
+public func RegramMediaSettingsController(context: any AccountContextProtocol, initialTab: String? = nil, focus: String? = nil) -> ViewController {
     regramMessageMediaController(context: context, category: "media", initialTab: initialTab, focus: focus)
 }

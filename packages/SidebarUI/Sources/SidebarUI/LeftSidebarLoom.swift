@@ -164,7 +164,7 @@ enum LeftSidebarLoom {
         return (shape.size, images.putTitle(id, title))
     }
 
-    static func badge(count: Int, accent: Bool) -> CGImage {
+    static func badge(count: Int, accent: Bool) -> CGImage? {
         let attributedString = NSAttributedString.initialize(string: "\(count.prettyNumber)", color: theme.colors.underSelectedColor, font: .medium(.short))
         let textLayout = TextNode.layoutText(maybeNode: nil, attributedString, nil, 1, .start, NSMakeSize(CGFloat.greatestFiniteMagnitude, CGFloat.greatestFiniteMagnitude), nil, false, .center)
         var size = NSMakeSize(textLayout.0.size.width + 8, textLayout.0.size.height + 5)
@@ -177,7 +177,7 @@ enum LeftSidebarLoom {
             ctx.fill(rect)
             let focus = rect.focus(textLayout.0.size)
             textLayout.1.draw(focus.offsetBy(dx: 0, dy: -1), in: ctx, backingScaleFactor: System.backingScale, backgroundColor: .white)
-        })!
+        })
     }
 
     static func cutout(_ icon: CGImage, badge: CGImage) -> CGImage {
@@ -187,7 +187,7 @@ enum LeftSidebarLoom {
             ctx.draw(icon, in: rect.focus(icon.systemSize))
             ctx.clip(to: NSMakeRect(rect.width - floorToScreenPixels(badge.systemSize.width / 2) - 6, rect.height - badge.systemSize.height + 3, badge.systemSize.width + 4, badge.systemSize.height + 4), mask: badge)
             ctx.clear(rect)
-        })!
+        }) ?? icon
     }
 
     static func row(_ entry: LeftSibarBarEntry, width: CGFloat, context: any AccountContextProtocol, environment: SidebarUIEnvironment, images: LeftSidebarImages) -> (value: Value, height: CGFloat) {
@@ -195,8 +195,7 @@ enum LeftSidebarLoom {
         let presentation = RegramFolderBadgePresentation(count: unreadCount, hasUnmutedUnread: hasUnmutedUnread, hidden: hidesUnreadCount)
         var icon = FolderIcon(folder).icon(for: selected ? .sidebarActive : .sidebar, image: environment.folderImage)
         var badgeImage: CGImage?
-        if presentation.count > 0 {
-            let badge = LeftSidebarLoom.badge(count: presentation.count, accent: selected || presentation.hasUnmutedUnread)
+        if presentation.count > 0, let badge = LeftSidebarLoom.badge(count: presentation.count, accent: selected || presentation.hasUnmutedUnread) {
             icon = cutout(icon, badge: badge)
             badgeImage = badge
         }
@@ -293,10 +292,10 @@ final class LeftSidebarSession {
     func folderDropTargets(in view: LoomView) -> [(ChatListFilter, String, [String])] {
         let badges = Set(view.elements(where: { $0.style.id.hasPrefix("folder.badge.") }).map(\.style.id))
         return entries.compactMap { entry -> (ChatListFilter, String, [String])? in
-            guard case let .folder(_, _, filter, unreadCount, _) = entry else { return nil }
+            guard case let .folder(_, _, filter, unreadCount, _, hidesUnreadCount, _) = entry else { return nil }
             let id = String(entry.stableId)
             let badge = "folder.badge." + id
-            return (filter, "folder." + id, ["folder.icon." + id, unreadCount > 0 && badges.contains(badge) ? badge : "", "folder.title." + id])
+            return (filter, "folder." + id, ["folder.icon." + id, !hidesUnreadCount && unreadCount > 0 && badges.contains(badge) ? badge : "", "folder.title." + id])
         }
     }
 

@@ -370,6 +370,11 @@ extension ChatController {
                     let sendObservation = strongSelf.makeMessageSendObservation(.text, analyticsContext: analyticsContext, scheduled: date != nil, silent: silent)
                     ci.setRichTextDraft(nil)
                     var attributes = attributes
+                    let accountId = context.peerId.toInt64()
+                    let regramSettings = RegramPreferences.shared.settings(accountId: accountId)
+                    if regramSettings["disableLinkPreview"].bool, !attributes.contains(where: { $0 is OutgoingContentInfoMessageAttribute }) {
+                        attributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
+                    }
                     if silent {
                         attributes.append(NotificationInfoMessageAttribute(flags: [.muted]))
                     }
@@ -421,7 +426,11 @@ extension ChatController {
                     }
                     return
                 }
-                let attributes: [MessageAttribute] = [RichTextMessageAttribute(instantPage: draft, fullInstantPage: nil)]
+                let accountId = context.peerId.toInt64()
+                let regramSettings = RegramPreferences.shared.settings(accountId: accountId)
+                let chatPreferences = regramSettings.chatPreferences(accountId: accountId, peerId: ci.peerId.toInt64())
+                let preparedDraft = (chatPreferences.panguSpacing ?? regramSettings["panguSpacing"].bool) ? regramPanguInstantPage(draft) : draft
+                let attributes: [MessageAttribute] = [RichTextMessageAttribute(instantPage: preparedDraft, fullInstantPage: nil)]
                 if let atDate {
                     applyRichDraft(atDate.date, atDate.repeatPeriod, attributes: attributes)
                 } else if strongSelf.mode == .scheduled, let peer = ci.peer {
@@ -1390,13 +1399,22 @@ extension ChatController {
                 if canSend {
                     
                     let invoke:()->Void = { [strongSelf] in
-                        func apply(_ controller: ChatController, atDate: Date?, repeatPeriod: Int32?) {
+                        @discardableResult
+                        func apply(_ controller: ChatController, atDate: Date?, repeatPeriod: Int32?) -> Bool {
                             let destinationPeerId = makePeerId()
                             let caption = regramOutgoingInput(caption, context: context, peerId: destinationPeerId)
                             let additionText = additionText.map { regramOutgoingInput($0, context: context, peerId: destinationPeerId) }
                             let limit = Int(context.isPremium ? context.premiumLimits.caption_length_limit_premium : context.premiumLimits.caption_length_limit_default)
-                            guard caption.inputText.length <= limit else { alert(for: context.window, info: L.chat.inputErrorMessageTooLong(caption.inputText.length - limit)); return }
-                            if let additionText, additionText.inputText.length > ChatInteraction.maxInput { alert(for: context.window, info: L.chat.inputErrorMessageTooLong(additionText.inputText.length - Int(ChatInteraction.maxInput))); return }
+                            guard caption.inputText.length <= limit else {
+                                submission?.discard()
+                                alert(for: context.window, info: L.chat.inputErrorMessageTooLong(caption.inputText.length - limit))
+                                return false
+                            }
+                            if let additionText, additionText.inputText.length > ChatInteraction.maxInput {
+                                submission?.discard()
+                                alert(for: context.window, info: L.chat.inputErrorMessageTooLong(additionText.inputText.length - Int(ChatInteraction.maxInput)))
+                                return false
+                            }
                             let schedulingAnalyticsContext = controller.chatInteraction.captureAnalyticsContext(inherited: schedulingAnalyticsContext).restricting(peerId: destinationPeerId)
                             submission?.restrict(to: schedulingAnalyticsContext)
                             let analyticsPresentation = schedulingAnalyticsContext.beginPresentation()
@@ -1416,15 +1434,15 @@ extension ChatController {
                                     _afterSentTransition(false)
                                 })
                             }
+                            return true
                         }
                         switch strongSelf.mode {
                         case .history, .thread, .customChatContents:
-                            DispatchQueue.main.async { [weak strongSelf] in
-                                if let _ = atDate {
+                            if apply(strongSelf, atDate: atDate?.date, repeatPeriod: atDate?.repeatPeriod), atDate != nil {
+                                DispatchQueue.main.async { [weak strongSelf] in
                                     strongSelf?.openScheduledChat()
                                 }
                             }
-                            apply(strongSelf, atDate: atDate?.date, repeatPeriod: atDate?.repeatPeriod)
                         case .scheduled:
                             if let atDate = atDate {
                                 apply(strongSelf, atDate: atDate.date, repeatPeriod: atDate.repeatPeriod)

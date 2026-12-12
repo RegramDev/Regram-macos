@@ -544,7 +544,7 @@ public class ChatInputView: View {
 
         updateLocalizationAndTheme(theme: theme)
 
-        regramInputPreferences.set((regramPreferenceChanges(accountId: chatInteraction.context.peerId.toInt64()) |> deliverOnMainQueue).start(next: { [weak self] _ in self?.updateRegramInputPreferences() }))
+        regramInputPreferences.set((regramPreferenceChanges(accountId: chatInteraction.context.peerId.toInt64(), keys: ["hideChannelBottomButton", "hideRecordingButton", "disableSendAsButton", "mentionAsUserIdLink"]) |> deliverOnMainQueue).start(next: { [weak self] _ in self?.updateRegramInputPreferences() }))
         textInteractions.inputDidUpdate = { [weak self] state in
             guard let `self` = self else {
                 return

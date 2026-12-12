@@ -2,6 +2,19 @@
 
 [简体中文](CHANGELOG.md) · **English**
 
+## 13.5.0 (283726) — 2026-12-12
+
+- Sync upstream Telegram for macOS to `13.5.0` (`46a3378e`, build `283726`, Layer 237) and rebase `patches/regram-telegram-core.patch` onto Layer 237 (64-bit `threadId`, Monoforum replies, DNS transport, and codegen pipelines).
+- Fix all open GitHub issues:
+  - **#12**: Make the multi-account login limit configurable in Reza Pro → Tools (4–20, default 10), wired across account switcher, settings root, add-account flows, and Premium limit gates, and fix strict-weak-ordering bugs in Quick Switcher with >4 accounts.
+  - **#13**: Honor "Allow saving protected content" across macOS capture exclusion (`CaptureExclusion`), chats, Stories, shared media, Gallery, Translate, and Edit History so screenshots, screen sharing, copying, and exports are not blocked when enabled.
+  - **#14**: Fix the 100% crash when opening image/video Stories caused by force-unwrapping a `nil` `magnifyView` in `StoryImageView.updateLayout`.
+  - **#15**: Block messages forwarded/reposted from hidden channels/users even when reposted by another channel; add manual Peer/Channel ID entry in Hidden Senders and a "Hide Original Sender" action in the message context menu.
+- Migrate all Reza UI to native **Loom (`.loom`)**: rewrite all `RegramUI` screens, ChatUI's 3 Regram forms (Media Details, Outgoing Translation Preview, Bookmark Tags), and the in-app Updater screen into 9 `.loom` screens and 6 Loom libraries; delete vendored legacy `FormKit/` and remove the `ChatUI -> RegramUI` `*UI -> *UI` dependency.
+- Fix upside-down / flipped icons across 10 call sites (Privacy & Security, Chat List, Create Group, TON Connect, Instant View, WebApp browser, Settings Root, and Loom icon bridge).
+- Fix 5 lag/stuttering hotspots: add a 2048-entry `NSCache` and single-pass layout scan for quick-translation detection, cache thread-local `DateFormatter`s for edit badges, narrow all 12 `regramPreferenceChanges` subscriptions to specific keys, coalesce chat-list ad-filter evaluation into a single snapshot pass, and short-circuit revoked opacity lookups.
+- Fix broken small features and stability regressions: Pangu spacing on media captions and rich drafts, Finder filename preservation on image paste, list-mode quick translate on album captions, context-menu restrict/report entries and separators, duplicate Portuguese outgoing-language entry, SwiftPM lowercase `.lproj` fallback for Simplified/Traditional Chinese localization, sidebar/chat list/forum rows/peer rating/app icons/gifts & wallet artwork, PiP teardown races, and 64-bit `Int64` thread IDs in the Share extension.
+
 ## 13.4.0 (283643) — 2026-12-04
 
 - Sync upstream commit `098396da` to restore code syntax highlighting in Release builds.

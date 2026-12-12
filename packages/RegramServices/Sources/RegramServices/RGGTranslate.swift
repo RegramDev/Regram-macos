@@ -266,9 +266,19 @@ public func getGTranslateLang(_ userLang: String) -> String {
 }
 
 
+private func rgGoogleEncodedSafeMaxChunkLength(for text: String, maxEncodedBytes: Int = 1800) -> Int {
+    let utf16Count = text.utf16.count
+    guard utf16Count > 0 else { return rgTranslateMaxChunkLength }
+    let encodedCount = rgTranslateEncode(text).utf8.count
+    guard encodedCount > maxEncodedBytes else { return rgTranslateMaxChunkLength }
+    let estimated = max(120, Int(Double(utf16Count) * Double(maxEncodedBytes) / Double(encodedCount)))
+    return min(rgTranslateMaxChunkLength, estimated)
+}
+
 public func googleTranslate(_ text: String, _ toLang: String) -> Signal<String, TranslateFetchError> {
-    return rgTranslateInChunks(text, toLang, rgGoogleDictTranslateChunk)
-    |> `catch` { _ in rgTranslateInChunks(text, toLang, rgGoogleApiTranslateChunk) }
+    let maxLength = rgGoogleEncodedSafeMaxChunkLength(for: text)
+    return rgTranslateInChunks(text, toLang, maxLength: maxLength, rgGoogleDictTranslateChunk)
+    |> `catch` { _ in rgTranslateInChunks(text, toLang, maxLength: maxLength, rgGoogleApiTranslateChunk) }
 }
 
 public func gtranslateSplitTextBySentences(_ text: String, maxChunkLength: Int = 1500) -> [String] {

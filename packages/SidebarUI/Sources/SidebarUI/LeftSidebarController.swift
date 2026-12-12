@@ -350,7 +350,7 @@ public final class LeftSidebarController: SidebarViewController<LeftSidebarView>
             context.bindings.rootNavigation().push(ChatListFiltersListController(context: context, environment: environment))
         }, for: .Click)
 
-        let folderPresentation = regramPreferenceChanges(accountId: context.peerId.toInt64()) |> map { [$0["features.hideFolderUnreadCount"].bool, $0["compactFolderNames"].bool] } |> distinctUntilChanged
+        let folderPresentation = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["features.hideFolderUnreadCount", "compactFolderNames"]) |> map { [$0["features.hideFolderUnreadCount"].bool, $0["compactFolderNames"].bool] } |> distinctUntilChanged
         let signal = combineLatest(queue: .mainQueue(), filterData, badges, appearanceSignal, folderPresentation) |> map { filterData, badges, _, presentation in
             return leftSidebarEntries(filterData, badges, hideUnreadCounts: presentation[0], compact: presentation[1])
         }

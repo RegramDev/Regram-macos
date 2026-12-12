@@ -15,6 +15,7 @@ import InputDataUI
 import LoomCore
 import LoomUI
 import LoomTelegram
+import RegramCore
 
 enum QuickSwitcherLoomLibrary {
     struct Entry {
@@ -55,8 +56,9 @@ enum QuickSwitcherLoomLibrary {
         let images = QuickSwitcherImages(fallback: (context as? LoomUIContextProviding)?.loomImages)
 
         libraries.implementSource("quickSwitcher.peers") { args, _, update in
-            let disposable = (peers(args.first?.text ?? "") |> deliverOnMainQueue).start(next: { entries in
-                update(record(entries, images: images))
+            let limit = RegramAccountLimitPolicy.effectiveLimit(accountId: context.peerId.toInt64())
+            let disposable = (combineLatest(peers(args.first?.text ?? ""), context.sharedContext.activeAccountsWithInfo |> take(1)) |> deliverOnMainQueue).start(next: { entries, accountsInfo in
+                update(record(entries, images: images, accountsLimit: limit, totalAccountsCount: accountsInfo.accounts.count))
             })
             return { disposable.dispose() }
         }
@@ -107,10 +109,10 @@ enum QuickSwitcherLoomLibrary {
         return (libraries, images)
     }
 
-    static func record(_ entries: [Entry], images: QuickSwitcherImages) -> Value {
-        .record([
+    static func record(_ entries: [Entry], images: QuickSwitcherImages, accountsLimit: Int = RegramAccountLimitPolicy.defaultLimit, totalAccountsCount: Int? = nil) -> Value {
+        var fields: [String: Value] = [
             "ready": .bool(true),
-            "accountsLimit": .int(normalAccountsLimit),
+            "accountsLimit": .int(accountsLimit),
             "items": .list(entries.map { entry in
                 switch entry.kind {
                 case let .header(id):
@@ -142,7 +144,11 @@ enum QuickSwitcherLoomLibrary {
                     ])
                 }
             }),
-        ])
+        ]
+        if let totalAccountsCount {
+            fields["totalAccountsCount"] = .int(totalAccountsCount)
+        }
+        return .record(fields)
     }
 
     private static func hasPeerStatusControl(_ peer: Peer, left: Bool) -> Bool {
@@ -255,14 +261,13 @@ enum QuickSwitcherLoomLibrary {
     }
 
     private static func accountEntries(context: any AccountContextProtocol, query: String) -> Signal<[Entry], NoError> {
-        let premiumIsBlocked = context.premiumIsBlocked
+        let limit = RegramAccountLimitPolicy.effectiveLimit(accountId: context.peerId.toInt64())
         return context.sharedContext.activeAccountsWithInfo |> take(1) |> deliverOn(prepareQueue) |> map { primary, accounts in
             let lowered = query.lowercased()
-            let peers = accounts.sorted(by: { lhs, _ in lhs.account.id == primary }).filter {
+            let peers = accounts.sorted(by: { lhs, rhs in lhs.account.id == primary && rhs.account.id != primary }).filter {
                 query.isEmpty || $0.peer.displayTitle.lowercased().contains(lowered)
             }
-            let limit = premiumIsBlocked ? normalAccountsLimit : normalAccountsLimit + 1
-            return entries(peers, recentlyUsed: [], displayAsSaved: false, canAddAccount: limit > peers.count)
+            return entries(peers, recentlyUsed: [], displayAsSaved: false, canAddAccount: accounts.count < limit)
         }
     }
 

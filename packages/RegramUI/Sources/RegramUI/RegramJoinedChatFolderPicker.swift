@@ -1,40 +1,19 @@
+import AlertsUI
 import Cocoa
-import TGUIKit
-import SwiftSignalKit
-import TelegramCore
+import InputDataUI
+import Localization
 import Postbox
+import RegramCore
+import SwiftSignalKit
+import TGUIKit
 import TelegramContext
+import TelegramCore
 import TelegramTheme
 import TelegramUtils
-import Localization
-import InputDataUI
-import AlertsUI
-import RegramCore
 
 private struct RegramJoinedFolderCandidate: Equatable {
     let id: Int32
     let title: String
-}
-
-private struct RegramJoinedFolderState: Equatable {
-    let chatTitle: String
-    let candidates: [RegramJoinedFolderCandidate]
-}
-
-private final class RegramJoinedFolderArguments {
-    let select: (RegramJoinedFolderCandidate) -> Void
-    init(select: @escaping (RegramJoinedFolderCandidate) -> Void) { self.select = select }
-}
-
-private func regramJoinedFolderEntries(_ state: RegramJoinedFolderState, arguments: RegramJoinedFolderArguments) -> [InputDataEntry] {
-    var rows: [InputDataEntry] = [.sectionId(0, type: .normal)]
-    let title = String(format: regramString("ios.JoinFolder.Picker.Title"), state.chatTitle)
-    rows.append(.desc(sectionId: 1, index: 0, text: .plain(title), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem)))
-    for (index, candidate) in state.candidates.enumerated() {
-        let viewType: GeneralViewType = state.candidates.count == 1 ? .singleItem : index == 0 ? .firstItem : index == state.candidates.count - 1 ? .lastItem : .innerItem
-        rows.append(.general(sectionId: 1, index: Int32(index + 1), value: .none, error: nil, identifier: InputDataIdentifier("joinedFolder_" + String(candidate.id)), data: .init(name: candidate.title, color: theme.colors.accent, type: .none, viewType: viewType, action: { arguments.select(candidate) })))
-    }
-    return rows
 }
 
 private func regramJoinedPeerIsMuted(peer: EnginePeer, notificationSettings: EnginePeer.NotificationSettings, global: EngineGlobalNotificationSettings) -> Bool {
@@ -92,11 +71,17 @@ public func RegramPresentFolderPickerAfterJoining(context: any AccountContextPro
             return RegramJoinedFolderCandidate(id: id, title: title.text)
         }
         guard !candidates.isEmpty else { return }
-        let state = RegramJoinedFolderState(chatTitle: peer._asPeer().compactDisplayTitle, candidates: candidates)
-        let statePromise = ValuePromise(state, ignoreRepeated: true)
-        var close: (() -> Void)?
-        let arguments = RegramJoinedFolderArguments(select: { candidate in
-            close?()
+        let chatTitle = peer._asPeer().compactDisplayTitle
+        let candidateMap = Dictionary(uniqueKeysWithValues: candidates.map { ("joinedFolder_\($0.id)", $0) })
+        let signal = appearanceSignal |> map { _ -> RegramLoomFormState in
+            let header = String(format: regramString("ios.JoinFolder.Picker.Title"), chatTitle)
+            let rows = candidates.map { candidate in
+                RegramLoomRow.action(id: "joinedFolder_\(candidate.id)", title: candidate.title, color: "accent")
+            }
+            return RegramLoomFormState(sections: [RegramLoomSection(id: "folders", header: header, rows: rows)])
+        }
+        guard let modal = RegramLoomModalController(context: context, title: L.chatList.filterAddToFolder, identifier: "regram.joinedFolder", state: signal, onOpen: { rowId in
+            guard let candidate = candidateMap[rowId] else { return }
             let add = context.engine.peers.updateChatListFiltersInteractively { filters in
                 filters.map { filter in
                     guard case let .filter(id, title, emoticon, data) = filter, id == candidate.id, data.includePeers.peers.count < limit else { return filter }
@@ -110,15 +95,13 @@ public func RegramPresentFolderPickerAfterJoining(context: any AccountContextPro
                     guard case let .filter(id, _, _, data) = filter, id == candidate.id else { return false }
                     return data.includePeers.peers.contains(peerId) || data.includePeers.pinnedPeers.contains(peerId)
                 }
-                if added { _ = showModalSuccess(for: context.window, icon: theme.icons.successModalProgress, delay: 1.5).startStandalone() }
-                else { alert(for: context.window, info: regramString("ios.JoinFolder.Unavailable")) }
+                if added {
+                    _ = showModalSuccess(for: context.window, icon: theme.icons.successModalProgress, delay: 1.5).startStandalone()
+                } else {
+                    alert(for: context.window, info: regramString("ios.JoinFolder.Unavailable"))
+                }
             })
-        })
-        let signal = combineLatest(statePromise.get(), appearanceSignal) |> deliverOnMainQueue |> map { state, _ in InputDataSignalValue(entries: regramJoinedFolderEntries(state, arguments: arguments)) }
-        let controller = RegramFormController(dataSignal: signal, title: L.chatList.filterAddToFolder, removeAfterDisappear: false, hasDone: false)
-        let modal = InputDataModalController(controller, size: NSMakeSize(360, 350))
-        close = { [weak modal] in modal?.modal?.close() }
-        controller.leftModalHeader = ModalHeaderData(image: theme.icons.modalClose, handler: { close?() })
+        }) else { return }
         showModal(with: modal, for: context.window)
     })
 }

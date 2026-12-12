@@ -43,7 +43,7 @@ public final class GalleryRecognition {
     public let view:NSView
     public init?(_ item: MGalleryItem) {
         if let item = item as? MGalleryPhotoItem {
-            if let message = item.entry.message, message.isCopyProtected() {
+            if let message = item.entry.message, !regramCanSaveMessage(message, accountId: item.context.peerId.toInt64(), cachedData: item.cachedPeerData) {
                 return nil
             }
             self.item = item
@@ -328,9 +328,9 @@ public final class GalleryRecognition {
     private var sourcePermitsTranslation: Bool {
         guard !item.entry.isProtected, !item.entry.paidMedia else { return false }
         if let message = item.entry.message {
-            guard message.id.namespace == Namespaces.Message.Cloud, message.id.peerId.namespace != Namespaces.Peer.SecretChat, !message.containsSecretMedia, !message.isCopyProtected() else { return false }
+            guard message.id.namespace == Namespaces.Message.Cloud, message.id.peerId.namespace != Namespaces.Peer.SecretChat, !message.containsSecretMedia, !message.isCopyProtected(cachedData: item.cachedPeerData) else { return false }
         }
-        return item.entry.regramCanExport(accountId: item.context.peerId.toInt64())
+        return item.entry.regramCanExport(accountId: item.context.peerId.toInt64(), cachedData: item.cachedPeerData)
     }
 
     private func translationIsCurrent(generation: UUID, identity: String) -> Bool {

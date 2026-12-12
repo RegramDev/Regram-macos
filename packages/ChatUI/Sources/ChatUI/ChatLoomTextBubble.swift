@@ -1545,7 +1545,7 @@ final class ChatLoomDrawnRows {
                     shareFrame = CGRect(x: x, y: bubble.maxY - side + 3, width: side, height: side)
                 } else {
                     let stamp = item.drawnStampFrame
-                    let y = stacked ? max(34, stamp.maxY) : stamp.maxY
+                    let y = stacked ? stamp.maxY + 34 : stamp.maxY
                     shareFrame = CGRect(x: item.width - 20.0 - side, y: y, width: side, height: side)
                 }
                 let frame = ChatRowGeometry.quickTranslationFrame(shareFrame: shareFrame, stacked: stacked, rowHeight: item.height)

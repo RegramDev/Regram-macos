@@ -96,7 +96,7 @@ public class InputPasteboardParser: NSObject {
                         alert(for: bestWindow(context, nil), info: L.unscoped.unknownError)
                         return []
                     }
-                    return [URL(fileURLWithPath: regramPastedPhotoPath(path))]
+                    return [URL(fileURLWithPath: originalImages ? regramPastedPhotoPath(path) : path)]
                 }
             }
             
@@ -254,6 +254,7 @@ public class InputPasteboardParser: NSObject {
                 })
                 return false
             } else if let imageData = imageData, let editState = chatInteraction.presentation.interfaceState.editState, editState.canEditMedia {
+                let originalImages = RegramPreferences.shared.settings(accountId: chatInteraction.interactionContext.peerId.toInt64())["clipboardOriginalImages"].bool
                 let replacement = chatInteraction.beginMediaReplacement(entry: .clipboard, mode: .media, context: analyticsContext)
                 _ = analyticsContext.preservingPresentation(importImage(imageData: imageData, typeIdentifier: imageType) |> mapToSignal { path -> Signal<(Media, String), NoError> in
                     guard let path else {
@@ -261,7 +262,7 @@ public class InputPasteboardParser: NSObject {
                         alert(for: window, info: L.unscoped.unknownError)
                         return .complete()
                     }
-                    return Sender.generateMedia(for: MediaSenderContainer(path: regramPastedPhotoPath(path), isFile: false), account: chatInteraction.interactionContext.account, isSecretRelated: chatInteraction.peerId.namespace == Namespaces.Peer.SecretChat)
+                    return Sender.generateMedia(for: MediaSenderContainer(path: originalImages ? regramPastedPhotoPath(path) : path, isFile: false), account: chatInteraction.interactionContext.account, isSecretRelated: chatInteraction.peerId.namespace == Namespaces.Peer.SecretChat)
                 } |> deliverOnMainQueue).start(next: { [weak chatInteraction] media, _ in
                     chatInteraction?.applyMediaReplacement(media, request: replacement)
                 })
@@ -272,6 +273,7 @@ public class InputPasteboardParser: NSObject {
                 chatInteraction.showPreviewSender(files, true, nil, analyticsContext: analyticsContext, journey: journey)
                 return false
             } else if let imageData = imageData {
+                let originalImages = RegramPreferences.shared.settings(accountId: chatInteraction.interactionContext.peerId.toInt64())["clipboardOriginalImages"].bool
                 journey?.preparing()
                 _ = importImage(imageData: imageData, compress: false, typeIdentifier: imageType).start(next: { [weak chatInteraction] path in
                     guard let path else {
@@ -279,7 +281,7 @@ public class InputPasteboardParser: NSObject {
                         alert(for: window, info: L.unscoped.unknownError)
                         return
                     }
-                    chatInteraction?.showPreviewSender([URL(fileURLWithPath: regramPastedPhotoPath(path))], true, nil, analyticsContext: analyticsContext, journey: journey)
+                    chatInteraction?.showPreviewSender([URL(fileURLWithPath: originalImages ? regramPastedPhotoPath(path) : path)], true, nil, analyticsContext: analyticsContext, journey: journey)
                 })
                 return false
             }

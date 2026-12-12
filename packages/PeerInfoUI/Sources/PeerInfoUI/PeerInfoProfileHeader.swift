@@ -1632,6 +1632,7 @@ final class PeerInfoPageHeaderIdentity {
     private var ratingView: PeerRatingView?
     private var displayedRating: TelegramStarRating?
     private var ratingColor: NSColor?
+    private var ratingBgColor: NSColor?
     private var showStatusSize: NSSize?
     private var showStatusAction: (() -> Void)?
     private var showAccent: NSColor = .clear
@@ -1837,9 +1838,10 @@ final class PeerInfoPageHeaderIdentity {
             }
             let textColor = item.colorfulProfile ? item.backgroundGradient[0] : NSColor(0x000000)
             let bgColor = rating.level < 0 ? theme.colors.redUI : NSColor(0xffffff)
-            if displayedRating != rating || ratingColor != textColor {
+            if displayedRating != rating || ratingColor != textColor || ratingBgColor != bgColor {
                 displayedRating = rating
                 ratingColor = textColor
+                ratingBgColor = bgColor
                 current.set(data: rating, context: item.context, borderColor: bgColor, bgColor: bgColor, textColor: textColor, animated: animated)
                 current.change(size: current.smallSize, animated: animated)
                 current.updateLayout(size: current.smallSize, transition: animated ? .animated(duration: 0.2, curve: .easeOut) : .immediate)
@@ -1852,6 +1854,7 @@ final class PeerInfoPageHeaderIdentity {
             self.ratingView = nil
             displayedRating = nil
             ratingColor = nil
+            ratingBgColor = nil
         }
         if item.statusIsHidden {
             let text = NSAttributedString.initialize(string: L.peer.statusShow, color: item.accentColor, font: .medium(.small))

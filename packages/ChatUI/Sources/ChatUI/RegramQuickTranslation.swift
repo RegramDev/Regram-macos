@@ -13,6 +13,26 @@ import RegramCore
 import RegramServices
 import AlertsUI
 
+private final class RegramQuickTranslationLanguageCache {
+    static let shared = RegramQuickTranslationLanguageCache()
+    private let cache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 2048
+        return cache
+    }()
+
+    func detectLanguage(message: Message, source: String) -> String? {
+        let key = "\(message.id.peerId.toInt64())_\(message.id.namespace)_\(message.id.id)_\(message.stableVersion)_\(source.utf16.count)_\(source.hashValue)" as NSString
+        if let cached = cache.object(forKey: key) {
+            let value = cached as String
+            return value.isEmpty ? nil : value
+        }
+        let detected = Translate.detectLanguage(for: source)
+        cache.setObject((detected ?? "") as NSString, forKey: key)
+        return detected
+    }
+}
+
 private func quickTranslationString(_ key: String) -> String {
     regramLocalizedString(key, languageCode: appCurrentLanguage.primaryLanguage.languageCode)
 }
@@ -44,7 +64,7 @@ private func regramQuickTranslationCanProcess(message rawMessage: Message?, inte
 }
 
 private func regramQuickTranslationCanProcess(_ item: any ChatHistoryMessageRow) -> Bool {
-    regramQuickTranslationCanProcess(message: item.message, interaction: item.chatInteraction)
+    regramQuickTranslationCanProcess(message: item.regramTranslatableMessage, interaction: item.chatInteraction)
 }
 
 func regramQuickTranslationIsAvailable(message rawMessage: Message?, isIncoming: Bool, interaction: ChatInteraction) -> Bool {
@@ -70,18 +90,18 @@ func regramQuickTranslationIsAvailable(message rawMessage: Message?, isIncoming:
     }
     let recognitionSource = RegramChatLanguagePolicy.recognitionText(.init(text: source, incoming: true, excludedRanges: excluded))
     guard !recognitionSource.isEmpty else { return false }
-    let appearance = appAppearance
-    let language = Translate.detectLanguage(for: recognitionSource)
-    let interfaceLanguage = RegramChatLanguagePolicy.interfaceCode(primary: appearance.language.primaryLanguage.languageCode, base: appearance.languageCode)
+    let currentLanguage = appCurrentLanguage
+    let language = RegramQuickTranslationLanguageCache.shared.detectLanguage(message: message, source: recognitionSource)
+    let interfaceLanguage = RegramChatLanguagePolicy.interfaceCode(primary: currentLanguage.primaryLanguage.languageCode, base: currentLanguage.baseLanguageCode)
     return RegramChatLanguagePolicy.canTranslateMessage(source: language, interfaceLanguage: interfaceLanguage, configured: context.sharedContext.baseSettings.doNotTranslate)
 }
 
 func regramQuickTranslationIsAvailable(_ item: any ChatHistoryMessageRow) -> Bool {
-    regramQuickTranslationIsAvailable(message: item.message, isIncoming: item.isIncoming, interaction: item.chatInteraction)
+    regramQuickTranslationIsAvailable(message: item.regramTranslatableMessage, isIncoming: item.isIncoming, interaction: item.chatInteraction)
 }
 
 func regramToggleQuickTranslation(_ item: any ChatHistoryMessageRow) {
-    guard let rawMessage = item.message else { return }
+    guard let rawMessage = item.regramTranslatableMessage else { return }
     let message = rgAdOriginalMessage(rawMessage)
     let interaction = item.chatInteraction
     let context = item.context
@@ -271,7 +291,7 @@ final class RegramQuickTranslationButton: ImageButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func update(_ item: any ChatHistoryMessageRow) {
-        guard let rawMessage = item.message else { return }
+        guard let rawMessage = item.regramTranslatableMessage else { return }
         let message = rgAdOriginalMessage(rawMessage)
         let accountId = item.context.peerId.toInt64()
         let loading = RegramQuickTranslationTasks.shared.task(accountId: accountId, messageId: quickTranslationKey(message)) != nil

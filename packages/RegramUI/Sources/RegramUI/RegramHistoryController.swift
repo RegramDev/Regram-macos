@@ -1,16 +1,18 @@
+import AlertsUI
+import ChatHistoryModel
 import Cocoa
+import InputDataUI
+import LoomCore
+import LoomUI
 import Postbox
-import TelegramCore
-import TelegramContext
-import TelegramTheme
-import TelegramUtils
+import RegramCore
+import RegramSignals
 import SwiftSignalKit
 import TGUIKit
-import InputDataUI
-import AlertsUI
-import RegramSignals
-import ChatHistoryModel
-import RegramCore
+import TelegramContext
+import TelegramCore
+import TelegramTheme
+import TelegramUtils
 
 private struct HistoryVersion {
     let index: Int
@@ -30,7 +32,64 @@ private struct HistoryPhotos: Equatable {
     var revealed = Set<Int>()
 }
 
-public func RegramEditHistoryController(context: any AccountContextProtocol, message: Message, focusSetting: String? = nil) -> InputDataController? {
+private final class RegramZoomPhotoControl: NSObject, LoomNativeControl {
+    private let scroll = NSScrollView()
+    private let imageView = NSImageView()
+    private let image: NSImage
+
+    var view: NSView { scroll }
+
+    init(image: NSImage) {
+        self.image = image
+        super.init()
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = true
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.allowsMagnification = true
+        scroll.minMagnification = 1
+        scroll.maxMagnification = 5
+        scroll.magnification = 1
+        imageView.image = image
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        scroll.documentView = imageView
+        let click = NSClickGestureRecognizer(target: self, action: #selector(doubleClicked))
+        click.numberOfClicksRequired = 2
+        scroll.addGestureRecognizer(click)
+    }
+
+    @objc private func doubleClicked() {
+        scroll.setMagnification(scroll.magnification > 1 ? 1 : 2, centeredAt: NSPoint(x: imageView.bounds.midX, y: imageView.bounds.midY))
+    }
+
+    func update(_ element: Element, theme: LoomTheme, animated: Bool) {
+        imageView.frame = NSRect(origin: .zero, size: scroll.contentSize)
+    }
+}
+
+private func regramHistoryImageController(context: any AccountContextProtocol, image: NSImage) -> ViewController {
+    let host = RegramLoomPageControllerHost()
+    let media: LoomNativeControlFactory = { element, _ in
+        guard element.style.image == "regram:zoomPhoto" else { return nil }
+        return RegramZoomPhotoControl(image: image)
+    }
+    let signal = appearanceSignal |> map { _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
+        page.section(id: "photo") { rows in
+            rows.append(.native(id: "history_image_detail", mediaName: "regram:zoomPhoto", height: 460))
+        }
+        return (page, page.buildState())
+    }
+    return host.makeController(
+        context: context,
+        title: regramString("EditHistory.ViewPhoto"),
+        identifier: "regram.editHistory.photo",
+        state: signal,
+        media: media
+    )
+}
+
+public func RegramEditHistoryController(context: any AccountContextProtocol, message: Message, focusSetting: String? = nil) -> ViewController? {
     guard let history = message.rgEditHistory else { return nil }
     let accountId = context.peerId.toInt64()
     let request = MetaDisposable()
@@ -49,18 +108,15 @@ public func RegramEditHistoryController(context: any AccountContextProtocol, mes
     let initialPhotos = HistoryPhotos()
     let photos = Atomic(value: initialPhotos)
     let photoPromise = ValuePromise(initialPhotos, ignoreRepeated: true)
-    func updatePhotos(_ transform: (inout HistoryPhotos) -> Void) { photoPromise.set(photos.modify { current in var value = current; transform(&value); return value }) }
+    func updatePhotos(_ transform: (inout HistoryPhotos) -> Void) {
+        photoPromise.set(photos.modify { current in var copy = current; transform(&copy); return copy })
+    }
 
-    func validate(photos: Bool = false) -> Signal<Bool, NoError> {
+    func validate() -> Signal<Bool, NoError> {
         context.account.postbox.transaction { transaction in
             guard let current = transaction.getMessage(message.id), current.stableVersion == expectedVersion.with({ $0 }) else { return false }
             let cached = transaction.getPeerCachedData(peerId: current.id.peerId)
-            guard regramCanSaveMessage(current, accountId: accountId, cachedData: cached) else { return false }
-            if photos {
-                if current.isCopyProtected() { return false }
-                if let cached = cached as? CachedUserData, cached.flags.contains(.copyProtectionEnabled) || cached.flags.contains(.myCopyProtectionEnabled) { return false }
-            }
-            return true
+            return regramCanSaveMessage(current, accountId: accountId, cachedData: cached)
         }
     }
     func copy(_ text: String) {
@@ -95,18 +151,18 @@ public func RegramEditHistoryController(context: any AccountContextProtocol, mes
             operation.dispose()
             updatePhotos { $0.loading.remove(version.index); $0.failed.insert(version.index) }
         }
-        operation.add((validate(photos: true) |> deliverOnMainQueue).start(next: { allowed in
+        operation.add((validate() |> deliverOnMainQueue).start(next: { allowed in
             guard allowed, lifetime.with({ $0 == token }) else { fail(); return }
             let data = context.account.postbox.mediaBox.resourceData(representation.resource) |> filter { $0.complete } |> take(1) |> timeout(120, queue: .concurrentDefaultQueue(), alternate: .complete()) |> mapToSignal { resource -> Signal<(Data, NSImage)?, NoError> in
                 guard resource.size <= Int64(RGEditHistoryEntry.maximumImageBytes) else { return .single(nil) }
-                return regramLoadHistoryImage(path: resource.path, maximumBytes: RGEditHistoryEntry.maximumImageBytes, shouldLoad: { lifetime.with { $0 == token } })
+                return regramLoadHistoryImage(path: resource.storagePath, maximumBytes: RGEditHistoryEntry.maximumImageBytes, shouldLoad: { lifetime.with { $0 == token } })
             } |> deliverOnMainQueue
             var receivedData = false
             operation.add(data.start(next: { result in
                 receivedData = true
                 guard lifetime.with({ $0 == token }) else { return }
                 guard let (data, loaded) = result else { fail(); return }
-                operation.add((validate(photos: true) |> deliverOnMainQueue).start(next: { allowed in
+                operation.add((validate() |> deliverOnMainQueue).start(next: { allowed in
                     guard allowed, lifetime.with({ $0 == token }) else { fail(); return }
                     updatePhotos { $0.images[version.index] = loaded; $0.loading.remove(version.index); $0.failed.remove(version.index) }
                     if !version.current {
@@ -125,48 +181,6 @@ public func RegramEditHistoryController(context: any AccountContextProtocol, mes
         let height = image.representations.map(\.pixelsHigh).max() ?? 0
         return photo.representations.contains { Int($0.dimensions.width) > width || Int($0.dimensions.height) > height }
     }
-    let permission = combineLatest(regramPreferenceChanges(accountId: accountId), context.account.postbox.peerView(id: message.id.peerId)) |> mapToSignal { _, _ in validate() }
-    let signal = combineLatest(permission, photoPromise.get(), appearanceSignal) |> map { canExport, photoState, _ -> InputDataSignalValue in
-        var rows: [InputDataEntry] = [.sectionId(0, type: .normal)]
-        let showSpoilers = RegramPreferences.shared.settings(accountId: accountId)["automaticallyRevealSpoilers"].bool
-        for (position, version) in versions.enumerated() {
-            let index = Int32(position * 10)
-            if version.image != nil {
-                if let image = photoState.images[version.index] {
-                    let hidden = version.spoiler && !showSpoilers && !photoState.revealed.contains(version.index)
-                    rows.append(.custom(sectionId: 1, index: index, value: .none, identifier: InputDataIdentifier("history_photo_\(version.index)"), equatable: InputDataEquatable("\(image.hash)-\(hidden)"), comparable: nil, item: { size, stableId in
-                        RegramHistoryPhotoRowItem(size, stableId: stableId, image: image, concealed: hidden, action: {
-                            if hidden { updatePhotos { $0.revealed.insert(version.index) } }
-                            else { context.bindings.rootNavigation().push(regramHistoryImageController(context: context, image: image)) }
-                        })
-                    }))
-                    if !photoState.loading.contains(version.index), needsOriginal(image, version: version) {
-                        rows.append(.general(sectionId: 1, index: index + 1, value: .none, error: nil, identifier: InputDataIdentifier("history_original_\(version.index)"), data: .init(name: regramString("EditHistory.LoadOriginal"), color: theme.colors.accent, type: .none, viewType: .singleItem, action: { loadPhoto(version) })))
-                    }
-                } else if !photoState.loading.contains(version.index) {
-                    rows.append(.general(sectionId: 1, index: index + 1, value: .none, error: nil, identifier: InputDataIdentifier("history_load_\(version.index)"), data: .init(name: regramString("EditHistory.LoadPhoto"), color: theme.colors.accent, type: .none, viewType: .singleItem, action: { loadPhoto(version) })))
-                }
-                if photoState.loading.contains(version.index) {
-                    rows.append(.general(sectionId: 1, index: index + 2, value: .none, error: nil, identifier: InputDataIdentifier("history_loading_\(version.index)"), data: .init(name: regramString("EditHistory.LoadingPhoto"), color: theme.colors.grayText, type: .loading, viewType: .singleItem)))
-                }
-                if photoState.failed.contains(version.index) {
-                    rows.append(.desc(sectionId: 1, index: photoState.images[version.index] == nil ? index : index + 3, text: .plain(regramString("EditHistory.PhotoUnavailable")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-                }
-            }
-            if !version.text.isEmpty || version.image == nil {
-                rows.append(.desc(sectionId: 1, index: index + 4, text: .plain(version.text.isEmpty ? regramString("EditHistory.EmptyText") : version.text), data: .init(color: version.text.isEmpty ? theme.colors.grayText : theme.colors.text, viewType: .singleItem, contextMenu: {
-                    canExport && !version.text.isEmpty ? [ContextMenuItem(regramString("EditHistory.Copy"), handler: { copy(version.text) })] : []
-                })))
-            }
-            if version.current || version.original {
-                rows.append(.desc(sectionId: 1, index: index + 5, text: .plain(regramString(version.current ? "EditHistory.Current" : "EditHistory.Original")), data: .init(color: version.current ? theme.colors.accent : theme.colors.grayText, viewType: .textTopItem)))
-            }
-            let date = DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(version.date)), dateStyle: .medium, timeStyle: .medium)
-            rows.append(.desc(sectionId: 1, index: index + 6, text: .plain(date), data: .init(color: theme.colors.grayText, viewType: .textBottomItem)))
-        }
-        rows.append(.desc(sectionId: 1, index: Int32(versions.count * 10), text: .plain(regramString("EditHistory.Notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
-        return InputDataSignalValue(entries: rows)
-    }
     func stop() {
         _ = lifetime.swap(UUID())
         request.set(nil)
@@ -175,36 +189,100 @@ public func RegramEditHistoryController(context: any AccountContextProtocol, mes
         photoRequests.removeAll()
         updatePhotos { $0.loading = [] }
     }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("EditHistory.Title"), afterDisappear: stop, removeAfterDisappear: false, hasDone: false, identifier: "regram.editHistory")
-    controller.willDisappear = { _ in stop() }
-    controller.didAppear = { (_: InputDataController) in
-        if preparedInitialImages {
-            if let current = versions.first, current.image != nil, !photos.with({ $0.images[current.index] != nil }) { loadPhoto(current) }
-            return
+
+    let permission = combineLatest(regramPreferenceChanges(accountId: accountId), context.account.postbox.peerView(id: message.id.peerId)) |> mapToSignal { _, _ in validate() }
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(permission, photoPromise.get(), appearanceSignal) |> map { canExport, photoState, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
+        let showSpoilers = RegramPreferences.shared.settings(accountId: accountId)["automaticallyRevealSpoilers"].bool
+        for (position, version) in versions.enumerated() {
+            let isLast = position + 1 == versions.count
+            let header = version.current ? regramString("EditHistory.Current") : (version.original ? regramString("EditHistory.Original") : "")
+            let date = DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(version.date)), dateStyle: .medium, timeStyle: .medium)
+            var footers = [date]
+            if photoState.failed.contains(version.index) { footers.insert(regramString("EditHistory.PhotoUnavailable"), at: 0) }
+            if isLast { footers.append(regramString("EditHistory.Notice")) }
+            page.section(id: "version_\(version.index)", header: header, footer: footers.joined(separator: "\n")) { rows in
+                if version.image != nil {
+                    if let image = photoState.images[version.index],
+                       let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                        let hidden = version.spoiler && !showSpoilers && !photoState.revealed.contains(version.index)
+                        rows.append(page.photoRow(
+                            id: "history_photo_\(version.index)",
+                            photoKey: "hist_\(version.index)_\(cgImage.width)x\(cgImage.height)",
+                            image: cgImage,
+                            height: 260,
+                            concealed: hidden,
+                            concealedTitle: regramString("EditHistory.RevealPhoto"),
+                            action: {
+                                if hidden { updatePhotos { $0.revealed.insert(version.index) } }
+                                else { context.bindings.rootNavigation().push(regramHistoryImageController(context: context, image: image)) }
+                            }
+                        ))
+                        if !photoState.loading.contains(version.index), needsOriginal(image, version: version) {
+                            rows.append(page.actionRow(id: "history_original_\(version.index)", title: regramString("EditHistory.LoadOriginal"), action: { loadPhoto(version) }))
+                        }
+                    } else if !photoState.loading.contains(version.index) {
+                        rows.append(page.actionRow(id: "history_load_\(version.index)", title: regramString("EditHistory.LoadPhoto"), action: { loadPhoto(version) }))
+                    }
+                    if photoState.loading.contains(version.index) {
+                        rows.append(page.valueRow(id: "history_loading_\(version.index)", title: regramString("EditHistory.LoadingPhoto"), color: "secondary", loading: true))
+                    }
+                }
+                if !version.text.isEmpty || version.image == nil {
+                    let menu: [(id: String, title: String, destructive: Bool, handler: () -> Void)] = (canExport && !version.text.isEmpty)
+                        ? [("copy", regramString("EditHistory.Copy"), false, { copy(version.text) })]
+                        : []
+                    rows.append(page.textBlockRow(
+                        id: "history_text_\(version.index)",
+                        title: version.text.isEmpty ? regramString("EditHistory.EmptyText") : version.text,
+                        color: version.text.isEmpty ? "secondary" : "text",
+                        menu: menu
+                    ))
+                }
+            }
         }
-        let token = lifetime.with { $0 }
-        initialImages.set((regramPrepareHistoryImages({
-            var data: [Int: Data] = [:]
-            for version in versions {
-                if let imageData = version.data { data[version.index] = imageData }
-            }
-            if let current = versions.first, let image = current.image, let cached = rgEditHistoryCachedImageData(image: image, mediaBox: context.account.postbox.mediaBox) {
-                data[current.index] = cached
-            }
-            return data
-        }, shouldLoad: { lifetime.with { $0 == token } }) |> deliverOnMainQueue).start(next: { images in
-            guard lifetime.with({ $0 == token }) else { return }
-            preparedInitialImages = true
-            updatePhotos { state in
-                for (index, image) in images where state.images[index] == nil && !state.loading.contains(index) { state.images[index] = image }
-            }
-            if let current = versions.first, current.image != nil, !photos.with({ $0.images[current.index] != nil }) { loadPhoto(current) }
-        }))
+        return (page, page.buildState(focusItem: focusSetting))
     }
-    controller.onDeinit = { stop(); request.dispose(); initialImages.dispose() }
-    regramFocusSettings(controller, page: "editHistory", item: focusSetting)
-    return controller
+
+    return host.makeController(
+        context: context,
+        title: regramString("EditHistory.Title"),
+        identifier: "regram.editHistory",
+        state: signal,
+        onAppear: {
+            if preparedInitialImages {
+                if let current = versions.first, current.image != nil, !photos.with({ $0.images[current.index] != nil }) { loadPhoto(current) }
+                return
+            }
+            let token = lifetime.with { $0 }
+            initialImages.set((regramPrepareHistoryImages({
+                var data: [Int: Data] = [:]
+                for version in versions {
+                    if let imageData = version.data { data[version.index] = imageData }
+                }
+                if let current = versions.first, let image = current.image, let cached = rgEditHistoryCachedImageData(image: image, mediaBox: context.account.postbox.mediaBox) {
+                    data[current.index] = cached
+                }
+                return data
+            }, shouldLoad: { lifetime.with { $0 == token } }) |> deliverOnMainQueue).start(next: { images in
+                guard lifetime.with({ $0 == token }) else { return }
+                preparedInitialImages = true
+                updatePhotos { state in
+                    for (index, image) in images where state.images[index] == nil && !state.loading.contains(index) { state.images[index] = image }
+                }
+                if let current = versions.first, current.image != nil, !photos.with({ $0.images[current.index] != nil }) { loadPhoto(current) }
+            }))
+        },
+        onDisappear: stop,
+        onDeinit: {
+            stop()
+            request.dispose()
+            initialImages.dispose()
+        }
+    )
 }
+
 private struct RetainedState: Equatable {
     var peerId: PeerId?
     var title = ""
@@ -215,13 +293,14 @@ private struct RetainedState: Equatable {
     var scanned = 0
     var loading = false
     var generation = UUID()
+    var inputSync = 0
 
     static func ==(lhs: Self, rhs: Self) -> Bool {
-        lhs.peerId == rhs.peerId && lhs.title == rhs.title && lhs.query == rhs.query && lhs.messages.map(\.stableVersion) == rhs.messages.map(\.stableVersion) && lhs.messages.map(\.id) == rhs.messages.map(\.id) && lhs.scanned == rhs.scanned && lhs.loading == rhs.loading && lhs.ended == rhs.ended && lhs.generation == rhs.generation
+        lhs.peerId == rhs.peerId && lhs.title == rhs.title && lhs.query == rhs.query && lhs.messages.map(\.stableVersion) == rhs.messages.map(\.stableVersion) && lhs.messages.map(\.id) == rhs.messages.map(\.id) && lhs.scanned == rhs.scanned && lhs.loading == rhs.loading && lhs.ended == rhs.ended && lhs.generation == rhs.generation && lhs.inputSync == rhs.inputSync
     }
 }
 
-public func RegramRetainedMessagesController(context: any AccountContextProtocol, focusSetting: String? = nil) -> InputDataController {
+public func RegramRetainedMessagesController(context: any AccountContextProtocol, focusSetting: String? = nil) -> ViewController {
     let namespaces = [Namespaces.Message.Cloud, Namespaces.Message.Local, Namespaces.Message.SecretIncoming]
     let stateValue = Atomic(value: RetainedState())
     let statePromise = ValuePromise(RetainedState(), ignoreRepeated: true)
@@ -261,67 +340,83 @@ public func RegramRetainedMessagesController(context: any AccountContextProtocol
             }
         }))
     }
-    let signal = combineLatest(statePromise.get(), appearanceSignal) |> map { state, _ -> InputDataSignalValue in
+
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(statePromise.get(), appearanceSignal) |> map { state, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
         let visible = state.messages.filter { state.query.isEmpty || regramMessageText($0).localizedCaseInsensitiveContains(state.query) }
-        var rows: [InputDataEntry] = [
-            .sectionId(0, type: .normal),
-            .general(sectionId: 1, index: 0, value: .none, error: nil, identifier: InputDataIdentifier("revokedMessages.selectChat"), data: .init(name: state.title.isEmpty ? regramString("ChatPreferences.SelectChat") : state.title, color: theme.colors.text, type: .next, viewType: .firstItem, action: {
+        let page = RegramLoomDeclarativePage()
+        page.section(id: "select", footer: regramString("Revoked.Notice")) { rows in
+            rows.append(page.linkRow(id: "revokedMessages.selectChat", title: state.title.isEmpty ? regramString("ChatPreferences.SelectChat") : state.title, action: {
                 selection.set((RegramUIHooks.shared.selectChat(context, stateValue.with { $0.peerId }) |> mapToSignal { id in
                     context.account.postbox.transaction { $0.getPeer(id) }
                 } |> deliverOnMainQueue).start(next: { peer in
                     guard let peer else { return }
                     request.set(nil)
-                    update { $0 = RetainedState(peerId: peer.id, title: peer.displayTitle) }
+                    update {
+                        let nextSync = $0.inputSync + 1
+                        $0 = RetainedState(peerId: peer.id, title: peer.displayTitle, inputSync: nextSync)
+                    }
                     load()
                 }))
-            })),
-            .input(sectionId: 1, index: 1, value: .string(state.query), error: nil, identifier: InputDataIdentifier("revokedMessages.search"), mode: .plain, data: .init(viewType: .lastItem), placeholder: nil, inputPlaceholder: regramString("Revoked.Search"), filter: { $0 }, limit: 4096),
-            .desc(sectionId: 1, index: 2, text: .plain(regramString("Revoked.Notice")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)),
-            .sectionId(1, type: .normal)
-        ]
-        for (index, message) in visible.enumerated() {
-            let date = DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(message.timestamp)), dateStyle: .medium, timeStyle: .none)
-            let viewType: GeneralViewType = visible.count == 1 ? .singleItem : index == 0 ? .firstItem : index == visible.count - 1 ? .lastItem : .innerItem
-            let text = regramMessageText(message)
-            rows.append(.general(sectionId: 2, index: Int32(index + 3), value: .none, error: nil, identifier: InputDataIdentifier("retained_\(message.id.namespace)_\(message.id.id)"), data: .init(name: String((text.isEmpty ? regramString("Revoked.Media") : text).prefix(400)), color: theme.colors.text, type: .next, viewType: viewType, description: date, action: { RegramUIHooks.shared.openMessage(context, message.id, message.threadId) })))
+            }))
+            rows.append(page.inputRow(id: "revokedMessages.search", text: state.query, placeholder: regramString("Revoked.Search"), limit: 4096, onChange: { query in
+                update { $0.query = query }
+            }))
+        }
+        if !visible.isEmpty {
+            page.section(id: "messages") { rows in
+                for message in visible {
+                    let date = DateFormatter.localizedString(from: Date(timeIntervalSince1970: TimeInterval(message.timestamp)), dateStyle: .medium, timeStyle: .none)
+                    let text = regramMessageText(message)
+                    rows.append(page.linkRow(id: "retained_\(message.id.namespace)_\(message.id.id)", title: String((text.isEmpty ? regramString("Revoked.Media") : text).prefix(400)), desc: date, action: {
+                        RegramUIHooks.shared.openMessage(context, message.id, message.threadId)
+                    }))
+                }
+            }
         }
         if state.peerId != nil {
-            rows.append(.sectionId(2, type: .normal))
-            if state.loading { rows.append(.loading) }
-            else if state.ended.count < namespaces.count {
-                rows.append(.general(sectionId: 3, index: Int32(visible.count + 3), value: .none, error: nil, identifier: InputDataIdentifier("revokedMessages.loadMore"), data: .init(name: regramString("Revoked.LoadMore"), color: theme.colors.accent, type: .none, viewType: .singleItem, action: load)))
-            } else if visible.isEmpty {
-                let emptyText = regramString("Revoked.Empty")
-                rows.append(.custom(sectionId: 3, index: Int32(visible.count + 3), value: .none, identifier: InputDataIdentifier("revokedMessages.empty"), equatable: InputDataEquatable(emptyText), comparable: nil, item: { size, stableId in
-                    RegramEmptyRowItem(size, stableId: stableId, height: 112, text: emptyText, symbolName: "trash.slash")
-                }))
+            page.section(id: "status", footer: "\(state.scanned) " + regramString("Revoked.Scanned")) { rows in
+                if state.loading {
+                    rows.append(.loading(id: "revokedMessages.loading"))
+                } else if state.ended.count < namespaces.count {
+                    rows.append(page.actionRow(id: "revokedMessages.loadMore", title: regramString("Revoked.LoadMore"), action: load))
+                } else if visible.isEmpty {
+                    rows.append(page.emptyRow(id: "revokedMessages.empty", title: regramString("Revoked.Empty")))
+                }
             }
-            rows.append(.desc(sectionId: 3, index: Int32(visible.count + 4), text: .plain("\(state.scanned) " + regramString("Revoked.Scanned")), data: .init(color: theme.colors.listGrayText, viewType: .textBottomItem)))
             if !state.messages.isEmpty {
-                rows.append(.sectionId(3, type: .normal))
-                rows.append(.general(sectionId: 4, index: Int32(visible.count + 5), value: .none, error: nil, identifier: InputDataIdentifier("revokedMessages.clearLoaded"), data: .init(name: regramString("Revoked.ClearLoaded"), color: theme.colors.redUI, type: .none, viewType: .singleItem, enabled: !state.loading, action: {
-                    verifyAlert(for: context.window, header: regramString("Revoked.ClearLoaded"), information: regramString("Revoked.Clear.Notice"), successHandler: { _ in
-                        guard stateValue.with({ $0.generation == state.generation && !$0.loading }) else { return }
-                        update { $0.loading = true }
-                        request.set((context.account.postbox.transaction { transaction in
-                            guard stateValue.with({ $0.generation == state.generation }) else { return }
-                            let ids = state.messages.map(\.id).filter { transaction.getMessage($0)?.rgIsRevoked == true }
-                            context.engine.messages.deleteMessages(transaction: transaction, ids: ids)
-                        } |> deliverOnMainQueue).start(next: { _ in
-                            guard stateValue.with({ $0.generation }) == state.generation else { return }
-                            update { $0.messages = []; $0.loading = false }
-                        }))
-                    })
-                })))
+                page.section(id: "clear") { rows in
+                    rows.append(page.actionRow(id: "revokedMessages.clearLoaded", title: regramString("Revoked.ClearLoaded"), color: "red", enabled: !state.loading, action: {
+                        verifyAlert(for: context.window, header: regramString("Revoked.ClearLoaded"), information: regramString("Revoked.Clear.Notice"), successHandler: { _ in
+                            guard stateValue.with({ $0.generation == state.generation && !$0.loading }) else { return }
+                            update { $0.loading = true }
+                            request.set((context.account.postbox.transaction { transaction in
+                                guard stateValue.with({ $0.generation == state.generation }) else { return }
+                                let ids = state.messages.map(\.id).filter { transaction.getMessage($0)?.rgIsRevoked == true }
+                                context.engine.messages.deleteMessages(transaction: transaction, ids: ids)
+                            } |> deliverOnMainQueue).start(next: { _ in
+                                guard stateValue.with({ $0.generation }) == state.generation else { return }
+                                update {
+                                    $0.messages = []
+                                    $0.loading = false
+                                }
+                            }))
+                        })
+                    }))
+                }
             }
         }
-        return InputDataSignalValue(entries: rows)
+        return (page, page.buildState(focusItem: focusSetting, inputSync: state.inputSync))
     }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("Revoked.Title"), updateDatas: { data in
-        if let query = data[InputDataIdentifier("revokedMessages.search")]?.stringValue { update { $0.query = query } }
-        return .fail(.none)
-    }, removeAfterDisappear: false, hasDone: false, identifier: "regram.revokedMessages")
-    controller.onDeinit = { update { $0.generation = UUID() }; request.dispose(); selection.dispose() }
-    regramFocusSettings(controller, page: "revokedMessages", item: focusSetting)
-    return controller
+    return host.makeController(
+        context: context,
+        title: regramString("Revoked.Title"),
+        identifier: "regram.revokedMessages",
+        state: signal,
+        onDeinit: {
+            update { $0.generation = UUID() }
+            request.dispose()
+            selection.dispose()
+        }
+    )
 }

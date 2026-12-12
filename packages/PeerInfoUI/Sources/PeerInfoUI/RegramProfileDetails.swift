@@ -163,7 +163,7 @@ func regramProfileEntries<Context: AccountContextProtocol>(_ original: [PeerInfo
 
 func regramFirstProfileMessage<Context: AccountContextProtocol>(context: Context, peerId: PeerId) -> Signal<Message?, NoError> {
     guard peerId.namespace == Namespaces.Peer.CloudChannel else { return .single(nil) }
-    let enabled = regramPreferenceChanges(accountId: context.peerId.toInt64()) |> map { _ in RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["showCreationDate"].bool } |> distinctUntilChanged
+    let enabled = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["showCreationDate"]) |> map { $0["showCreationDate"].bool } |> distinctUntilChanged
     return enabled |> mapToSignal { enabled -> Signal<Message?, NoError> in
         guard enabled else { return .single(nil) }
         let message = context.engine.messages.getMessagesLoadIfNecessary([MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: 1)])

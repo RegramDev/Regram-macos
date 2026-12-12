@@ -76,7 +76,7 @@ public enum RegramSettingsArtwork {
             return badgeImage(name, top: 0xFFB833, bottom: 0xF08700)
         }
         return cached("symbol-tile-\(name)-\(theme.colors.accent.hexString)") {
-            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 15, weight: .medium)) else { return nil }
+            guard #available(macOS 11.0, *), let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 15, weight: .medium)) else { return nil }
             let glyph = image.precomposed(theme.colors.accent)
             let glyphSize = glyph.backingSize.aspectFitted(NSSize(width: 16, height: 16))
             return generateImage(NSSize(width: 24, height: 24), contextGenerator: { size, context in
@@ -92,9 +92,13 @@ public enum RegramSettingsArtwork {
 
     private static func badgeImage(_ name: String, top: UInt32, bottom: UInt32) -> CGImage? {
         cached("badge-\(name)-\(top)-\(bottom)") {
-            guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13.5, weight: .semibold)) else { return nil }
-            let glyph = image.precomposed(.white)
-            let glyphSize = glyph.backingSize.aspectFitted(NSSize(width: 15, height: 15))
+            let glyph: CGImage?
+            if #available(macOS 11.0, *), let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13.5, weight: .semibold)) {
+                glyph = image.precomposed(.white)
+            } else {
+                glyph = nil
+            }
+            let glyphSize = glyph?.backingSize.aspectFitted(NSSize(width: 15, height: 15)) ?? .zero
             let colors = [NSColor(rgb: top).cgColor, NSColor(rgb: bottom).cgColor] as CFArray
             return generateImage(NSSize(width: 24, height: 24), contextGenerator: { size, context in
                 let bounds = CGRect(origin: .zero, size: size)
@@ -107,7 +111,9 @@ public enum RegramSettingsArtwork {
                     context.setFillColor(NSColor(rgb: bottom).cgColor)
                     context.fill(bounds)
                 }
-                context.draw(glyph, in: CGRect(x: (size.width - glyphSize.width) / 2, y: (size.height - glyphSize.height) / 2, width: glyphSize.width, height: glyphSize.height))
+                if let glyph {
+                    context.draw(glyph, in: CGRect(x: (size.width - glyphSize.width) / 2, y: (size.height - glyphSize.height) / 2, width: glyphSize.width, height: glyphSize.height))
+                }
             })
         }
     }

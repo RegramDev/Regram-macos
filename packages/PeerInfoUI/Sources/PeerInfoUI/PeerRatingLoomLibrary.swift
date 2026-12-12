@@ -52,15 +52,17 @@ enum PeerRatingLoomLibrary {
 
     private static func badge(rating: TelegramStarRating, own: Bool, formattedStars: String, formattedNextLevelStars: String?,
                               badgeInk: NSColor, badgeText: LoomHostText, badgeArt: PeerRatingBadgeArt) -> Value {
+        let isNegative = rating.level < 0 || rating.stars < 0
         var progress: CGFloat
-        if rating.stars < 0 {
+        if isNegative {
             progress = 0.5
         } else if let nextLevelStars = rating.nextLevelStars {
-            progress = CGFloat(rating.stars - rating.currentLevelStars) / CGFloat(nextLevelStars - rating.currentLevelStars)
+            let span = nextLevelStars - rating.currentLevelStars
+            progress = span > 0 ? CGFloat(rating.stars - rating.currentLevelStars) / CGFloat(span) : 1.0
         } else {
             progress = 1.0
         }
-        progress = max(0, progress)
+        progress = min(1.0, max(0, progress))
 
         let attr = NSMutableAttributedString()
         if rating.stars > 0 || own {
@@ -82,13 +84,13 @@ enum PeerRatingLoomLibrary {
             badgeText.unregister("rating")
             text = .null
         }
-        let crown = TelegramThemeHooks.shared.image(rating.level >= 0 && rating.stars >= 0 ? .iconRatingCrown : .iconRatingAlert)
+        let crown = TelegramThemeHooks.shared.image(!isNegative ? .iconRatingCrown : .iconRatingAlert)
         let badgeWidth = crown.size.width + (textLayout?.size.width ?? 0) + 2 + 30
 
         let fillX = 20 + floorToScreenPixels(progress * barWidth)
         let badgeX = max(20, min(20 + barWidth - badgeWidth, floorToScreenPixels(fillX - badgeWidth / 2)))
 
-        badgeArt.update(crown: crown, ink: badgeInk, red: rating.level < 0 || rating.stars <= 0, tailOffset: fillX - badgeX)
+        badgeArt.update(crown: crown, ink: badgeInk, red: isNegative, tailOffset: fillX - badgeX)
         return .record([
             "progress": .double(Double(progress)),
             "caption": text,

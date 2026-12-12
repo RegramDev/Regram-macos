@@ -452,6 +452,20 @@
 "GroupRemark.OriginalName" = "原群名：%@";
 "GroupRemark.Title" = "群聊备注";
 "GroupRemark.UseOriginalName" = "使用原群名";
+"HiddenUsers.AddById.Action" = "添加 ID 到隐藏列表";
+"HiddenUsers.AddById.Added" = "已添加到隐藏发送者列表。";
+"HiddenUsers.AddById.Duplicate" = "该 ID 已在隐藏发送者列表中。";
+"HiddenUsers.AddById.Header" = "按用户或频道 ID 添加";
+"HiddenUsers.AddById.Invalid" = "请输入有效的数字用户或频道 ID。";
+"HiddenUsers.AddById.Kind" = "ID 类型";
+"HiddenUsers.AddById.Kind.auto" = "自动识别";
+"HiddenUsers.AddById.Kind.channel" = "频道 / 超级群组";
+"HiddenUsers.AddById.Kind.group" = "普通群组";
+"HiddenUsers.AddById.Kind.postbox" = "原始 Postbox Peer ID";
+"HiddenUsers.AddById.Kind.user" = "用户 / 机器人";
+"HiddenUsers.AddById.Notice" = "支持 Bot API 频道 ID（-100…）、群组 ID（-…）、纯数字 ID 以及原始 Postbox Peer ID。从已隐藏频道或用户转发的消息也会一并隐藏。";
+"HiddenUsers.AddById.Placeholder" = "-1001234567890 或用户 ID";
+"HiddenUsers.AddFromChats" = "从对话中选择";
 "HiddenUsers.Empty" = "还没有屏蔽任何用户。打开用户或机器人的资料页,开启「隐藏此用户的消息」即可。";
 "HiddenUsers.Notice" = "这些用户和机器人的消息会在所有对话中隐藏。点击可打开对话，右键可取消屏蔽。";
 "HiddenUsers.Title" = "已屏蔽用户";
@@ -969,6 +983,8 @@
 "Settings.HidePhoneInSettingsUI.Notice" = "您的电话号码只会在设置界面中隐藏。要对其他人隐藏，可进入隐私设置调整。";
 "Settings.HideReactions" = "隐藏回应";
 "Settings.Link.Copy" = "复制设置链接";
+"Settings.MaxAccountsLimit" = "最大登录账号数";
+"Settings.MaxAccountsLimit.Notice" = "设置侧边栏、设置页面和快捷切换器中允许同时登录的账号数量上限（4–20）。";
 "Settings.MediaLoading.Title" = "下载与播放";
 "Settings.MediaLoadingExperiment" = "媒体加载优化（实验）";
 "Settings.MediaLoadingExperiment.Notice" = "提前准备聊天中的照片和视频，减少来回滑动的等待。关闭可与原有方式比较。";
@@ -2532,6 +2548,7 @@
 "menu.favoriteSticker" = "收藏贴纸";
 "menu.forward" = "转发";
 "menu.forwardNoQuote" = "无引用转发";
+"menu.hideOriginalSender" = "隐藏原始发送者";
 "menu.hideSender" = "隐藏此发送者";
 "menu.json" = "JSON";
 "menu.messageReplies" = "查看回复";

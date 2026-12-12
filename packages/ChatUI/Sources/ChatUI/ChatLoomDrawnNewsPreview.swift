@@ -44,7 +44,7 @@ enum ChatLoomDrawnNewsPreview {
                                       link: chat.linkColor(isIncoming, false), selectText: chat.selectText(isIncoming, false),
                                       ivIcon: chat.instantPageIcon(isIncoming, false, presentation: presentation), renderType: .list,
                                       pattern: chat.webPreviewPattern(message))
-        let mayCopy = !message.isCopyProtected(cachedData: interaction.presentation.cachedData)
+        let mayCopy = regramCanCopyMessageText(message, accountId: context.peerId.toInt64(), cachedData: interaction.presentation.cachedData)
         let layout = WPArticleLayout(with: preview.content, context: context, chatInteraction: interaction, parent: message, fontSize: presentation.fontSize, presentation: wp,
                                      approximateSynchronousValue: false, downloadSettings: entry.additionalData.automaticDownload.settings, autoplayMedia: entry.autoplayMedia,
                                      theme: presentation, mayCopyText: mayCopy)

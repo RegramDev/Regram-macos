@@ -1,13 +1,13 @@
-import Cocoa
-import TGUIKit
-import SwiftSignalKit
-import TelegramContext
-import TelegramTheme
-import InputDataUI
 import AlertsUI
+import Cocoa
 import InAppSettings
+import InputDataUI
 import RegramCore
 import RegramSignals
+import SwiftSignalKit
+import TGUIKit
+import TelegramContext
+import TelegramTheme
 
 private struct RegramBackupState: Equatable {
     var categories = Set(RegramBackupCategory.available)
@@ -15,14 +15,18 @@ private struct RegramBackupState: Equatable {
     var importing = false
 }
 
-public func RegramSettingsBackupController(context: any AccountContextProtocol, focusSetting: String? = nil, initialBackup: RegramSettingsBackup? = nil) -> InputDataController {
+public func RegramSettingsBackupController(context: any AccountContextProtocol, focusSetting: String? = nil, initialBackup: RegramSettingsBackup? = nil) -> ViewController {
     let accountId = context.peerId.toInt64()
     let initial = RegramBackupState(candidate: initialBackup)
     let stateValue = Atomic(value: initial)
     let promise = ValuePromise(initial)
     let actions = DisposableSet()
-    func update(_ transform: (inout RegramBackupState) -> Void) { promise.set(stateValue.modify { value in var value = value; transform(&value); return value }) }
-    func presentError() { showModalText(for: context.window, text: regramString("Backup.Error.Notice"), title: regramString("Backup.Error")) }
+    func update(_ transform: (inout RegramBackupState) -> Void) {
+        promise.set(stateValue.modify { value in var copy = value; transform(&copy); return copy })
+    }
+    func presentError() {
+        showModalText(for: context.window, text: regramString("Backup.Error.Notice"), title: regramString("Backup.Error"))
+    }
     func export(_ categories: Set<RegramBackupCategory>) {
         actions.add((RegramNativeNavigation.visibility(context: context) |> take(1) |> deliverOnMainQueue).start(next: { native in
             var snapshot = RegramPreferences.shared.settings(accountId: accountId)
@@ -81,53 +85,69 @@ public func RegramSettingsBackupController(context: any AccountContextProtocol, 
             } else if backup == nil && categories.contains(.media) {
                 FastSettings.sendLargePhotos(false)
             }
-            func completed() { showModalText(for: context.window, text: regramString("Backup.Done"), button: regramString("Common.RestartNow"), callback: { _ in RegramUIHooks.shared.restartApplication() }) }
+            func completed() {
+                showModalText(for: context.window, text: regramString("Backup.Done"), button: regramString("Common.RestartNow"), callback: { _ in RegramUIHooks.shared.restartApplication() })
+            }
             if backup == nil && categories.contains(.appearance) || ["bottomBarLayout", "native.showContactsTab", "native.showCallsTab", "hideTabBar", "showTabNames", "tabBarWidthPercent"].contains(where: { selected[$0] != nil }) {
                 let settings = RegramPreferences.shared.settings(accountId: accountId)
                 let layout = RegramBottomBarSettings(settings: settings)
                 actions.add((RegramNativeNavigation.update(context: context, contacts: layout.isVisible(.contacts), calls: settings["native.showCallsTab"].bool) |> deliverOnMainQueue).start(completed: completed))
-            } else { completed() }
+            } else {
+                completed()
+            }
         })
     }
-    let signal = combineLatest(promise.get(), appearanceSignal) |> map { state, _ -> InputDataSignalValue in
-        var page = RegramPageBuilder(page: "backup")
-        page.section()
-        page.row("export", title: regramString("Backup.Export"), enabled: !state.categories.isEmpty, action: {
-            let categories = stateValue.with { $0.categories }
-            guard !categories.isEmpty else { return }
-            export(categories)
-        })
-        page.row("import", title: regramString("Backup.Import"), enabled: !state.importing, action: importFile)
-        if state.importing { page.row("importing", title: regramString("loading"), type: .loading) }
-        page.text(regramString("Backup.Notice"))
-        page.section("Backup.Categories")
-        for category in RegramBackupCategory.available {
-            let count = state.candidate.map { backup in " (\(backup.values.keys.filter { RegramSettingsBackup.category(for: $0) == category }.count))" } ?? ""
-            page.row("category." + category.rawValue, title: regramString(category.titleKey) + count, type: .selectable(state.categories.contains(category)), action: { update { if $0.categories.contains(category) { $0.categories.remove(category) } else { $0.categories.insert(category) } } })
+
+    let host = RegramLoomPageControllerHost()
+    let signal = combineLatest(promise.get(), appearanceSignal) |> map { state, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+        let page = RegramLoomDeclarativePage()
+        page.section(id: "actions", footer: regramString("Backup.Notice")) { rows in
+            rows.append(page.actionRow(id: "backup.export", title: regramString("Backup.Export"), enabled: !state.categories.isEmpty, action: {
+                let categories = stateValue.with { $0.categories }
+                guard !categories.isEmpty else { return }
+                export(categories)
+            }))
+            rows.append(page.actionRow(id: "backup.import", title: regramString("Backup.Import"), loading: state.importing, enabled: !state.importing, action: importFile))
+        }
+        page.section(id: "categories", header: regramString("Backup.Categories")) { rows in
+            for category in RegramBackupCategory.available {
+                let count = state.candidate.map { backup in " (\(backup.values.keys.filter { RegramSettingsBackup.category(for: $0) == category }.count))" } ?? ""
+                rows.append(page.checkRow(id: "backup.category." + category.rawValue, title: regramString(category.titleKey) + count, on: state.categories.contains(category), action: {
+                    update {
+                        if $0.categories.contains(category) { $0.categories.remove(category) }
+                        else { $0.categories.insert(category) }
+                    }
+                }))
+            }
         }
         if let backup = state.candidate {
-            page.section("Backup.Preview")
             let date = DateFormatter.localizedString(from: backup.createdAt, dateStyle: .medium, timeStyle: .none)
-            page.row("previewSummary", title: "\(backup.selectedValues(categories: state.categories).count) " + regramString("Backup.Items"), type: .context(date))
-            page.row("restore", title: regramString("Backup.Restore"), enabled: !state.categories.isEmpty, action: {
-                let current = stateValue.with { $0 }
-                guard let backup = current.candidate, !current.categories.isEmpty else { return }
-                restore(backup, categories: current.categories)
-            })
-            page.row("cancelPreview", title: regramString("Backup.CancelPreview"), action: { update { $0.candidate = nil } })
-            page.text(regramString("Backup.Fonts.Notice"))
+            page.section(id: "preview", header: regramString("Backup.Preview"), footer: regramString("Backup.Fonts.Notice")) { rows in
+                rows.append(page.valueRow(id: "backup.previewSummary", title: "\(backup.selectedValues(categories: state.categories).count) " + regramString("Backup.Items"), value: date))
+                rows.append(page.actionRow(id: "backup.restore", title: regramString("Backup.Restore"), enabled: !state.categories.isEmpty, action: {
+                    let current = stateValue.with { $0 }
+                    guard let backup = current.candidate, !current.categories.isEmpty else { return }
+                    restore(backup, categories: current.categories)
+                }))
+                rows.append(page.actionRow(id: "backup.cancelPreview", title: regramString("Backup.CancelPreview"), action: {
+                    update { $0.candidate = nil }
+                }))
+            }
         }
-        page.section()
-        page.row("reset", title: regramString("Backup.Reset"), enabled: !state.categories.isEmpty, color: theme.colors.redUI, action: {
-            let categories = stateValue.with { $0.categories }
-            guard !categories.isEmpty else { return }
-            restore(nil, categories: categories)
-        })
-        page.text(regramString("Backup.Reset.Notice"))
-        return InputDataSignalValue(entries: page.entries)
+        page.section(id: "reset", footer: regramString("Backup.Reset.Notice")) { rows in
+            rows.append(page.actionRow(id: "backup.reset", title: regramString("Backup.Reset"), color: "red", enabled: !state.categories.isEmpty, action: {
+                let categories = stateValue.with { $0.categories }
+                guard !categories.isEmpty else { return }
+                restore(nil, categories: categories)
+            }))
+        }
+        return (page, page.buildState(focusItem: focusSetting))
     }
-    let controller = RegramFormController(dataSignal: signal, title: regramString("Backup.Title"), removeAfterDisappear: false, hasDone: false, identifier: "regram.backup")
-    controller.onDeinit = { actions.dispose() }
-    regramFocusSettings(controller, page: "backup", item: focusSetting)
-    return controller
+    return host.makeController(
+        context: context,
+        title: regramString("Backup.Title"),
+        identifier: "regram.backup",
+        state: signal,
+        onDeinit: { actions.dispose() }
+    )
 }

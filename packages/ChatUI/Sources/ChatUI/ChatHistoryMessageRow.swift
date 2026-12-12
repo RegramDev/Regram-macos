@@ -57,14 +57,13 @@ extension ChatHistoryMessageRow {
         ChatCompactChrome.isLeftAligned(isIncoming: isIncoming, isBubbled: isBubbled, accountId: context.peerId.toInt64())
     }
     var regramRevokedOpacity: CGFloat {
-        guard let message else { return 1 }
+        guard let message, message.rgIsRevoked else { return 1 }
         let settings = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())
-        let shows = message.rgIsRevoked && settings.shouldRetainRevokedMessage(peerId: message.id.peerId.toInt64(), authorIsBot: (message.author as? TelegramUser)?.botInfo != nil)
+        let shows = settings.shouldRetainRevokedMessage(peerId: message.id.peerId.toInt64(), authorIsBot: (message.author as? TelegramUser)?.botInfo != nil)
         return shows && settings["revokedMarkerDimMessages"].bool ? 0.5 : 1
     }
-    var regramCanQuickTranslate: Bool {
-        regramQuickTranslationIsAvailable(self)
-    }
+    var regramTranslatableMessage: Message? { message }
+    var regramCanQuickTranslate: Bool { false }
     var regramUsesWideChannelPosts: Bool {
         guard let message else { return false }
         return ChatCompactChrome.usesWideChannelPosts(message, accountId: context.peerId.toInt64())

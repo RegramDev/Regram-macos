@@ -1550,7 +1550,10 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
         let accounts = context.sharedContext.activeAccounts |> take(1) |> deliverOnMainQueue
         let context = self.context
         _ = accounts.start(next: { accounts in
-            let account = accounts.accounts[min(index - 1, accounts.accounts.count - 1)]
+            guard index >= 1, index <= accounts.accounts.count else {
+                return
+            }
+            let account = accounts.accounts[index - 1]
             context.sharedContext.switchToAccount(id: account.0, action: nil)
         })
     }

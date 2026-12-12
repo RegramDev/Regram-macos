@@ -609,7 +609,7 @@ final class PeerMediaPhotosHistory {
         let gif = file?.isAnimated == true && file?.isVideo == true
         let obscured = layout.isSpoiler
         let spoilerThumbnail = file == nil && isEmbeddedInProfile && message.isMediaSpoilered && !message.containsSecretMedia
-            && !sensitive && !isCopyProtected && image?.video == nil
+            && !sensitive && canSave && image?.video == nil
         let thumbnail = (file != nil || dimensions != nil) && !gif && (!obscured || spoilerThumbnail)
         let processing = message.pendingProcessingAttribute != nil
         var fields: [String: Value] = [

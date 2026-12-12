@@ -28,8 +28,10 @@ public final class RegramCredentials {
             cache[purpose] = value
             return value
         }
-        guard let accountId = RegramPreferences.shared.legacySettingsAccountId,
-              let value = try read(scope: String(accountId), purpose: purpose) else {
+        guard let accountId = RegramPreferences.shared.legacySettingsAccountId else {
+            return ""
+        }
+        guard let value = try read(scope: String(accountId), purpose: purpose) else {
             cache[purpose] = ""
             return ""
         }

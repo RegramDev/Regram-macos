@@ -12,9 +12,14 @@ if [ ! -f "$ios/submodules/TelegramCore/Package.swift" ] || [ ! -e "$engine/.git
     exit 1
 fi
 
+regram_patch="$scripts_dir/../patches/regram-telegram-core.patch"
+
 case "$#:${1-}" in
     0:) ;;
     1:--reverse)
+        if [ -f "$regram_patch" ] && git -C "$ios" apply --reverse --check "$regram_patch" 2>/dev/null; then
+            git -C "$ios" apply --reverse --whitespace=nowarn "$regram_patch"
+        fi
         if ! git -C "$ios" apply --check "$patch" 2>/dev/null; then
             git -C "$ios" apply --reverse --whitespace=nowarn "$patch"
         fi
@@ -26,7 +31,7 @@ case "$#:${1-}" in
         ;;
 esac
 
-if ! git -C "$ios" apply --reverse --check "$patch" 2>/dev/null; then
+if ! git -C "$ios" apply --reverse --check "$patch" 2>/dev/null && ! { [ -f "$regram_patch" ] && git -C "$ios" apply --reverse --check "$regram_patch" 2>/dev/null; }; then
     git -C "$ios" apply --whitespace=nowarn "$patch"
 fi
 

@@ -1,4 +1,6 @@
 import AppKit
+import ImageDecodeXPC
+import Postbox
 import SwiftSignalKit
 
 private let regramHistoryImageQueue = Queue(name: "regram.history.images", qos: .utility)
@@ -9,7 +11,7 @@ func regramPrepareHistoryImages(_ load: @escaping () -> [Int: Data], shouldLoad:
         if shouldLoad() {
             for (index, data) in load() {
                 guard shouldLoad() else { break }
-                if let image = NSImage(data: data) { images[index] = image }
+                if let image = NSImage(isolatedData: data) { images[index] = image }
             }
         }
         subscriber.putNext(images)
@@ -21,10 +23,10 @@ func regramPrepareHistoryImages(_ load: @escaping () -> [Int: Data], shouldLoad:
 func regramLoadHistoryImage(path: String, maximumBytes: Int, shouldLoad: @escaping () -> Bool) -> Signal<(Data, NSImage)?, NoError> {
     Signal { subscriber in
         guard shouldLoad(), maximumBytes > 0,
-              let size = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size <= maximumBytes,
-              let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe),
-              data.count <= maximumBytes, shouldLoad(), let image = NSImage(data: data) else {
+              let reader = MediaBoxContent.reader(path: path),
+              reader.contentSize <= Int64(maximumBytes),
+              let data = reader.readAll(),
+              data.count <= maximumBytes, shouldLoad(), let image = NSImage(isolatedData: data) else {
             subscriber.putNext(nil)
             subscriber.putCompletion()
             return EmptyDisposable

@@ -5089,5 +5089,84 @@
       {"name": "log","parameters": ["text"],"kind": "action","access": "public","summary": "Writes text to the app log."},
       {"name": "close","kind": "action","access": "public","summary": "Closes the mockup."}
     ]
+  },
+  {
+    "name": "regramHome",
+    "summary": "Reza Pro settings home: category directory, Showroom entry, live settings search, and route navigation.",
+    "functions": [
+      {"name": "state","parameters": ["query"],"kind": "source","access": "app","summary": "Publishes category groups or search results for query, localized labels, and highlight spans."},
+      {"name": "open","parameters": ["destination"],"kind": "action","access": "app","summary": "Opens the Regram settings destination or native settings route."}
+    ]
+  },
+  {
+    "name": "regramContextMenu",
+    "summary": "Reza Pro message context menu visibility toggles, drag reordering, and reset.",
+    "functions": [
+      {"name": "state","kind": "source","access": "app","summary": "Publishes ordered context menu items with enabled state and localized captions."},
+      {"name": "toggle","parameters": ["id"],"kind": "action","access": "app","summary": "Toggles visibility of the context menu item with id."},
+      {"name": "reorder","parameters": ["from","to"],"kind": "action","access": "app","summary": "Moves a context menu item from index from to index to."},
+      {"name": "reset","kind": "action","access": "app","summary": "Resets message context menu order and visibility to defaults."}
+    ]
+  },
+  {
+    "name": "regramPeerList",
+    "summary": "Reza Pro peer list screens: Hidden Senders (with manual Peer/Channel ID input), Anti-Revoke Chats, and Recent Chats.",
+    "functions": [
+      {"name": "state","kind": "source","access": "app","summary": "Publishes mode, localized labels, peer records, manual-ID input configuration, and clear availability."},
+      {"name": "open","parameters": ["id"],"kind": "action","access": "app","summary": "Opens the peer profile or chat for packed peer id."},
+      {"name": "remove","parameters": ["id"],"kind": "action","access": "app","summary": "Removes packed peer id from the current list."},
+      {"name": "pickFromChats","kind": "action","access": "app","summary": "Presents the chat picker to add peers to the list."},
+      {"name": "addById","parameters": ["rawInput","kind"],"kind": "action","access": "app","summary": "Parses and adds a manual Peer or Channel ID with the chosen kind."},
+      {"name": "clear","kind": "action","access": "app","summary": "Clears all entries in Recent Chats."}
+    ]
+  },
+  {
+    "name": "regramForm",
+    "summary": "Declarative Loom form, settings, editor, and message browser host for Reza Pro screens and modals.",
+    "functions": [
+      {"name": "state","kind": "source","access": "app","summary": "Publishes sections, rows, optional tabs, search bar, nav bar button state, input sync snapshots, and focus target."},
+      {"name": "appear","kind": "action","access": "app","summary": "Notifies the screen controller that the Loom screen appeared."},
+      {"name": "disappear","kind": "action","access": "app","summary": "Notifies the screen controller that the Loom screen disappeared."},
+      {"name": "open","parameters": ["id"],"kind": "action","access": "app","summary": "Activates a row, link, action, check, photo, or empty-state button."},
+      {"name": "toggle","parameters": ["id"],"kind": "action","access": "app","summary": "Toggles a switch row."},
+      {"name": "select","parameters": ["id","choiceId"],"kind": "action","access": "app","summary": "Applies a chosen option from a selector menu."},
+      {"name": "menu","parameters": ["id","actionId"],"kind": "action","access": "app","summary": "Executes a row context menu or section header tool menu action."},
+      {"name": "tab","parameters": ["id"],"kind": "action","access": "app","summary": "Switches the active top segmented tab."},
+      {"name": "slider","parameters": ["id","value"],"kind": "action","access": "app","summary": "Updates a slider row value in 0...1."},
+      {"name": "input","parameters": ["id","text"],"kind": "action","access": "app","summary": "Updates text field value for row id."},
+      {"name": "submit","parameters": ["id"],"kind": "action","access": "app","summary": "Handles Return key submission in text field id."},
+      {"name": "search","parameters": ["query"],"kind": "action","access": "app","summary": "Updates search query text."},
+      {"name": "done","kind": "action","access": "app","summary": "Executes the navigation bar Done/Edit/Save button."}
+    ]
+  },
+  {
+    "name": "regramAppUpdate",
+    "summary": "Reza macOS app updater status, progress, changelog, preferences, and GitHub link.",
+    "functions": [
+      {"name": "state","kind": "source","access": "app","summary": "Publishes updater state, version, changelog, progress text, errors, preferences, and localized titles."},
+      {"name": "check","kind": "action","access": "app","summary": "Starts a manual check for updates."},
+      {"name": "download","kind": "action","access": "app","summary": "Downloads the available update."},
+      {"name": "install","kind": "action","access": "app","summary": "Installs the downloaded update and relaunches."},
+      {"name": "toggleAutomaticCheck","kind": "action","access": "app","summary": "Toggles automatic update checks."},
+      {"name": "toggleAutomaticDownload","kind": "action","access": "app","summary": "Toggles automatic update downloads."},
+      {"name": "toggleInstallOnQuit","kind": "action","access": "app","summary": "Toggles installing ready updates on quit."},
+      {"name": "openGitHub","kind": "action","access": "app","summary": "Opens the Regram macOS GitHub releases page."}
+    ]
+  },
+  {
+    "name": "regramChatForms",
+    "summary": "Reza Pro chat-level Loom screens: Media Details inspector, Outgoing Translation modal, and Bookmark Tags editor.",
+    "functions": [
+      {"name": "mediaDetails","kind": "source","access": "app","summary": "Publishes media inspection rows and localized strings."},
+      {"name": "copyDetail","parameters": ["value"],"kind": "action","access": "app","summary": "Copies a single media detail value to the clipboard."},
+      {"name": "copyMediaJson","kind": "action","access": "app","summary": "Copies all media details as formatted JSON."},
+      {"name": "exportMediaJson","kind": "action","access": "app","summary": "Opens a save panel to export media details JSON."},
+      {"name": "outgoingTranslation","kind": "source","access": "app","summary": "Publishes outgoing translation preview state, target header, original/translated text, error, and busy status."},
+      {"name": "retryOutgoingTranslation","kind": "action","access": "app","summary": "Starts or cancels outgoing translation."},
+      {"name": "acceptOutgoingTranslation","kind": "action","access": "app","summary": "Applies or sends the translated outgoing text."},
+      {"name": "cancelOutgoingTranslation","kind": "action","access": "app","summary": "Cancels any in-flight outgoing translation."},
+      {"name": "bookmarkTags","kind": "source","access": "app","summary": "Publishes initial bookmark tags string and localized placeholder."},
+      {"name": "saveBookmarkTags","parameters": ["tags"],"kind": "action","access": "app","summary": "Saves comma-separated bookmark tags for the message."}
+    ]
   }
 ]

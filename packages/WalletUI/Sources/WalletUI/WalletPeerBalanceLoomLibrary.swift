@@ -181,7 +181,7 @@ final class WalletPeerBalanceLoomLibrary {
                 artworkDisposables[id] = nil
             }
             for sticker in updated where artworkDisposables[sticker.gift.address] == nil {
-                artworkDisposables[sticker.gift.address] = WalletCollectibleArtworks.shared.artwork(sticker.gift, context: context, modelFile: sticker.modelFile).start(next: { [weak self] _ in
+                artworkDisposables[sticker.gift.address] = WalletCollectibleArtworks.shared.artwork(sticker.gift, context: context, modelFile: sticker.modelFile, patternFile: sticker.style?.patternFile).start(next: { [weak self] _ in
                     self?.applyStickers()
                 })
             }

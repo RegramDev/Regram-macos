@@ -4,6 +4,7 @@ import SwiftSignalKit
 import TelegramCore
 import Postbox
 import InAppSettings
+import RegramCore
 
 private final class DownloadedMediaStoreContext {
     private let queue: Queue
@@ -41,12 +42,20 @@ private final class DownloadedMediaStoreContext {
                         guard let message = transaction.getMessage(messageId) else {
                             return false
                         }
-                        if message.containsSecretMedia || message.isCopyProtected() {
+                        if message.containsSecretMedia {
                             return false
                         }
-                        if let cachedUserData = transaction.getPeerCachedData(peerId: messageId.peerId) as? CachedUserData,
-                           cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled) {
-                            return false
+                        let allowProtected = RegramAccountScope.shared.accountId(for: postbox).map {
+                            RegramPreferences.shared.settings(accountId: $0)["allowSavingProtectedContent"].bool
+                        } ?? false
+                        if !allowProtected {
+                            if message.isCopyProtected() {
+                                return false
+                            }
+                            if let cachedUserData = transaction.getPeerCachedData(peerId: messageId.peerId) as? CachedUserData,
+                               cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled) {
+                                return false
+                            }
                         }
                         return true
                     }

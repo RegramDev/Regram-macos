@@ -103,7 +103,7 @@ public final class HLSVideoNativeContentView: NSView, UniversalVideoContentView 
     private var downloadPriorityDisposables: [Disposable]?
     private var networkClass = "unknown"
 
-    public init?(engine: TelegramEngine, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, baseRate: Double, volume: Float, initialQuality: UniversalVideoContentVideoQuality) {
+    public init?(engine: TelegramEngine, userLocation: MediaResourceUserLocation, fileReference: FileMediaReference, baseRate: Double, volume: Float, initialQuality: UniversalVideoContentVideoQuality, preventsCapture: Bool = false) {
         guard let qualities = HLSVideoNativeContentView.qualityFiles(file: fileReference) else {
             return nil
         }
@@ -128,6 +128,7 @@ public final class HLSVideoNativeContentView: NSView, UniversalVideoContentView 
         }
 
         self.playerView = MediaPlayerView()
+        self.playerView.preventsCapture = preventsCapture
 
         self.partStore = HLSNativePartStore(engine: engine, files: qualities.files)
         self.environment = HLSNativeEnvironment(engine: engine, userLocation: userLocation, files: qualities.files, partStore: self.partStore)
