@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Postbox
 import SwiftSignalKit
 import TelegramMediaPlayer
 import RegramServices
@@ -27,7 +28,7 @@ func rgPrepareTranscriptionAudio(path: String) -> Signal<RGTranscriptionAudio, R
         queue.async {
             if cancelled.with({ $0 }) { return }
             do {
-                let size = MediaBoxContent.contentSize(path: path) ?? Int64((try URL(fileURLWithPath: path).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                let size = try MediaBoxContent.contentSize(path: path) ?? Int64(URL(fileURLWithPath: path).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
                 guard size > 0, size < Int64(Int32.max) else { throw RGTranscriptionError.invalidAudio }
                 let source = SoftwareAudioSource(path: path)
                 guard source.hasStream else { throw RGTranscriptionError.invalidAudio }

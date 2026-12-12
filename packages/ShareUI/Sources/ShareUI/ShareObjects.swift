@@ -993,7 +993,7 @@ public final class ForwardMessagesObject: ShareObject {
                     return .complete()
                 }
                 let hasRichText = messages.contains(where: { $0.attributes.contains { $0 is RichTextMessageAttribute } })
-                let hasPublicPoll = messages.contains(where: { $0.isPublicPoll })
+                let hasPublicPoll = messages.contains(where: { $0.media.contains(where: { ($0 as? TelegramMediaPoll)?.publicity == .public }) })
                 for (_, peer, _) in loadedTargets {
                     if peer.isSecretChat && hasRichText {
                         observedResult?(.restricted)

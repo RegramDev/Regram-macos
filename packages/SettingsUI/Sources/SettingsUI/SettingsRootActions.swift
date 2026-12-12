@@ -1,4 +1,5 @@
 import ImageDecodeXPC
+import FeatureNavigation
 import Cocoa
 import AppAnalytics
 import TGUIKit

@@ -288,6 +288,7 @@
   "RegramUI -> PhoneNumberUtils": "Reza Pro phone number formatting utilities",
   "SelectColorUI -> ChatHistoryModel": "Reza local showroom gift appearance checks in color selection",
   "SettingsUI -> ChatHistoryModel": "Reza local showroom phone and profile overrides in settings",
+  "SettingsUI -> FeatureNavigation": "Uses FeatureNavigationHooks for Reza settings entry icon and controller presentation.",
   "SettingsUI -> PhoneNumberUtils": "Reza local showroom phone formatting in settings",
   "SharedCore -> RegramSignals": "Single dynamic SharedCore umbrella hosts RegramCore and RegramSignals singletons for TelegramCore and UI",
   "StarsUI -> ChatHistoryModel": "Reza local gifts state integration in Stars and Gifts screens",

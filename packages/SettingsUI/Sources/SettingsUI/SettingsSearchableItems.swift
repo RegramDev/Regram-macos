@@ -1,4 +1,5 @@
 import RegramCore
+import FeatureNavigation
 import InputDataUI
 import Cocoa
 import Postbox

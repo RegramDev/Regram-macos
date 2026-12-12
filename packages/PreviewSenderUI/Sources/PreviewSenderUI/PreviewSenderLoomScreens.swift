@@ -252,6 +252,7 @@ public struct PreviewSenderChatHooks {
     public var makeAgentGlow: (CALayer, CGRect, CGFloat) -> (any PreviewSenderAgentGlowHost)? = { _, _, _ in nil }
     public var archiveResourceReady: (LocalFileArchiveMediaResource) -> Signal<Bool, NoError> = { _ in .single(false) }
     public var removeArchiveResource: (LocalFileArchiveMediaResource) -> Void = { _ in }
+    public var transformOutgoingInput: (ChatTextInputState, any AccountContextProtocol, PeerId) -> ChatTextInputState = { input, _, _ in input }
 
     public init() {}
 

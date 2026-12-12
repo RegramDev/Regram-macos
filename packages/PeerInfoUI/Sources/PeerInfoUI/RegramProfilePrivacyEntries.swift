@@ -1,4 +1,5 @@
 import Cocoa
+import FeatureNavigation
 import TelegramCore
 import Postbox
 import HostedRows

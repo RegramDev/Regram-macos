@@ -1,6 +1,7 @@
 import ImageDecodeXPC
 import Cocoa
 import Accelerate
+import FeatureNavigation
 import HostedRows
 import TGUIKit
 import Postbox
@@ -1491,7 +1492,7 @@ private final class NameBadges {
                                 showModalText(for: item.context.window, text: regramLocalizedString("LocalGifts.Notice", languageCode: appCurrentLanguage.primaryLanguage.languageCode))
                                 return
                             }
-                            if let controller = StarGift_Nft_Controller(context: item.context, gift: .unique(gift), source: .quickLook(peer, gift), giftsContext: item.giftsContext) {
+                            if let controller = PeerInfoUIHooks.shared.makeLocalStarGiftNftController(item.context, peer, gift, item.giftsContext) {
                                 showModal(with: controller, for: item.context.window)
                             }
                         } else {

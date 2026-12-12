@@ -3388,7 +3388,7 @@ private final class PreviewSenderSession: NSObject {
         if captionInput.attributes.isEmpty {
             captionInput = ChatTextInputState(inputText: captionInput.inputText.trimmed)
         }
-        let captionText = regramOutgoingInput(captionInput, context: context, peerId: chatSession.peerId).inputText.trimmed
+        let captionText = PreviewSenderChatHooks.shared.transformOutgoingInput(captionInput, context, chatSession.peerId).inputText.trimmed
         let captionDirty = initialCaptionState != textView.inputTextState.textInputState().withUpdatedRange(0..<0)
         let captionLimit = Int(context.isPremium ? context.premiumLimits.caption_length_limit_premium : context.premiumLimits.caption_length_limit_default)
         let paidStarsValue = totalCount > 0 ? Int((chatSession.sendPaidMessageStars?.value ?? 0) * Int64(totalCount)) : 0

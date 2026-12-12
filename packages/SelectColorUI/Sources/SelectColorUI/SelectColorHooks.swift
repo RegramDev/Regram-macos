@@ -147,6 +147,7 @@ public struct SelectColorHooks {
     public var hasUniqueProfileBackdrop: (PeerEmojiStatus) -> Bool = { _ in false }
     public var makeUniqueProfileBackdrop: () -> (any SelectColorUniqueBackgroundHost)? = { nil }
     public var makeProfileStatusLayer: (Peer, any AccountContextProtocol, NSColor) -> (any LoomHostedLayer)? = { _, _, _ in nil }
+    public var presentLocalGiftResale: (any AccountContextProtocol, StarGift.UniqueGift, Window, ((StarGift?) -> Void)?) -> Void = { _, _, _, _ in }
 
     public init(
         makeChatPreviewItem: @escaping (NSSize, SelectColorChatPreviewContext, Message, TelegramPresentationTheme) -> HostedRowItem,

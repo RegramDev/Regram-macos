@@ -213,6 +213,7 @@ public struct PeerInfoUIHooks {
     public var makeStoryMediaController: (any AccountContextProtocol, PeerId, StoryListContext, Bool, Bool, (any PeerInfoStoryMediaParent)?) -> (controller: any PeerInfoStoryMediaController, parentAdapter: AnyObject?)? = { _, _, _, _, _, _ in nil }
     public var makeGiftingController: (any AccountContextProtocol, PeerId, Bool, ProfileGiftsContext?) -> ModalViewController? = { _, _, _, _ in nil }
     public var makeStarGiftNftController: (any AccountContextProtocol, EnginePeer, StarGift.UniqueGift, ProfileGiftsContext.State.StarGift, ProfileGiftsContext?) -> ModalViewController? = { _, _, _, _, _ in nil }
+    public var makeLocalStarGiftNftController: (any AccountContextProtocol, EnginePeer, StarGift.UniqueGift, ProfileGiftsContext?) -> ModalViewController? = { _, _, _, _ in nil }
     public var makeMediaGiftsController: (any AccountContextProtocol, PeerId, ProfileGiftsContext?, Bool, @escaping (PeerInfoMediaGiftsExternalArguments) -> Void) -> ViewController? = { _, _, _, _, _ in nil }
     public var makeChatController: (any AccountContextProtocol, PeerId, ChatInitialAction?) -> ViewController? = { _, _, _ in nil }
     public var makeChatAdditionController: (any AccountContextProtocol, PeerId, MessageId?, ChatInitialAction?) -> ViewController? = { _, _, _, _ in nil }

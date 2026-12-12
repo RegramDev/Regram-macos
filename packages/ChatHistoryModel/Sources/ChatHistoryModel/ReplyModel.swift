@@ -331,13 +331,10 @@ public class ReplyModel: ChatAccessoryModel {
             var resetEntities: Bool = true
             
             var text: NSAttributedString
-            if let translate = self.translate, let attr = message.translationAttribute(toLang: translate.toLang) {
-                let translateText = attr.instantPage.map(regramRichPlainText) ?? attr.text
-                if !translateText.isEmpty {
-                    text = .initialize(string: translateText, color: theme.colors.text, font: .normal(.text))
-                } else {
-                    text = chatListText(account: context.account, for: message, isPremium: context.isPremium, isReplied: true, innerSubject: self.innerSubject ?? parent?.replyAttribute?.innerSubject)
-                }
+            if let translate = self.translate, let attr = message.translationAttribute(toLang: translate.toLang),
+               case let translateText = attr.instantPage.map(regramRichPlainText) ?? attr.text,
+               !translateText.isEmpty {
+                text = .initialize(string: translateText, color: theme.colors.text, font: .normal(.text))
             } else {
                 if let quote = quote {
                     let quoteText = ChatHistoryModelHooks.shared.messageReplyQuoteText(quote)

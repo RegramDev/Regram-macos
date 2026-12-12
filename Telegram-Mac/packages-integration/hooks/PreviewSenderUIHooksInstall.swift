@@ -737,5 +737,8 @@ func installPreviewSenderChatHooks() {
     hooks.removeArchiveResource = { resource in
         archiver.remove(.resource(resource))
     }
+    hooks.transformOutgoingInput = { input, context, peerId in
+        regramOutgoingInput(input, context: context, peerId: peerId)
+    }
     PreviewSenderChatHooks.install(hooks)
 }

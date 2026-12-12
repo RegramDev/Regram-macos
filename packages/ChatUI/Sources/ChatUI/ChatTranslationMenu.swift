@@ -1,3 +1,4 @@
+import FeatureNavigation
 import TGUIKit
 import TelegramCore
 import Translate

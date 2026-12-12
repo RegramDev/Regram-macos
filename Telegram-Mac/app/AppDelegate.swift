@@ -1,6 +1,8 @@
 import ImageDecodeXPC
 import Cocoa
 import RegramCore
+import RegramUI
+import FeatureNavigation
 import LoomUI
 import FFMpegBinding
 import SwiftSignalKit
@@ -981,6 +983,8 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
         #if !APP_STORE
         startRegramUpdater()
         #endif
+        
+        let networkDisposable = MetaDisposable()
         
         
        
