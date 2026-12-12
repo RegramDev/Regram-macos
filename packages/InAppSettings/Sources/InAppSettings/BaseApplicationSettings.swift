@@ -2,6 +2,7 @@ import Cocoa
 import Postbox
 import SwiftSignalKit
 import TelegramCore
+import IdentifiedEquatable
 
 public enum LiteModeKey : String {
     case any
@@ -30,7 +31,7 @@ public struct LiteMode : Codable, Equatable {
         try container.encode(self.liquidGlassEnabled, forKey: LiteMode.CodingKeys.liquidGlassEnabled)
     }
 
-    enum CodingKeys: CodingKey {
+    private enum CodingKeys: CodingKey {
         case enabled
         case lowBatteryPercent
         case keys
@@ -48,7 +49,7 @@ public struct LiteMode : Codable, Equatable {
         self.liquidGlassEnabled = (try? container.decode(Bool.self, forKey: LiteMode.CodingKeys.liquidGlassEnabled)) ?? true
     }
 
-    init(enabled: Bool, lowBatteryPercent: Int32, keys: [LiteModeKey], liquidGlassEnabled: Bool = true) {
+    private init(enabled: Bool, lowBatteryPercent: Int32, keys: [LiteModeKey], liquidGlassEnabled: Bool) {
         self.enabled = enabled
         self.lowBatteryPercent = lowBatteryPercent
         self.keys = keys
@@ -76,7 +77,7 @@ public struct LiteMode : Codable, Equatable {
 
 }
 
-public class BaseApplicationSettings: Codable, Equatable {
+public class BaseApplicationSettings: Codable, ValueEquatable {
     
     
     
@@ -214,7 +215,9 @@ public class BaseApplicationSettings: Codable, Equatable {
         return BaseApplicationSettings(handleInAppKeys: self.handleInAppKeys, sidebar: self.sidebar, showCallsTab: self.showCallsTab, showContactsTab: self.showContactsTab, latestArticles: self.latestArticles, predictEmoji: self.predictEmoji, bigEmoji: self.bigEmoji, statusBar: self.statusBar, translateChannels: self.translateChats, doNotTranslate: self.doNotTranslate, paywall: paywall, liteMode: f(self.liteMode), highQualityStories: self.highQualityStories)
     }
     
-    public static func ==(lhs: BaseApplicationSettings, rhs: BaseApplicationSettings) -> Bool {
+    public func isValueEqual(to rhs: BaseApplicationSettings) -> Bool {
+    
+        let lhs = self
         if lhs.showCallsTab != rhs.showCallsTab || lhs.showContactsTab != rhs.showContactsTab {
             return false
         }

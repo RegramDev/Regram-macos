@@ -8,9 +8,8 @@ import TelegramUtils
 import Localization
 import InputDataUI
 import ShortPeerRow
-import SelectPeersUI
-import ChatUI
-import AlertsUI
+import ChatHistoryModel
+import BasicAlerts
 import LoomCore
 import LoomTelegram
 
@@ -29,12 +28,14 @@ public enum ChannelAdminsLoomLibrary {
     public struct Admin: Equatable {
         public var id: PeerId
         public var title: String
-        public var status: String
+        public var isOwner: Bool
+        public var promotedBy: String?
         public var editable: Bool
-        public init(id: PeerId, title: String, status: String, editable: Bool) {
+        public init(id: PeerId, title: String, isOwner: Bool, promotedBy: String?, editable: Bool) {
             self.id = id
             self.title = title
-            self.status = status
+            self.isOwner = isOwner
+            self.promotedBy = promotedBy
             self.editable = editable
         }
     }
@@ -74,23 +75,12 @@ public enum ChannelAdminsLoomLibrary {
                     "id": .string(String(admin.id.toInt64())),
                     "avatar": .string(LoomPeerAvatars.name(admin.id)),
                     "title": .string(admin.title),
-                    "status": .string(admin.status),
+                    "isOwner": .bool(admin.isOwner),
+                    "promotedBy": admin.promotedBy.map(Value.string) ?? .null,
                     "editable": .bool(admin.editable),
                 ])
             }),
         ])
-    }
-
-    static func status(_ participant: RenderedChannelParticipant) -> String {
-        switch participant.participant {
-        case .creator:
-            return L.admins.owner
-        case let .member(_, _, adminInfo, _, _, _):
-            if let adminInfo, let peer = participant.peers[adminInfo.promotedBy] {
-                return L.channel.adminsPromotedBy(peer._asPeer().displayTitle)
-            }
-            return L.admins.admin
-        }
     }
 
     static func model(context: any AccountContextProtocol, view: PeerView, participants: [RenderedChannelParticipant]?, readOnly: Bool = false) -> Model {
@@ -102,27 +92,37 @@ public enum ChannelAdminsLoomLibrary {
             model.ready = true
             model.group = true
             model.admins = sorted.map { participant in
-                Admin(id: participant.peer.id, title: participant.peer._asPeer().displayTitle, status: status(participant), editable: false)
+                let isOwner: Bool
+                let promotedBy: String?
+                switch participant.participant {
+                case .creator:
+                    isOwner = true
+                    promotedBy = nil
+                case let .member(_, _, adminInfo, _, _, _):
+                    isOwner = false
+                    promotedBy = adminInfo.flatMap { participant.peers[$0.promotedBy]?._asPeer().displayTitle }
+                }
+                return Admin(id: participant.peer.id, title: participant.peer._asPeer().displayTitle, isOwner: isOwner, promotedBy: promotedBy, editable: false)
             }
             return model
         }
         let participants = (participants ?? []).sorted(by: <)
         func admins(creator: Bool) -> [Admin] {
             participants.map { participant in
+                let isOwner: Bool
+                let promotedBy: String?
                 let editable: Bool
                 switch participant.participant {
                 case .creator:
+                    isOwner = true
+                    promotedBy = nil
                     editable = false
                 case let .member(id, _, adminInfo, _, _, _):
-                    if id == accountPeerId {
-                        editable = false
-                    } else if let adminInfo {
-                        editable = creator || adminInfo.promotedBy == accountPeerId
-                    } else {
-                        editable = false
-                    }
+                    isOwner = false
+                    promotedBy = adminInfo.flatMap { participant.peers[$0.promotedBy]?._asPeer().displayTitle }
+                    editable = adminInfo.map { id != accountPeerId && (creator || $0.promotedBy == accountPeerId) } ?? false
                 }
-                return Admin(id: participant.peer.id, title: participant.peer._asPeer().displayTitle, status: status(participant), editable: editable)
+                return Admin(id: participant.peer.id, title: participant.peer._asPeer().displayTitle, isOwner: isOwner, promotedBy: promotedBy, editable: editable)
             }
         }
         if let peer = view.peers[view.peerId] as? TelegramChannel, let cachedData = view.cachedData as? CachedChannelData {
@@ -200,9 +200,8 @@ public enum ChannelAdminsLoomLibrary {
         return LoomScreens.modal("channel.admin", context: context, native: native)
     }
 
-    static func chat<C: AccountContextProtocol>(_ context: C, peerId: PeerId) -> (ViewController, Signal<Bool, NoError>) {
-        let controller = ChatController(context: context, chatLocation: .peer(peerId))
-        return (controller, controller.ready.get())
+    static func chat(_ context: any AccountContextProtocol, peerId: PeerId) -> (ViewController, Signal<Bool, NoError>)? {
+        AppActions.perform(.chatMakeControllerWithReady, context, peerId)
     }
 
     static func groupAdmins(_ peerView: PeerView, context: any AccountContextProtocol) -> [RenderedChannelParticipant]? {
@@ -292,8 +291,8 @@ public enum ChannelAdminsLoomLibrary {
 
         var upgradedToSupergroup: (PeerId, @escaping () -> Void) -> Void = { _, _ in }
         upgradedToSupergroup = { upgradedPeerId, f in
-            guard let navigation = screenRef?.navigationController else { return }
-            let (chatController, ready) = chat(context, peerId: upgradedPeerId)
+            guard let navigation = screenRef?.navigationController,
+                  let (chatController, ready) = chat(context, peerId: upgradedPeerId) else { return }
             navigation.removeAll()
             navigation.push(chatController, false, style: Optional.none)
             _ = (ready |> filter { $0 } |> take(1) |> deliverOnMainQueue |> ignoreValues).start(completed: { [weak navigation] in
@@ -363,10 +362,9 @@ public enum ChannelAdminsLoomLibrary {
         }
         libraries.implementAction("channelAdmins.add") { _, _ in
             guard !readOnly else { return }
-            let behavior = peerId.namespace == Namespaces.Peer.CloudGroup ? SelectGroupMembersBehavior(peerId: peerId, limit: 1) : SelectChannelMembersBehavior(peerId: peerId, peerChannelMemberContextsManager: context.peerChannelMemberCategoriesContextsManager, limit: 1)
-            _ = (selectModalPeers(window: context.window, context: context, title: L.admins.addAdmin, limit: 1, behavior: behavior) |> map { $0.first }).start(next: { adminId in
-                guard let adminId else { return }
-                if let controller = adminModal(context, peerId: peerId, adminId: adminId, participant: behavior.participants[adminId]?.participant, upgraded: upgraded) {
+            _ = ChannelAdminUIHooks.shared.selectAdminCandidate(context, peerId, L.admins.addAdmin).start(next: { selected in
+                guard let (adminId, participant) = selected else { return }
+                if let controller = adminModal(context, peerId: peerId, adminId: adminId, participant: participant, upgraded: upgraded) {
                     showModal(with: controller, for: context.window)
                 }
             })

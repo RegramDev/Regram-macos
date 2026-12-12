@@ -10,7 +10,6 @@ import SwiftSignalKit
 import InAppSettings
 import TelegramTheme
 import TelegramContext
-import Reactions
 import TelegramUtils
 import TelegramMediaUtils
 import ShortPeerRow
@@ -18,10 +17,8 @@ import InputDataUI
 import LoomCore
 import AlertsUI
 import LocalAnimations
-import ProxyUtils
 import ChatModeTypes
 import CurrencyFormat
-import HiddenChats
 import RegramCore
 import RegramServices
 import ChatHistoryModel
@@ -54,6 +51,7 @@ enum SettingsRootAction {
     case premium
     case business
     case gift
+    case giftMarket
     case stars
     case ton
     case faq
@@ -90,6 +88,7 @@ enum SettingsRootAction {
         case .premium: return "premium"
         case .business: return "business"
         case .gift: return "gift"
+        case .giftMarket: return "giftMarket"
         case .stars: return "stars"
         case .ton: return "ton"
         case .faq: return "faq"
@@ -121,16 +120,17 @@ enum SettingsRootAction {
         case "language": return .language
         case "stickers": return .stickers
         case "filters": return .filters
-        case "update": return source.updateText != nil ? .update : nil
+        case "update": return source.update != nil ? .update : nil
         case "passport": return source.passport.map { SettingsRootAction.passport($0) }
         case "premium": return source.showsPremium ? .premium : nil
         case "business": return source.showsPremium ? .business : nil
         case "gift": return source.showsPremium ? .gift : nil
+        case "giftMarket": return source.showsGiftMarket ? .giftMarket : nil
         case "stars": return source.stars != nil ? .stars : nil
         case "ton": return source.ton != nil ? .ton : nil
         case "faq": return .faq
         case "ask": return .ask
-        case "dictator": return source.dictatorStatus != nil ? .dictator : nil
+        case "dictator": return source.dictator != nil ? .dictator : nil
         case "about": return .about
         default:
             if id.hasPrefix("account:"), let accountId = Int64(id.dropFirst("account:".count)), let info = source.account(id: accountId) {
@@ -178,7 +178,7 @@ extension SettingsRootLoom {
     func setStatus(_ control: Control, _ peer: TelegramUser) {
         let context = self.context
         let callback: (TelegramMediaFile, StarGift.UniqueGift?, Int32?, CGRect?) -> Void = { file, starGift, timeout, fromRect in
-            context.reactions.setStatus(file, peer: peer, timestamp: context.timestamp, timeout: timeout, fromRect: fromRect, starGift: starGift)
+            SettingsHooks.shared.setReactionStatus(context, file, peer, context.timestamp, timeout, fromRect, starGift)
         }
         if control.popover == nil, let controller = LoomScreens.controller(
             "premium.status",
@@ -226,6 +226,10 @@ extension SettingsRootLoom {
 
     func giftPremium() {
         AppActions.perform(.settingsShowMultigift, context, modalMorphSource("gift"))
+    }
+
+    func giftMarket() {
+        AppActions.perform(.settingsShowGiftMarket, context, modalMorphSource("giftMarket"))
     }
 
     func addAccount(_ accounts: [AccountWithInfo]) {
@@ -352,6 +356,8 @@ extension SettingsRootLoom {
             openPremium(business: true)
         case .gift:
             giftPremium()
+        case .giftMarket:
+            giftMarket()
         case .stars:
             if regramLocalGiftsEnabled(context: context) {
                 if let controller = FeatureNavigationHooks.shared.makeRegramController(context, "localGifts/balance") {

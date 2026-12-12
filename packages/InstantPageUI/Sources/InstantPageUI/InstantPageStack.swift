@@ -11,7 +11,7 @@ protocol InstantPageStackArticle: AnyObject {
     var stackIdentifier: String { get }
     var stackWebPageId: MediaId { get }
     var stackWindowTitle: String { get }
-    var stackTitle: String { get }
+    var websiteName: String? { get }
     var stackURL: String? { get }
     var stackIsScrolled: Bool { get }
     var stackProgress: Signal<CGFloat, NoError> { get }
@@ -42,10 +42,6 @@ extension InstantPageArticle: InstantPageStackArticle {
 
     var stackWindowTitle: String {
         windowTitle
-    }
-
-    var stackTitle: String {
-        defaultBarTitle
     }
 
     var stackURL: String? {
@@ -137,6 +133,7 @@ final class InstantPageStack {
 
     let reader = ValuePromise<Value>(ignoreRepeated: true)
     let pages = ValuePromise<Value>(ignoreRepeated: true)
+    let find = InstantPageFind(projection: InstantPageLoomLibrary.findProjection)
     var onCurrentChanged: ((InstantPageStackArticle) -> Void)?
     var pageSizeProvider: (() -> NSSize)?
     var isRenderIdle: () -> Bool = { true }
@@ -301,6 +298,7 @@ final class InstantPageStack {
         fullScreen.set(nil)
         observedArticle?.stackObserveScroll(nil)
         observedArticle = nil
+        find.close()
     }
 
     func offer(_ page: InstantPageArticle, open: (String) -> Void) {
@@ -475,6 +473,9 @@ final class InstantPageStack {
 
     private func observeActivePage() {
         guard let page = current?.article else { return }
+        if observedArticle !== page {
+            find.close()
+        }
         observedArticle?.stackObserveScroll(nil)
         observedArticle = page
         let title = page.stackWindowTitle
@@ -483,8 +484,8 @@ final class InstantPageStack {
         onCurrentChanged?(page)
         update([
             "id": .string(page.stackIdentifier),
-            "title": .string(page.stackTitle),
-            "canBack": .bool(canBack),
+            "websiteName": page.websiteName.map(Value.string) ?? .null,
+            "stackDepth": .int(stack.count),
             "scrolled": .bool(page.stackIsScrolled),
             "progress": .int(0)
         ])

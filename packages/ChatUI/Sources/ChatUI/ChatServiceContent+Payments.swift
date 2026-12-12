@@ -1,13 +1,13 @@
 import Cocoa
 import TGUIKit
 import TelegramCore
-import TGCurrencyFormatter
 import Postbox
 import CurrencyFormat
 import Localization
 import MessageTextUtils
 import MessageUtils
-import StarsUI
+import FeatureNavigation
+import InputDataUI
 import Strings
 import TelegramContext
 import TelegramTheme
@@ -40,11 +40,11 @@ extension ChatServiceContent {
             
             if let paymentMessage = paymentMessage, let media = media, let peer = paymentMessage.peers[paymentMessage.id.peerId] {
                 if isRecurringInit {
-                    _ = attributedString.append(string: L.chat.servicePaymentSentRecurringInit(TGCurrencyFormatter.shared().formatAmount(totalAmount, currency: currency), peer.displayTitle, media.title), color: grayTextColor, font: NSFont.normal(theme.fontSize))
+                    _ = attributedString.append(string: L.chat.servicePaymentSentRecurringInit(MessageTextHooks.shared.formatAmount(totalAmount, currency), peer.displayTitle, media.title), color: grayTextColor, font: NSFont.normal(theme.fontSize))
                 } else if isRecurringUsed {
-                    _ = attributedString.append(string: L.chat.servicePaymentSentRecurringUsed(TGCurrencyFormatter.shared().formatAmount(totalAmount, currency: currency), peer.displayTitle, media.title), color: grayTextColor, font: NSFont.normal(theme.fontSize))
+                    _ = attributedString.append(string: L.chat.servicePaymentSentRecurringUsed(MessageTextHooks.shared.formatAmount(totalAmount, currency), peer.displayTitle, media.title), color: grayTextColor, font: NSFont.normal(theme.fontSize))
                 } else {
-                    _ = attributedString.append(string: L.chat.servicePaymentSent1(TGCurrencyFormatter.shared().formatAmount(totalAmount, currency: currency), peer.displayTitle, media.title), color: grayTextColor, font: NSFont.normal(theme.fontSize))
+                    _ = attributedString.append(string: L.chat.servicePaymentSent1(MessageTextHooks.shared.formatAmount(totalAmount, currency), peer.displayTitle, media.title), color: grayTextColor, font: NSFont.normal(theme.fontSize))
                 }
                 attributedString.detectBoldColorInString(with: .medium(theme.fontSize))
                 
@@ -53,7 +53,7 @@ extension ChatServiceContent {
                         _ = showModalProgress(signal: context.engine.payments.requestBotPaymentReceipt(messageId: message.id), for: context.window).startStandalone(next: { receipt in
                             if let transactionId = receipt.transactionId {
                                 let transaction = StarsContext.State.Transaction(flags: .isLocal, id: transactionId, count: .init(amount: .init(value: -media.totalAmount, nanos: 0), currency: .stars), date: message.timestamp, peer: .peer(.init(peer)), title: media.title, description: media.description, photo: media.photo, transactionDate: message.timestamp, transactionUrl: nil, paidMessageId: nil, giveawayMessageId: nil, media: [], subscriptionPeriod: nil, starGift: nil, floodskipNumber: nil, starrefCommissionPermille: nil, starrefPeerId: nil, starrefAmount: nil, paidMessageCount: nil, premiumGiftMonths: nil, adsProceedsFromDate: nil, adsProceedsToDate: nil)
-                                if let modal = Star_TransactionScreen(context: context, fromPeerId: context.peerId, peer: messageMainPeer(.init(message)), transaction: transaction) {
+                                if let modal = AppActions.perform(.featureMakeStarTransactionModal, context, (context.peerId, messageMainPeer(.init(message)), transaction)) ?? nil {
                                     showModal(with: modal, for: context.window)
                                 }
                             }
@@ -65,11 +65,11 @@ extension ChatServiceContent {
                 }), for: attributedString.range, color: grayTextColor)
             } else if let peer = coreMessageMainPeer(message) {
                 if isRecurringInit {
-                    _ = attributedString.append(string: L.chat.servicePaymentSentRecurringInitNoTitle(TGCurrencyFormatter.shared().formatAmount(totalAmount, currency: currency), peer.displayTitle), color: grayTextColor, font: NSFont.normal(theme.fontSize))
+                    _ = attributedString.append(string: L.chat.servicePaymentSentRecurringInitNoTitle(MessageTextHooks.shared.formatAmount(totalAmount, currency), peer.displayTitle), color: grayTextColor, font: NSFont.normal(theme.fontSize))
                 } else if isRecurringUsed {
-                    _ = attributedString.append(string: L.chat.servicePaymentSentRecurringUsedNoTitle(TGCurrencyFormatter.shared().formatAmount(totalAmount, currency: currency), peer.displayTitle), color: grayTextColor, font: NSFont.normal(theme.fontSize))
+                    _ = attributedString.append(string: L.chat.servicePaymentSentRecurringUsedNoTitle(MessageTextHooks.shared.formatAmount(totalAmount, currency), peer.displayTitle), color: grayTextColor, font: NSFont.normal(theme.fontSize))
                 } else {
-                    _ = attributedString.append(string: L.chat.servicePaymentSent1NoTitle(TGCurrencyFormatter.shared().formatAmount(totalAmount, currency: currency), peer.displayTitle), color: grayTextColor, font: NSFont.normal(theme.fontSize))
+                    _ = attributedString.append(string: L.chat.servicePaymentSent1NoTitle(MessageTextHooks.shared.formatAmount(totalAmount, currency), peer.displayTitle), color: grayTextColor, font: NSFont.normal(theme.fontSize))
                 }
                 attributedString.detectBoldColorInString(with: .medium(theme.fontSize))
             }
@@ -170,7 +170,7 @@ extension ChatServiceContent {
             if let peer = message.author {
                 let transaction = StarsContext.State.Transaction(flags: [.isRefund], id: transactionId, count: .init(amount: .init(value: totalAmount, nanos: 0), currency: .stars), date: message.timestamp, peer: .peer(.init(peer)), title: nil, description: nil, photo: nil, transactionDate: nil, transactionUrl: nil, paidMessageId: nil, giveawayMessageId: nil, media: [], subscriptionPeriod: nil, starGift: nil, floodskipNumber: nil, starrefCommissionPermille: nil, starrefPeerId: nil, starrefAmount: nil, paidMessageCount: nil, premiumGiftMonths: nil, adsProceedsFromDate: nil, adsProceedsToDate: nil)
                 let link = LinkHooks.shared.callbackLink("", { _ in
-                    if let modal = Star_TransactionScreen(context: context, fromPeerId: context.peerId, peer: .init(peer), transaction: transaction) {
+                    if let modal = AppActions.perform(.featureMakeStarTransactionModal, context, (context.peerId, .init(peer), transaction)) ?? nil {
                         showModal(with: modal, for: context.window)
                     }
                 })
@@ -205,17 +205,10 @@ extension ChatServiceContent {
             let text: String
             
             
-            let toPeer: Peer?
-            if authorId != context.peerId {
-                toPeer = context.myPeer
-            } else {
-                toPeer = message.peers[message.id.peerId]
-            }
-            
             if authorId == context.peerId {
-                text = L.notification.paidMessageRefundYou(starsString, toPeer?.compactDisplayTitle ?? authorName)
+                text = L.notification.paidMessageRefundYou(starsString, message.peers[message.id.peerId]?.compactDisplayTitle ?? authorName)
             } else {
-                text = L.notification.paidMessageRefund(toPeer?.compactDisplayTitle ?? authorName, starsString)
+                text = L.notification.paidMessageRefund(authorName, starsString)
             }
             
             appendLinkingAuthor(text, color: grayTextColor, font: NSFont.normal(theme.fontSize))

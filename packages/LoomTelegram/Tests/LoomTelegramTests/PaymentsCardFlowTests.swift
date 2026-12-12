@@ -23,9 +23,12 @@ final class PaymentsCardFlowTests: XCTestCase {
         .record(["id": .string("CA"), "title": .string("Canada")]),
         .record(["id": .string("US"), "title": .string("USA")]),
     ])
-    private let token: Value = .record(["title": .string("Visa*4242"), "data": .string("fixture-token")])
+    private let token: Value = .record([
+        "details": .record(["brand": .string("Visa"), "last4": .string("4242")]),
+        "data": .string("fixture-token"),
+    ])
 
-    private func form(month: Int = 5, year: Int = 30) -> Value {
+    private func form(month: Int = 5, year: Int = 2030) -> Value {
         .record(["countries": countries, "month": .int(month), "year": .int(year)])
     }
 
@@ -191,7 +194,7 @@ final class PaymentsCardFlowTests: XCTestCase {
         ])
     }
 
-    func testBrandFollowsStripeBinRangesAndUnknownBrandsAreInvalid() throws {
+    func testBrandFollowsStripeBinRangesAndUnknownBrandsAreCheckedByLuhn() throws {
         let calls = Calls()
         let runtime = try runtime(calls, state: ["expiry": .string("05/30"), "cvc": .string("123")])
         try type("3", into: "number", in: runtime)
@@ -202,12 +205,19 @@ final class PaymentsCardFlowTests: XCTestCase {
         XCTAssertNotNil(element(in: runtime) { $0.style.image == "icon.paymentCard.mastercard" })
         try type("6", into: "number", in: runtime)
         XCTAssertNotNil(element(in: runtime) { $0.style.image == "icon.paymentCard.unknown" })
-        try type("1234567890123452", into: "number", in: runtime)
-        XCTAssertEqual(runtime.value(of: "number"), .string("1234 5678 9012 3452"))
+        try type("1234567890123456", into: "number", in: runtime)
+        XCTAssertEqual(runtime.value(of: "number"), .string("1234 5678 9012 3456"))
         XCTAssertNotNil(element(in: runtime) { $0.style.text == "Your_cards_number_is_invalid" })
         send("primary", to: runtime)
         XCTAssertEqual(runtime.value(of: "pending"), .bool(false))
         XCTAssertEqual(calls.values, [Call("paymentCard.formData"), Call("ui.shake", [.string("number")])])
+        try type("2200000000000004", into: "number", in: runtime)
+        XCTAssertNotNil(element(in: runtime) { $0.style.image == "icon.paymentCard.unknown" })
+        XCTAssertNil(element(in: runtime) { $0.style.text == "Your_cards_number_is_invalid" })
+        XCTAssertNil(element(in: runtime) { $0.style.text == "Your_cards_security_code_is_invalid" })
+        try type("1234", into: "cvc", in: runtime)
+        XCTAssertEqual(runtime.value(of: "cvc"), .string("1234"))
+        XCTAssertNil(element(in: runtime) { $0.style.text == "Your_cards_security_code_is_invalid" })
     }
 
     func testPostalCodeFollowsTheSelectedCountry() throws {

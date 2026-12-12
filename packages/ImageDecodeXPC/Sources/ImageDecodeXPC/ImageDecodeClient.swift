@@ -226,10 +226,6 @@ public final class ImageDecodeClient {
             hasher.combine(count)
             hasher.combine(digest)
         }
-
-        static func ==(lhs: IdentityKey, rhs: IdentityKey) -> Bool {
-            return lhs.address == rhs.address && lhs.count == rhs.count && lhs.digest == rhs.digest && lhs.options.isEqual(rhs.options)
-        }
     }
 
     private struct CachedResult {

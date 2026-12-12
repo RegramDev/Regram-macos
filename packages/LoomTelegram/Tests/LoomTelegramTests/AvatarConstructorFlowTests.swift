@@ -40,11 +40,13 @@ final class AvatarConstructorFlowTests: XCTestCase {
             let libraries = LoomTelegramLibraries.registry()
             document = try Document(data: LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app).encoded())
             runtime = LoomRuntime(document: document, lazy: false, libraries: libraries, trust: .app)
-            libraries.implementSource("avatarConstructor.state") { [weak self] _, _, update in
+            libraries.implementSource("avatarConstructor.state") { [weak self] args, _, update in
+                XCTAssertEqual(args, ["🤖"])
                 self?.update = update
                 self?.calls.append("state")
                 return { [weak self] in self?.calls.append("cancel") }
             }
+            libraries.implementAction("avatarConstructor.retainForegrounds") { _, _ in }
             libraries.implementAction("avatarConstructor.set") { [weak self] args, _ in
                 let numbers = args[3...].map { value -> String in
                     let number = value.asDouble ?? .nan
@@ -62,21 +64,25 @@ final class AvatarConstructorFlowTests: XCTestCase {
         }
 
         static func premiumEvent(_ file: String) -> Value {
-            let preview: Value = .record(["sticker": .string("premiumSticker:1"), "effect": .string("premiumEffect:1"), "stickerWidth": .double(150), "stickerHeight": .double(150), "effectWidth": .double(225), "effectHeight": .double(225), "dark": .bool(false)])
+            let preview: Value = .record([
+                "sticker": "premiumSticker:1", "effect": "premiumEffect:1", "width": .double(540), "dark": false,
+                "stickerDimensions": ["width": .double(512), "height": .double(256)],
+                "effectDimensions": ["width": .double(100), "height": .double(300)],
+            ])
             return .record(["event": .string("premium"), "file": .string(file), "preview": preview])
         }
 
-        static let swatches = [["#FF845E", "#D45246"], ["#FEBB5B", "#F68136"], ["#B694F9", "#6C61DF"], ["#9AD164", "#46BA43"], ["#5BCBE3", "#359AD4"], ["#5EDBF2", "#3D72ED"], ["#FF8AAC", "#D95574"]]
+        static let swatches = [[0xff845e, 0xd45246], [0xfebb5b, 0xf68136], [0xb694f9, 0x6c61df], [0x9ad164, 0x46ba43], [0x5bcbe3, 0x359ad4], [0x5edbf2, 0x3d72ed], [0xff8aac, 0xd95574]]
 
         func publish(letters: String = "AB", emoji: String? = "e:robot", sticker: String? = "s:saved", ready: Bool = true) {
-            let gradients: [Value] = Flow.swatches.enumerated().map { .record(["id": .string("g\($0.offset)"), "colors": .list($0.element.map { .string($0) })]) }
+            let gradients: [Value] = Flow.swatches.enumerated().map { .record(["id": .string("g\($0.offset)"), "colors": .list($0.element.map(Value.int))]) }
             update?(.record([
-                "ready": .bool(ready),
-                "letters": .string(letters),
-                "emoji": emoji.map { .string($0) } ?? .null,
-                "sticker": sticker.map { .string($0) } ?? .null,
+                "ready": .bool(ready), "publication": 1,
+                "names": .list(letters.map { .string(String($0)) }),
+                "emojis": .record(emoji.map { ["matching": .string($0), "first": .string($0)] } ?? [:]),
+                "stickers": .record(sticker.map { ["saved": .string($0)] } ?? [:]),
                 "gradients": .list(gradients),
-                "patterns": .list([.record(["id": .string("p1-d"), "image": .string("avatarPattern:p1-d")]), .record(["id": .string("p1-n"), "image": .string("avatarPattern:p1-n")])]),
+                "patterns": .list([.record(["key": "p1", "colorCount": 1])]),
             ]))
             _ = runtime.flush()
         }
@@ -219,7 +225,7 @@ final class AvatarConstructorFlowTests: XCTestCase {
             guard case let .record(gradient)? = fills.first?.style.gradient, case let .list(stops)? = gradient["colors"] else {
                 return XCTFail("swatch g\(index) has no gradient")
             }
-            XCTAssertEqual(stops.map { $0.text.uppercased() }, colors)
+            XCTAssertEqual(stops.map { $0.text.uppercased() }, colors.map { String(format: "#%06X", $0) })
             guard case let .list(start)? = gradient["start"], case let .list(end)? = gradient["end"] else {
                 return XCTFail("swatch g\(index) has no gradient direction")
             }
@@ -425,6 +431,9 @@ final class AvatarConstructorFlowTests: XCTestCase {
         XCTAssertFalse(material.style.swallowsScroll)
         XCTAssertNotNil(material.style.onTap)
         XCTAssertTrue(flow.runtime.hasSwallowsScroll)
+        LayoutEngine(measurer: FixedMeasurer()).layout(flow.runtime.root, in: CGSize(width: 540, height: 540))
+        XCTAssertEqual(flow.absoluteFrame("premiumSticker")?.size, CGSize(width: 200, height: 100))
+        XCTAssertEqual(flow.absoluteFrame("premiumEffect")?.size, CGSize(width: 50, height: 150))
     }
 
     func testCloseButtonDismissesWithoutSetting() throws {
@@ -443,10 +452,9 @@ final class AvatarConstructorFlowTests: XCTestCase {
         flow.publish(letters: "CD", sticker: "s:other")
         XCTAssertEqual(flow.runtime.value(of: "monogram"), .string("Z"))
         XCTAssertEqual(try flow.preview()["file"], .string("s:picked"))
-        guard case let .record(data)? = flow.runtime.value(of: "data"), case let .list(patterns)? = data["patterns"] else {
-            return XCTFail("Missing data")
-        }
-        XCTAssertEqual(patterns.count, 2)
+        flow.handle("select", ["options", 1])
+        XCTAssertNotNil(flow.element("pattern.p1-d"))
+        XCTAssertNotNil(flow.element("pattern.p1-n"))
     }
 
     func testLegacyFrames() throws {

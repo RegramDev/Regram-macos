@@ -1,15 +1,12 @@
-import FoundationUtils
 import InAppSettings
 import Localization
 import LoomCore
 import LoomTelegram
-import Postbox
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
 import TelegramTheme
 import TelegramUtils
-import Translate
 import RegramServices
 
 enum LanguageLoomLibrary {
@@ -19,13 +16,11 @@ enum LanguageLoomLibrary {
         let download = LanguagePackDownload()
 
         libraries.implementSource("language.list") { _, _, update in
-            let list = context.account.postbox.preferencesView(keys: [PreferencesKeys.localizationListState]) |> map { view in
-                view.values[PreferencesKeys.localizationListState]?.get(LocalizationListState.self) ?? .defaultSettings
-            }
-            let peer = getPeerView(peerId: context.peerId, postbox: context.account.postbox)
+            let list = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.LocalizationList())
+            let peer = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.peerId))
             let signal = combineLatest(list, baseAppSettings(accountManager: accountManager), appearanceSignal, peer, download.code.get())
             let disposable = (signal |> deliverOnMainQueue).start(next: { list, settings, appearance, peer, loading in
-                update(record(list: list, settings: settings, language: appearance.language, isPremium: peer?.isPremium ?? context.isPremium, loading: loading))
+                update(record(list: list, settings: settings, language: appearance.language, isPremium: peer?._asPeer().isPremium ?? context.isPremium, loading: loading))
             })
             return { disposable.dispose() }
         }
@@ -56,42 +51,31 @@ enum LanguageLoomLibrary {
     }
 
     static func record(list: LocalizationListState, settings: BaseApplicationSettings, language: TelegramLocalization, isPremium: Bool, loading: String) -> Value {
-        let interfaceLanguage = RegramChatLanguagePolicy.interfaceCode(primary: language.primaryLanguage.languageCode, base: language.baseLanguageCode)
-        let ignoredLanguages = Set(settings.doNotTranslate.map(RegramChatLanguagePolicy.targetCode))
-        var ignored = ignoredLanguages.compactMap { Translate.find($0) }.sorted { $0.language < $1.language }
-        if ignored.isEmpty, let base = Translate.find(interfaceLanguage) {
-            ignored.append(base)
-        }
-        let ignoredNames = Set(ignored.map(\.language))
-        let ignoreTitle = ignored.map { _NSLocalizedString($0.localizationKey) }.joined(separator: ", ")
-        let alphabetical = Translate.codes.sorted { $0.language < $1.language }
-        var codes = alphabetical.filter { ignoredNames.contains($0.language) } + alphabetical.filter { !ignoredNames.contains($0.language) }
-        if let index = codes.firstIndex(where: { $0.code.contains(interfaceLanguage) }) {
-            codes.move(at: index, to: 0)
-        }
-        let menu: [Value] = codes.compactMap { code in
-            guard let id = code.code.first else { return nil }
-            return .record(["id": .string(id), "title": .string(code.language), "checked": .bool(ignoredNames.contains(code.language))])
+        func packs(_ list: [LocalizationInfo]) -> Value {
+            .list(list.map { pack in
+                .record(["code": .string(pack.languageCode), "title": .string(pack.title), "localized": .string(pack.localizedTitle)])
+            })
         }
 
-        func packs(_ list: [LocalizationInfo], excluding: Set<String> = []) -> [Value] {
-            var seen = excluding
-            return list.compactMap { pack in
-                guard seen.insert(pack.languageCode).inserted else { return nil }
-                return .record(["code": .string(pack.languageCode), "title": .string(pack.title), "localized": .string(pack.localizedTitle)])
-            }
-        }
-        let official = list.availableOfficialLocalizations
+        let interfaceLanguage = RegramChatLanguagePolicy.interfaceCode(primary: language.primaryLanguage.languageCode, base: language.baseLanguageCode)
+        let ignoredLanguages = Array(Set(settings.doNotTranslate.map(RegramChatLanguagePolicy.targetCode))).sorted()
+
         return .record([
-            "ready": .bool(!list.availableSavedLocalizations.isEmpty || !official.isEmpty),
             "current": .string(language.primaryLanguage.languageCode),
+            "baseLanguage": .string(interfaceLanguage),
             "loading": .string(loading),
-            "saved": .list(packs(list.availableSavedLocalizations, excluding: Set(official.map(\.languageCode)))),
-            "official": .list(packs(official)),
+            "saved": packs(list.availableSavedLocalizations),
+            "official": packs(list.availableOfficialLocalizations),
             "translateChats": .bool(settings.translateChats),
             "premium": .bool(isPremium),
-            "ignoreTitle": .string(ignoreTitle),
-            "codes": .list(menu)
+            "ignoredCodes": .list(ignoredLanguages.map(Value.string)),
+            "translationLanguages": .list(SettingsHooks.shared.translateLanguages().map { language in
+                .record([
+                    "language": .string(language.language),
+                    "codes": .list(language.code.map(Value.string)),
+                    "localizationKey": .string(language.localizationKey),
+                ])
+            }),
         ])
     }
 }

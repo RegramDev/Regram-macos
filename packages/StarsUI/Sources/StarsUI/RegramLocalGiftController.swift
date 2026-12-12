@@ -1,7 +1,7 @@
 import Cocoa
 import TGUIKit
 import InputDataUI
-import AlertsUI
+import ModalAlerts
 import TelegramCore
 import TelegramContext
 import TelegramTheme

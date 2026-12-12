@@ -10,3 +10,6 @@ TELEGRAM_APP_ICON = AppIcon
 REGRAM_API_ID = 0
 REGRAM_API_HASH =
 #include? "ApiCredentials.local.xcconfig"
+
+LOOM_PLUGIN_REPOSITORY_URL = https:$(SIMPLE_SLASH)/raw.githubusercontent.com/TelegramMessenger/Loom-plugins/main/
+LOOM_PLUGIN_PUBLISHER_KEY = w/Uof7JAicVr7HYPt5SC9YUfP7B6G3eZ/PAs3xI9t8o=

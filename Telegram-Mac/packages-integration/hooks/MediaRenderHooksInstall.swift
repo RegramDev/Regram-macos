@@ -1,5 +1,7 @@
 import Cocoa
 import AlertsUI
+import AudioPlayerCore
+import LockdownDialogs
 import ArchiveUtils
 import TGUIKit
 import ChatListUI
@@ -8,12 +10,18 @@ import FilePanels
 import Postbox
 import SwiftSignalKit
 import TelegramCore
+import TelegramMedia
 import TelegramMediaResources
 import TelegramMediaUtils
 import TelegramTheme
 import DiceCache
+import DocumentXPC
+import EntertainmentUI
+import QRCodeUtils
 
 extension DownloadedMediaStoreManagerImpl: @retroactive DownloadedMediaStoreManager {}
+
+private var soundEffectPlayers: [String: MediaPlayer] = [:]
 
 private func fetchManagerCategory(_ category: MediaFetchCategory) -> FetchManagerCategory {
     switch category {
@@ -84,5 +92,44 @@ func installMediaRenderHooks() {
     }, fetchStatus: { context, category, messageId, resource in
         guard let fetchManager = accountFetchManager(for: context) else { return .single(.Local) }
         return fetchManager.fetchStatus(category: fetchManagerCategory(category), location: .chat(messageId.peerId), locationKey: .messageId(messageId), resource: resource)
+    }, presentStickerPreview: { source, window, context, initial, tracksPress in
+        StickerPreviewLoomLibrary.present(source, window: window, context: context, initial: initial, tracksPress: tracksPress)
+    }, wallpaperSVGImage: { data, size, pattern, scale, completion in
+        let preview = pattern.flatMap { DocumentImagePreview(image: $0.0, size: $0.1) }
+        let request = DocumentClient.fast.wallpaperSVG(data: data, size: size, pattern: preview, scale: scale) { value in
+            completion(value?.image?.makeImage())
+        }
+        return ActionDisposable { request.cancel() }
+    }, wallpaperSVGMetadata: { data, size, completion in
+        let request = DocumentClient.fast.wallpaperSVG(data: data, size: size, render: false) { value in
+            completion(value?.metadata?.jsonData())
+        }
+        return ActionDisposable { request.cancel() }
+    }, requiresPDFService: { data, isLocal in
+        return DocumentReceivedMedia.requiresPDFService(data, isLocal: isLocal)
+    }, renderReceivedPDFPreview: { data, completion in
+        let request = DocumentClient.shared.renderReceivedPDFPreview(data: data) { page in
+            completion(page.map { NSImage(cgImage: $0.image, size: $0.imageSize) })
+        }
+        return ActionDisposable { request.cancel() }
     }))
+    SoundEffectPlay.installPlayer { postbox, resource, volume in
+        let player = MediaPlayer(postbox: postbox, userLocation: .other, userContentType: .other, reference: MediaResourceReference.standalone(resource: resource), streamable: false, video: false, preferSoftwareDecoding: false, enableSound: true, volume: volume, fetchAutomatically: true)
+        soundEffectPlayers[resource.id.stringRepresentation] = player
+        player.play()
+        player.actionAtEnd = .action({
+            DispatchQueue.main.async {
+                soundEffectPlayers.removeValue(forKey: resource.id.stringRepresentation)
+            }
+        })
+    }
+    QRCodeHooks.install(QRCodeHooks(addCorners: { context, arguments, scale in
+        addCorners(context, arguments: arguments, scale: scale)
+    }))
+    makeLottieSoundPlayer = { file, postbox in
+        let player = MediaPlayer(postbox: postbox, userLocation: .other, userContentType: .other, reference: MediaResourceReference.standalone(resource: file.resource), streamable: false, video: false, preferSoftwareDecoding: false, enableSound: true, baseRate: 1.0, fetchAutomatically: true)
+        return {
+            player.play()
+        }
+    }
 }

@@ -107,16 +107,15 @@ fi
 # ---------------------------------------------------------------------------
 # 5. Git submodules
 #    The framework projects build from submodule sources (tg_owt, telegram-ios
-#    third-party: td/dav1d/mozjpeg/ffmpeg, etc.). Requires SSH access to
-#    github.com/gitlab.com, or HTTPS rewrites configured for those hosts.
+#    third-party: td/dav1d/mozjpeg/ffmpeg, etc.).
 # ---------------------------------------------------------------------------
 log "Initialising native app submodules (recursive)"
-if ! git -C "$REPO_DIR" submodule update --init --recursive -- submodules/libtgvoip submodules/Sparkle submodules/telegram-ios submodules/tgcalls submodules/tg_owt submodules/libprisma submodules/regex submodules/tlottie; then
-  warn "Submodule init failed. If you have no SSH keys for github/gitlab, enable HTTPS rewrites:"
-  warn '    git config --global url."https://github.com/".insteadOf "git@github.com:"'
-  warn '    git config --global url."https://gitlab.com/".insteadOf "git@gitlab.com:"'
-  warn "then re-run this script."
+if ! git -C "$REPO_DIR" submodule update --init --recursive -- submodules/libtgvoip submodules/Sparkle submodules/telegram-ios submodules/tgcalls submodules/tg_owt submodules/libprisma submodules/regex submodules/tlottie submodules/nova submodules/tinyasr packages/Loom; then
+  warn "Submodule init failed. If this checkout still uses the old GitHub SSH URLs, run:"
+  warn '    git submodule sync'
+  warn "Check GitHub HTTPS access before rerunning this script."
 else
+  sh "$REPO_DIR/scripts/prepare-telegram-ios.sh"
   bash "$REPO_DIR/scripts/prepare-regram-core.sh"
 fi
 

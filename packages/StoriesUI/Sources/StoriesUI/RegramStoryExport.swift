@@ -3,7 +3,7 @@ import Postbox
 import TelegramCore
 import TelegramContext
 import SwiftSignalKit
-import AlertsUI
+import ModalAlerts
 import Localization
 import RegramCore
 import TGUIKit

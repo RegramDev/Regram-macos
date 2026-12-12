@@ -1,7 +1,8 @@
-import AlertsUI
+import BasicAlerts
 import AppAnalytics
 import Cocoa
 import InlineStickerLayer
+import PeerAvatarHooks
 import InputDataUI
 import Localization
 import LoomCore
@@ -9,20 +10,18 @@ import LoomTelegram
 import LoomUI
 import PhoneNumberUtils
 import Postbox
-import ShortPeerRow
 import SwiftSignalKit
 import TelegramContext
-import DiceCache
 import TelegramCore
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
 
 enum LoginWidgetConfirmationLoomLibrary {
-    static func make(context: any AccountContextProtocol, sharedContext: any SharedAccountContextProtocol, data: LoginWidgetData, reportsResult: Bool) -> (state: [String: Value], libraries: LoomLibraries, images: LoomPeerAvatars, layers: LoomHostedLayerFactory) {
+    static func make(context: any AccountContextProtocol, sharedContext: any SharedAccountContextProtocol, data: LoginWidgetData, reportsResult: Bool) -> (state: [String: Value], libraries: LoomLibraries, images: any FeaturePeerAvatarSource, layers: LoomHostedLayerFactory) {
         let libraries = LoomLibraries([LoomTelegramLibraries.loginWidget, LoomTelegramLibraries.auth])
         let accountAvatars = LoginWidgetAccountAvatars()
-        let images = LoomPeerAvatars(account: context.account, fallback: accountAvatars) { _ in
+        let images = FeaturePeerAvatars.make(account: context.account, fallback: accountAvatars) { _ in
             .avatar(24)
         }
         let originalAccount = String(context.account.id.int64)
@@ -33,6 +32,7 @@ enum LoginWidgetConfirmationLoomLibrary {
             url = nil
         }
         let initialPrompt = prompt(domain: data.domain, bot: data.bot._asPeer(), client: data.clientData, flags: data.flags, codes: data.matchCodes, images: images)
+        let permissionBotMarker = UUID().uuidString
         var accounts: [AccountWithInfo] = []
         var emojiFiles: [String: TelegramMediaFile] = [:]
 
@@ -65,7 +65,7 @@ enum LoginWidgetConfirmationLoomLibrary {
                 emojiFiles.removeAll()
                 return {}
             }
-            let disposable = (context.diceCache.animatedEmojies(for: codes) |> deliverOnMainQueue).start(next: { stickers in
+            let disposable = ((AppActions.perform(.authAnimatedEmojies, context, codes) ?? .single([:])) |> deliverOnMainQueue).start(next: { stickers in
                 let marker = NSAttributedString.initialize(string: clown)
                 let layout = TextSystem.shapeAttributedText(marker, maxWidth: .greatestFiniteMagnitude, alignment: .center, lineLimit: 1)
                 let rect = layout?.embeddedRect(for: NSRange(location: 0, length: marker.length))
@@ -137,7 +137,7 @@ enum LoginWidgetConfirmationLoomLibrary {
 
         libraries.implement("loginWidget.permissionSpans") { args in
             let values = MarkdownTemplateValues()
-            let info = L.loginWidget.permissionApplyTo(values.insert(args[0].text))
+            let info = args[1].text.replacingOccurrences(of: permissionBotMarker, with: values.insert(args[0].text))
             let weight = NSFont.bold(11.5)
             let attributed = values.render(info, attributes: MarkdownAttributes(
                 body: MarkdownAttributeSet(font: .normal(11.5), textColor: theme.colors.listGrayText),
@@ -225,6 +225,7 @@ enum LoginWidgetConfirmationLoomLibrary {
 
         return ([
             "prompt": initialPrompt,
+            "permissionBotMarker": .string(permissionBotMarker),
             "accountId": .string(originalAccount),
             "urlAuth": .bool(url != nil),
             "reportsResult": .bool(reportsResult),
@@ -248,12 +249,12 @@ enum LoginWidgetConfirmationLoomLibrary {
         }
     }
 
-    private static func prompt(domain: String, bot: Peer, client: MessageActionUrlAuthResult.ClientData?, flags: MessageActionUrlAuthResult.Flags, codes: [String]?, images: LoomPeerAvatars) -> Value {
+    private static func prompt(domain: String, bot: Peer, client: MessageActionUrlAuthResult.ClientData?, flags: MessageActionUrlAuthResult.Flags, codes: [String]?, images: any FeaturePeerAvatarSource) -> Value {
         images.update([bot])
         return .record([
             "domain": .string(domain),
             "bot": .string(bot.displayTitle),
-            "avatar": .string(LoomPeerAvatars.name(bot.id)),
+            "avatar": .string(FeaturePeerAvatars.name(bot.id)),
             "client": client.map {
                 .record([
                     "isApp": .bool($0.isApp), "appName": $0.appName.map(Value.string) ?? .null,
@@ -270,13 +271,13 @@ enum LoginWidgetConfirmationLoomLibrary {
 }
 
 private final class LoginWidgetAccountAvatars: LoomImageSource {
-    private var avatars: [String: (source: LoomPeerAvatars, image: String)] = [:]
+    private var avatars: [String: (source: any FeaturePeerAvatarSource, image: String)] = [:]
 
     func add(_ account: AccountWithInfo) -> String {
         let name = "loginWidgetAccount:\(account.account.id.int64)"
-        let source = LoomPeerAvatars(account: account.account, fallback: nil) { _ in .avatar(14) }
+        let source = FeaturePeerAvatars.make(account: account.account, fallback: nil) { _ in .avatar(14) }
         source.update([account.peer])
-        avatars[name] = (source, LoomPeerAvatars.name(account.peer.id))
+        avatars[name] = (source, FeaturePeerAvatars.name(account.peer.id))
         return name
     }
 

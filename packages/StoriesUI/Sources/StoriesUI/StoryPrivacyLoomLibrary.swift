@@ -1,9 +1,8 @@
-import AlertsUI
+import ModalAlerts
 import Cocoa
-import ChatUI
-import EntertainmentUI
 import AvatarUI
-import HiddenChats
+import HiddenChatHooks
+import FeatureNavigation
 import InputDataUI
 import InputTextView
 import InputView
@@ -12,12 +11,14 @@ import LoomCore
 import LoomTelegram
 import LoomUI
 import Postbox
-import SelectPeersUI
 import ShortPeerRow
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramMediaUtils
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
+import MediaSenderTypes
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
@@ -30,7 +31,7 @@ func storyAgentCaption(context: any AccountContextProtocol, target: Stories.Pend
     default:
         peerId = context.peerId
     }
-    guard textState.messageTextEntities().isEmpty, !textState.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let rewrite = ChatAgentHooks.shared.transform?(peerId, .story, textState.inputText) else {
+    guard textState.messageTextEntities().isEmpty, !textState.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let rewrite = StoriesHooks.shared.transformStoryCaption(peerId, textState.inputText) else {
         upload(textState.inputText)
         return
     }
@@ -59,7 +60,7 @@ enum StoryPrivacyLoomLibrary {
             "period": .int(periodHours),
             "caption": .string(caption?.inputText ?? text ?? ""),
             "entities": LoomRichText.records(caption?.attributes ?? []),
-            "otherCaptions": .list(session.otherCaptions.map(Value.string)),
+            "batchCaptions": .list(session.batchCaptions.map { $0.map(Value.string) ?? .null }),
             "previewAuthor": preview.map { .record(peerRecord($0.peer)) } ?? .null,
             "previewImage": .string(preview?.item == nil ? "" : LoomMediaImages.name("storyPrivacy")),
             "repostIcon": .string(session.repostIcon),
@@ -130,8 +131,7 @@ enum StoryPrivacyLoomLibrary {
             }))
         }
         libraries.implementAction("storyPrivacy.pick") { args, call in
-            let behavior = SelectContactsBehavior(settings: [.contacts, .remote, .excludeBots], customTheme: { .initialize(presentation) })
-            let pick = selectModalPeers(window: session.window(call), context: context, title: args[1].text, behavior: behavior, selectedPeerIds: Set(peerIds(args[2])))
+            let pick = StoriesHooks.shared.selectStoryPrivacyPeers(session.window(call), context, args[1].text, presentation, Set(peerIds(args[2])))
             session.run(pick |> map { [idList($0)] }, call: call, event: args[0].text, fallback: [.null])
         }
         libraries.implementAction("storyPrivacy.loadBlocked") { args, call in
@@ -213,7 +213,7 @@ enum StoryPrivacyLoomLibrary {
                 "friends": idList(privacy.privacyFriends.additionallyIncludePeers),
                 "selected": idList(privacy.privacyNobody.additionallyIncludePeers),
             ]),
-            "screenshots": .bool(!privacy.isForwardingDisabled),
+            "forwardingDisabled": .bool(privacy.isForwardingDisabled),
             "pin": .bool(privacy.pin),
         ])
     }
@@ -265,8 +265,7 @@ enum StoryPrivacyLoomLibrary {
         let boost = MetaDisposable()
         private let request = MetaDisposable()
         private var senders: [SendAsPeer] = []
-        private var emojiController: ViewController?
-        private let emojiPanel = EmojiesPanel()
+        private var emojiPopover: (any StoryEmojiPopoverHost)?
         private var emojiAnchor: Control?
         private var cancelled = false
 
@@ -292,9 +291,9 @@ enum StoryPrivacyLoomLibrary {
             }
         }
 
-        var otherCaptions: [String] {
+        var batchCaptions: [String?] {
             guard case let .create(submission) = reason else { return [] }
-            return submission.captions.dropFirst().map { $0 ?? "" }
+            return submission.captions
         }
 
         func window(_ call: LoomCall) -> Window {
@@ -340,26 +339,17 @@ enum StoryPrivacyLoomLibrary {
             boost.dispose()
             emojiAnchor?.removeFromSuperview()
             emojiAnchor = nil
-            emojiController = nil
+            emojiPopover = nil
         }
 
         func saved(_ saved: StoryPosterResultPrivacy?) -> Value {
-            var privacy = saved ?? .init(sendAsPeerId: context.peerId, privacyEveryone: .init(base: .everyone, additionallyIncludePeers: []),
-                                         privacyContacts: .init(base: .contacts, additionallyIncludePeers: []), privacyFriends: .init(base: .closeFriends, additionallyIncludePeers: []),
-                                         privacyNobody: .init(base: .nobody, additionallyIncludePeers: []), selectedPrivacy: .everyone, isForwardingDisabled: false, pin: true)
-            if case let .settings(story) = reason {
-                privacy.sendAsPeerId = nil
-                if let rule = story.storyItem.privacy {
-                    privacy.selectedPrivacy = rule.base
-                    switch rule.base {
-                    case .everyone: privacy.privacyEveryone = rule
-                    case .contacts: privacy.privacyContacts = rule
-                    case .closeFriends: privacy.privacyFriends = rule
-                    case .nobody: privacy.privacyNobody = rule
-                    }
-                }
+            let rule: Value
+            if case let .settings(story) = reason, let privacy = story.storyItem.privacy {
+                rule = .record(["base": .string(key(privacy.base)), "peers": idList(privacy.additionallyIncludePeers)])
+            } else {
+                rule = .null
             }
-            return encodePrivacy(privacy)
+            return .record(["preferences": saved.map(encodePrivacy) ?? .null, "storyAudience": rule])
         }
 
         func watchAccount(avatars: LoomPeerAvatars, update: @escaping (Value) -> Void) -> () -> Void {
@@ -373,21 +363,21 @@ enum StoryPrivacyLoomLibrary {
             }
             let closeFriends = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Contacts.CloseFriends())
             let limits = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: context.isPremium))
-            let visibility = HiddenChatsContext.context(for: account).visibility
+            let visibility = FeatureHiddenChatsHooks.context(for: account).visibility
             let disposable = (combineLatest(ownPeer, .single([]) |> then(channels), blocked.state, closeFriends, visibility, limits) |> deliverOnMainQueue).start(next: { [weak self] ownPeer, channels, blocked, friends, visibility, limits in
                 guard let self else { return }
                 let own = ownPeer.map { [SendAsPeer(peer: $0, subscribers: nil, isPremiumRequired: false)] } ?? []
                 self.senders = own + channels.filter { visibility.isVisible($0.peer.id) && $0.peer.id != ownPeer?.id }
                 avatars.update(self.senders.map { $0.peer._asPeer() })
-                let visibleFriends = friends.filter { visibility.allowsActivity(from: $0.id) }
                 let hidden = visibility.hiddenPeerIds.subtracting(visibility.privatePeerIds ?? [])
                 update(.record([
                     "self": .string(peerKey(self.context.peerId)),
                     "senders": .list(self.senders.map { .record(peerRecord($0.peer)) }),
-                    "friends": idList(friends.map(\.id)),
-                    "friendNames": .list(visibleFriends.map { .string($0._asPeer().compactDisplayTitle) }),
+                    "friends": .list(friends.map { peer in
+                        .record(["id": .string(peerKey(peer.id)), "name": visibility.allowsActivity(from: peer.id) ? .string(peer._asPeer().compactDisplayTitle) : .null])
+                    }),
                     "hidden": .record(hidden.reduce(into: [:]) { $0[peerKey($1)] = .bool(true) }),
-                    "blockedCount": .int(blocked.peers.filter { visibility.allowsActivity(from: $0.peerId) }.count),
+                    "blocked": idList(blocked.peers.map(\.peerId)),
                     "captionLimit": .int(Int(limits.maxStoryCaptionLength)),
                 ]))
             })
@@ -510,7 +500,7 @@ enum StoryPrivacyLoomLibrary {
                                 let uploadInfo = media.count > 1 ? StoryUploadInfo(groupingId: groupId, index: Int32(index), total: Int32(media.count)) : nil
                                 let text = index == 0 ? caption.inputText : (media[index].caption ?? "")
                                 let existingEntities = index == 0 ? caption.messageTextEntities() : []
-                                let mentions = generateTextEntities(text, enabledTypes: [.mention]).filter { mention in
+                                let mentions = StoriesHooks.shared.generateMentionEntities(text).filter { mention in
                                     StoryCaptionMention.isWholeUsername(in: text, range: mention.range)
                                         && !existingEntities.contains { $0.range.overlaps(mention.range) }
                                 }
@@ -582,9 +572,8 @@ enum StoryPrivacyLoomLibrary {
                 emojiAnchor = anchor
             }
             anchor.frame = view.rect(of: element)
-            guard let emoji = emojiController ?? EmojiesController(context, panel: emojiPanel, presentation: presentation, glassSurface: true) else { return }
-            emojiController = emoji
-            let interaction = EntertainmentInteractions(.emoji, peerId: context.peerId)
+            guard let popover = emojiPopover ?? StoriesHooks.shared.makeStoryEmojiPopover(context, presentation) else { return }
+            emojiPopover = popover
             let insert: (NSAttributedString) -> Void = { [weak view] text in
                 var parent = (view?.firstTextInputResponder() as? NSView)?.superview
                 while let candidate = parent {
@@ -595,13 +584,7 @@ enum StoryPrivacyLoomLibrary {
                     parent = candidate.superview
                 }
             }
-            interaction.sendEmoji = { text, _ in insert(.init(string: text)) }
-            interaction.sendAnimatedEmoji = { sticker, _, _, _, _ in
-                let file = sticker.file._parse()
-                insert(.makeAnimated(file, text: (file.customEmojiText ?? file.stickerText ?? clown).fixed))
-            }
-            emojiPanel.update(with: interaction, chatInteraction: ChatInteraction(chatLocation: .peer(context.peerId), context: context))
-            showPopover(for: anchor, with: emoji)
+            popover.show(for: anchor, insert: insert)
         }
     }
 }

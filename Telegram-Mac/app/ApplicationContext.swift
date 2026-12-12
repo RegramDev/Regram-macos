@@ -46,16 +46,12 @@ import WalletUI
 import WebAppUI
 
 func isEmptyChatPane(_ controller: ViewController) -> Bool {
-    return controller is EmptyChatViewController || (controller as? LoomScreenController)?.screenId == "widget.emptychat"
+    return controller is EmptyChatViewController || (controller as? LoomScreenController)?.screenId == "widget.emptychat" || controller is TelegramLoomPluginEmptyChatController
 }
 
 
-/// Opens a community — a container peer, not a conversation — as its chat list in the left controller.
-/// The universal counterpart to navigating into a chat; mirrors the chat-list row behaviour so every
-/// `navigateToChat` caller routes communities correctly.
-func openCommunity(_ communityId: PeerId, context: AccountContext) {
-    guard let controller = CommunityListLoomController(context, communityId: communityId) else { return }
-    context.bindings.mainViewController.chatList.navigationController?.push(controller)
+func navigateToChat(navigation: NavigationViewController?, context: AccountContext, chatLocation:ChatLocation, mode: ChatMode = .history, focusTarget:ChatFocusTarget? = nil, initialAction: ChatInitialAction? = nil, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>? = nil, additional: Bool = false, animated: Bool = true, navigationStyle: ViewControllerStyle? = nil, instantSelection: Bool = false, newsRecommendationVisit: NewsRecommendationVisit? = nil, canPresent: (() -> Bool)? = nil, callback:@escaping(ChatController)->Void = { _ in }) {
+    navigateToChat(navigation: navigation, context: context, chatLocation: chatLocation, mode: mode, focusTarget: focusTarget, initialAction: initialAction, chatLocationContextHolder: chatLocationContextHolder, additional: additional, animated: animated, navigationStyle: navigationStyle, callback: callback, analyticsContext: nil, newsRecommendationVisit: newsRecommendationVisit, instantSelection: instantSelection, canPresent: canPresent)
 }
 
 private final class ChatNavigationRequest {
@@ -86,11 +82,7 @@ private final class ChatNavigationRequest {
 
 private let chatNavigationRequests = NSMapTable<NavigationViewController, ChatNavigationRequest>.weakToStrongObjects()
 
-func navigateToChat(navigation: NavigationViewController?, context: AccountContext, chatLocation:ChatLocation, mode: ChatMode = .history, focusTarget:ChatFocusTarget? = nil, initialAction: ChatInitialAction? = nil, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>? = nil, additional: Bool = false, animated: Bool = true, navigationStyle: ViewControllerStyle? = nil, instantSelection: Bool = false, newsRecommendationVisit: NewsRecommendationVisit? = nil, callback:@escaping(ChatController)->Void = { _ in }) {
-    navigateToChat(navigation: navigation, context: context, chatLocation: chatLocation, mode: mode, focusTarget: focusTarget, initialAction: initialAction, chatLocationContextHolder: chatLocationContextHolder, additional: additional, animated: animated, navigationStyle: navigationStyle, callback: callback, analyticsContext: nil, newsRecommendationVisit: newsRecommendationVisit, instantSelection: instantSelection)
-}
-
-func navigateToChat(navigation: NavigationViewController?, context: AccountContext, chatLocation:ChatLocation, mode: ChatMode = .history, focusTarget:ChatFocusTarget? = nil, initialAction: ChatInitialAction? = nil, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>? = nil, additional: Bool = false, animated: Bool = true, navigationStyle: ViewControllerStyle? = nil, callback:@escaping(ChatController)->Void = { _ in }, analyticsContext inheritedAnalyticsContext: AnalyticsContext?, newsRecommendationVisit: NewsRecommendationVisit? = nil, instantSelection: Bool = false) {
+func navigateToChat(navigation: NavigationViewController?, context: AccountContext, chatLocation:ChatLocation, mode: ChatMode = .history, focusTarget:ChatFocusTarget? = nil, initialAction: ChatInitialAction? = nil, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>? = nil, additional: Bool = false, animated: Bool = true, navigationStyle: ViewControllerStyle? = nil, callback:@escaping(ChatController)->Void = { _ in }, analyticsContext inheritedAnalyticsContext: AnalyticsContext?, newsRecommendationVisit: NewsRecommendationVisit? = nil, instantSelection: Bool = false, canPresent: (() -> Bool)? = nil) {
         
     let context = appDelegate?.supportAccountContextValue?.getExternalContext(peerId: chatLocation.peerId, accountId: context.account.id) ?? context
     
@@ -118,6 +110,7 @@ func navigateToChat(navigation: NavigationViewController?, context: AccountConte
         guard let navigation, request.isCurrent(version), navigation.controller === expectedController else { return }
         let delivery = analyticsContext?.beginPresentation()
         defer { delivery?.end() }
+        guard canPresent?() != false else { return }
         let current = navigation.controller as? ChatController
         
         if current?.chatLocation == location, additional, current?.mode == .history || current?.mode.threadMode != nil {
@@ -136,7 +129,11 @@ func navigateToChat(navigation: NavigationViewController?, context: AccountConte
             }
         }
         controller.newsRecommendationVisit = newsRecommendationVisit
-        navigation.push(controller, animated, style: navigationStyle)
+        if let canPresent, let navigation = navigation as? MajorNavigationController {
+            navigation.push(controller, animated, style: navigationStyle, while: canPresent)
+        } else {
+            navigation.push(controller, animated, style: navigationStyle)
+        }
         callback(controller)
 
     }
@@ -146,7 +143,7 @@ func navigateToChat(navigation: NavigationViewController?, context: AccountConte
     
     guard request.isCurrent(version) else { return }
     let disposable = signal.start(next: { [weak navigation] peer in
-        guard let navigation, request.isCurrent(version), navigation.controller === expectedController else { return }
+        guard let navigation, request.isCurrent(version), navigation.controller === expectedController, canPresent?() != false else { return }
         
         let rollbackSelection: () -> Void = {
             context.bindings.mainViewController.chatList.resyncSelection()
@@ -301,10 +298,6 @@ final class UnauthorizedApplicationContext {
     
     private let updatesDisposable: DisposableSet = DisposableSet()
     private let authSession: AuthSession
-    
-    var rootView: NSView {
-        return rootController.view
-    }
     
     
     init?(window:Window, sharedContext: SharedAccountContext, account: UnauthorizedAccount, otherAccountPhoneNumbers: ((String, AccountRecordId, Bool)?, [(String, AccountRecordId, Bool)])) {
@@ -496,8 +489,10 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
     private let rightController:MajorNavigationController
     private let emptyController: ViewController
     private var hiddenEmptyController: ViewController?
+    private var pluginEmptyController: TelegramLoomPluginEmptyChatController?
+    private var endedPluginEmptyKey: String?
     private var currentEmptyController: ViewController {
-        return self.hiddenEmptyController ?? self.emptyController
+        return self.hiddenEmptyController ?? self.pluginEmptyController ?? self.emptyController
     }
 
     func updateHiddenChatsMode(_ isPrivate: Bool, card: WidgetHiddenSpaceCard?) {
@@ -524,6 +519,7 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
     private var forumSidebarOpen = false
     private var trailingSidebarStack = TrailingSidebarStack()
     private var sidebarResizeScheduled = false
+    private var windowChromeScheduled = false
     private var loomPluginDock: TelegramLoomPluginDockPane?
     private weak var loomPluginDockOwner: ChatController?
 
@@ -613,7 +609,7 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
         self.context = context
         RemoteAnimations.shared.attach(account: context.account)
         EmojiPanelStore.shared.warm()
-        PeerCallChromePrewarm.schedule(dark: theme.colors.isDark, environment: context.loomUI)
+        PeerCallChromePrewarm.prepare()
         #if DEBUG
         RemoteAnimationsUploader.runIfRequested(account: context.account)
         #endif
@@ -1251,7 +1247,7 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
         if state == .single {
             leftController.insets = hasFolders ? NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8) : NSEdgeInsets()
         } else {
-            leftController.insets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 0)
+            leftController.insets = NSEdgeInsets()
         }
 
         let folderAtWindowEdge = hasFolders && !chatListOnRight && !foldersOnRight
@@ -1264,7 +1260,7 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
                                           left: insetOnRight ? inset.right : inset.left,
                                           bottom: inset.bottom,
                                           right: insetOnRight ? inset.left : inset.right)
-            sidebar.genericView.setTopContentInset(folderUnderButtons ? LeftSidebarView.windowButtonsSpacing : 0, animated: animated)
+            sidebar.genericView.setTopContentInset((folderUnderButtons ? LeftSidebarView.windowButtonsSpacing : 0) + LeftSidebarView.contentTop, animated: animated)
         }
 
         let leadingFolderWidth = folderAtWindowEdge ? foldersSidebarWidth(for: state) : 0
@@ -1275,6 +1271,14 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
         let pushedPageInset = state == .minimisize ? 0 : listInset
         if leftController.navigation.navigationBarLeftPosition != pushedPageInset {
             leftController.navigation.navigationBarLeftPosition = pushedPageInset
+            leftController.navigation.enumerateControllers { page, _ in
+                if let forum = page as? ChatListController, forum.mode.isFullForum {
+                    forum.setWindowButtonsInset(pushedPageInset)
+                } else if let community = page as? LoomScreenController, community.screenId == "chatlist.community" {
+                    community.set("windowControlsInset", .double(Double(pushedPageInset)))
+                }
+                return false
+            }
         }
         leftController.chatList.setWindowButtonsInset(pushedPageInset)
         if window is AppWindow {
@@ -1327,7 +1331,7 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
                 }
                 self.updateMinMaxWindowSize(layout: state)
             }))
-            applyWindowChrome(forState: self.view.splitView.layoutState)
+            scheduleWindowChrome()
         }
     }
     
@@ -1378,12 +1382,46 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
         (leftController.view, rightController.view)
     }
 
+    func selectLoomPluginTab(_ item: LoomPluginContribution) -> Bool {
+        leftController.selectPluginTab(item.pluginID + ":" + item.entryID)
+    }
+
     func refreshLoomPluginSurfaces() {
+        updatePluginEmptyChat()
         (context.bindings.rootNavigation().controller as? ChatController)?.refreshPluginSurfaces()
         leftController.chatList.refreshPluginBadges()
         leftController.refreshPluginTabs()
         TelegramLoomPlugins.setChatListOverlay(context, view: leftController.chatList.view)
         updatePluginCurrentScreen()
+    }
+
+    private func updatePluginEmptyChat() {
+        let pane = TelegramLoomPlugins.emptyChatPane(context)
+        if pane?.key != endedPluginEmptyKey {
+            endedPluginEmptyKey = nil
+        }
+        let wanted = pane.flatMap { $0.key == endedPluginEmptyKey ? nil : $0 }
+        guard wanted?.key != pluginEmptyController?.key else { return }
+        let previous = currentEmptyController
+        if let wanted {
+            let controller = TelegramLoomPluginEmptyChatController(context: context, item: wanted.item, key: wanted.key, frame: rightController.view.bounds)
+            controller.onEnded = { [weak self, weak controller] in
+                guard let self, let controller, self.pluginEmptyController === controller else { return }
+                self.endedPluginEmptyKey = controller.key
+                self.updatePluginEmptyChat()
+            }
+            pluginEmptyController = controller
+        } else {
+            pluginEmptyController = nil
+        }
+        let current = currentEmptyController
+        guard current !== previous else { return }
+        if rightController.defaultEmpty === previous {
+            rightController.defaultEmpty = current
+        }
+        if rightController.empty === previous {
+            rightController.empty = current
+        }
     }
 
     private func updatePluginCurrentScreen() {
@@ -1600,7 +1638,7 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
 
         updateMinMaxWindowSize(layout: state)
         context.layout = state
-        applyWindowChrome(forState: state)
+        scheduleWindowChrome()
     }
 
     @available(macOS 10.15, *)
@@ -1844,6 +1882,21 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
         isInFullScreenTransition = true
     }
 
+    private func scheduleWindowChrome() {
+        guard !windowChromeScheduled else { return }
+        windowChromeScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.windowChromeScheduled = false
+            let previous = self.appliedChromeMode
+            self.applyWindowChrome(forState: self.view.splitView.layoutState)
+            guard self.appliedChromeMode != previous, let contentView = self.window.contentView else { return }
+            self.view.needsLayout = true
+            contentView.needsLayout = true
+            contentView.layoutSubtreeIfNeeded()
+        }
+    }
+
     @objc private func handleSidebarWindowResize(_ notification: Notification) {
         guard !sidebarResizeScheduled else { return }
         sidebarResizeScheduled = true
@@ -1862,9 +1915,6 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
             pendingApplyWindowChrome = false
             applyWindowChrome(forState: self.view.splitView.layoutState)
         }
-        if let mode = appliedChromeMode {
-            window.applyCornerRadius(for: mode)
-        }
     }
 
     private func applyWindowChrome(forState state: SplitViewState) {
@@ -1877,23 +1927,8 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
             return
         }
         appliedChromeMode = mode
-        leftController.genericView.compactCorners = (mode == .compact)
         window.applyChrome(mode)
-        window.applyCornerRadius(for: mode)
         window.clampToScreen()
     }
 
-}
-
-extension Window {
-    func applyCornerRadius(for mode: Window.ChromeMode) {
-        if #available(macOS 27.0, *) {
-            let selector = Selector(("_setCornerRadius:"))
-            if self.responds(to: selector) {
-                typealias SetCornerRadius = @convention(c) (AnyObject, Selector, Double) -> Void
-                let radius: Double = mode == .standard && !isFullScreen ? 28 : 0
-                unsafeBitCast(self.method(for: selector), to: SetCornerRadius.self)(self, selector, radius)
-            }
-        }
-    }
 }

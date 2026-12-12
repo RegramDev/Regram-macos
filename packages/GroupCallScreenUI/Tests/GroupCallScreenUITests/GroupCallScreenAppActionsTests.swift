@@ -1,12 +1,10 @@
 import XCTest
-import ChatModeTypes
-import EntertainmentUI
 import Postbox
 import TGUIKit
 import TelegramContext
 import TelegramCore
 import TelegramCallsCore
-import TelegramMediaUtils
+import LottiePlayer
 import TelegramTheme
 import TelegramUtils
 @testable import GroupCallScreenUI

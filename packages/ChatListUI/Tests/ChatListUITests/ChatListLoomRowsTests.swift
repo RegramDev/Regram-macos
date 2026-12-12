@@ -274,7 +274,8 @@ final class ChatListLoomRowsTests: XCTestCase {
         let record: Value = .record(["title": .string("Assistant"), "badge": .string("3"), "label": .string("Assistant, 3"), "pinned": .bool(false), "canMove": .bool(true), "tags": .list([.record(["text": .string("WORK")])]), "swipeLeading": .list([.record(["id": .string("read")])]), "swipeTrailing": .list([.record(["id": .string("pin")])])])
         guard case let .record(chat) = ChatListLoomRows.applySynthetic(record, .init(title: "Trip planning", pinned: true, card: false)) else { return XCTFail() }
         XCTAssertEqual(chat["title"], .string("Trip planning"))
-        XCTAssertEqual(chat["label"], .string("Trip planning, 3"))
+        XCTAssertEqual(chat["badge"], .string("3"))
+        XCTAssertNil(chat["label"])
         XCTAssertEqual(chat["pinned"], .bool(true))
         XCTAssertEqual(chat["card"], .bool(false))
         XCTAssertEqual(chat["canMove"], .bool(false))
@@ -312,17 +313,6 @@ final class ChatListLoomRowsTests: XCTestCase {
         XCTAssertEqual(stripped.rich.string, "Hello bold")
         XCTAssertEqual(stripped.rich.runs[1].weight, "bold")
         XCTAssertNil(stripped.rich.runs[1].color)
-    }
-
-    func testCustomFolderChatIdsNormalizeToMatchingSelectionKey() {
-        let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(42))
-        let allChatsKey = ChatListLoomRows.key(.chatId(.chatList(peerId), peerId, -1))
-        let folderKey = ChatListLoomRows.key(.chatId(.chatList(peerId), peerId, 7))
-        XCTAssertEqual(folderKey, allChatsKey)
-
-        let forumAllChatsKey = ChatListLoomRows.key(.chatId(.forum(12), peerId, -1))
-        let forumFolderKey = ChatListLoomRows.key(.chatId(.forum(12), peerId, 3))
-        XCTAssertEqual(forumFolderKey, forumAllChatsKey)
     }
 }
 

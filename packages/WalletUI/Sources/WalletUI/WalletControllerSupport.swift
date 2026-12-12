@@ -6,9 +6,9 @@ import TGUIKit
 import TelegramCore
 import Postbox
 import WalletContext
-import HiddenChats
-
-enum WalletMainTab: Equatable {
+import HiddenChatHooks
+import InputDataUI
+enum WalletMainTab: String {
     case transactions
     case collectibles
 }
@@ -30,7 +30,7 @@ struct WalletHomeState: Equatable {
     var gaslessDailyTransfers: Int32 = WalletConfiguration.defaultValue.transferGaslessDailyLimit
     var continuousTransactionLoading = false
     var pendingTransferAnimations: [String: WalletPendingTransferAnimation] = [:]
-    var hiddenChats: HiddenChatsVisibility = .unfiltered
+    var hiddenChats: FeatureHiddenChatsVisibility = .unfiltered
 
     mutating func updateSuppressedCollectibles(previous: WalletContext.CollectiblesState?) {
         switch walletState?.phase {
@@ -58,11 +58,11 @@ struct WalletHomeState: Equatable {
 }
 
 @available(macOS 10.15, *)
-func walletTransactionHidingPeer(_ transaction: WalletContext.Transaction, visibility: HiddenChatsVisibility) -> WalletContext.Transaction {
+func walletTransactionHidingPeer(_ transaction: WalletContext.Transaction, visibility: FeatureHiddenChatsVisibility) -> WalletContext.Transaction {
     guard let peer = transaction.peer.peer, !visibility.allowsActivity(from: peer.id) else {
         return transaction
     }
-    return WalletContext.Transaction(id: transaction.id, presentationId: transaction.presentationId, transactionHash: transaction.transactionHash, logicalTime: transaction.logicalTime, timestamp: transaction.timestamp, direction: transaction.direction, amount: transaction.amount, fee: transaction.fee, gasless: transaction.gasless, peer: .address(transaction.peer.address ?? "", domain: nil), comment: transaction.comment, commentEncrypted: transaction.commentEncrypted, currency: transaction.currency, collectible: transaction.collectible, status: transaction.status, kind: transaction.kind, onchainGiftAction: transaction.onchainGiftAction)
+    return WalletContext.Transaction(id: transaction.id, presentationId: transaction.presentationId, transactionHash: transaction.transactionHash, logicalTime: transaction.logicalTime, timestamp: transaction.timestamp, direction: transaction.direction, amount: transaction.amount, fee: transaction.fee, gasless: transaction.gasless, peer: .address(transaction.peer.address ?? "", domain: nil), comment: transaction.comment, commentEncrypted: transaction.commentEncrypted, currency: transaction.currency, collectible: transaction.collectible, status: transaction.status, kind: transaction.kind, onchainGiftAction: transaction.onchainGiftAction, stakingAction: transaction.stakingAction)
 }
 
 @available(macOS 10.15, *)
@@ -97,29 +97,6 @@ func walletAcceptsTransferAnimation(_ transaction: WalletContext.Transaction?, s
     return !sourceWindowMissing
 }
 
-private let walletTermsOfServiceUrl = "https://telegram.org/tos"
-let walletTermsText = L.wallet.controllerTermsAgreement(walletTermsOfServiceUrl)
-
-enum WalletHomeBanner: String {
-    case walt
-    case earnings
-    case previousWallets
-}
-
-@available(macOS 10.15, *)
-func walletHomeBanners(_ state: WalletHomeState) -> [WalletHomeBanner] {
-    var banners: [WalletHomeBanner] = []
-    if state.existingWaltBalance?.hasBalance == true {
-        banners.append(.walt)
-    }
-    if let earnings = state.availableEarnings, earnings >= 10_000_000_000 {
-        banners.append(.earnings)
-    }
-    if state.previousWalletsBalance > 0 {
-        banners.append(.previousWallets)
-    }
-    return banners
-}
 @available(macOS 10.15, *)
 func walletDisplayBalance(_ walletState: WalletContext.State) -> Int64? {
     guard let balance = walletState.balance.currentValue else {
@@ -182,11 +159,11 @@ public enum WalletTonConnectSubject: Equatable {
     }
 }
 
-enum WalletTransferPreviewIconKind {
-    case transfer
-    case incoming
-    case outgoing
-    case contract
+enum WalletTransferPreviewIconKind: String {
+    case transfer = "walletTC:preview:transfer"
+    case incoming = "walletTC:preview:incoming"
+    case outgoing = "walletTC:preview:outgoing"
+    case contract = "walletTC:preview:contract"
 }
 
 @available(macOS 10.15, *)

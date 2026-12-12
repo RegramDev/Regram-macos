@@ -2,15 +2,23 @@ import Cocoa
 import AlertsUI
 import EmojiData
 import HostedRows
+import InlineStickerLayer
+import InlineStickers
 import LocalAnimations
+import LockdownDialogs
 import LoomUI
 import Postbox
 import RadialDust
+import Reactions
+import SceneEffects
 import ShortPeerRow
+import SwiftSignalKit
 import TGUIKit
+import TelegramContext
 import TelegramCore
 import TelegramMedia
 import TelegramMediaUtils
+import TelegramUtils
 import LottieRenderXPC
 import DocumentXPC
 import ImageDecodeXPC
@@ -135,28 +143,6 @@ private func installAlertsUIHooks() {
         makePeerAvatarSource: { account in
             AlertsLoomPeerAvatarAdapter(account: account)
         },
-        startRadialDust: { panel, host, originView, origin, backdrop, prepareFallback, done in
-            let effect = RadialDustView(panel: panel, host: host, originView: originView, origin: origin, prepareFallback: prepareFallback)
-            effect.start(backdrop: backdrop, completion: done)
-            return {
-                effect.cancel()
-            }
-        },
-        makeLottieWarningView: { data, size, reducedMotion in
-            let player = LottiePlayerView(frame: NSRect(origin: .zero, size: size))
-            player.userInteractionEnabled = false
-            player.setAccessibilityElement(false)
-            let key = LottieAnimationEntryKey(key: .bundle("LockdownWarning"), size: player.frame.size)
-            player.set(LottieAnimation(compressed: data, key: key, cachePurpose: .none, playPolicy: reducedMotion ? .framesCount(1) : .onceEnd))
-            return player
-        },
-        renderLockFrames: { scale in
-            guard let data = LocalAnimatedSticker.menu_lock.data else { return [] }
-            let colors = [LottieColor(keyPath: "**", color: .white)]
-            let key = LottieAnimationEntryKey(key: .bundle(LocalAnimatedSticker.menu_lock.rawValue), size: CGSize(width: 24, height: 24), backingScale: scale, colors: colors)
-            guard let renderer = LottieAnimation(compressed: data, key: key, cachePurpose: .none, colors: colors).initialize() else { return [] }
-            return (0...10).map { renderer.renderWaiting(at: Int32($0), timeout: 1)?.image }
-        },
         makeHostedRowSize: { item, width, oldWidth in
             guard let item = item as? HostedRowItem else { return }
             _ = item.makeSize(width, oldWidth: oldWidth)
@@ -189,6 +175,33 @@ private func installAlertsUIHooks() {
     ))
 }
 
+private func installLockdownDialogsHooks() {
+    LockdownDialogsHooks.install(LockdownDialogsHooks(
+        startRadialDust: { panel, host, originView, origin, backdrop, prepareFallback, done in
+            let effect = RadialDustView(panel: panel, host: host, originView: originView, origin: origin, prepareFallback: prepareFallback)
+            effect.start(backdrop: backdrop, completion: done)
+            return {
+                effect.cancel()
+            }
+        },
+        makeLottieWarningView: { data, size, reducedMotion in
+            let player = LottiePlayerView(frame: NSRect(origin: .zero, size: size))
+            player.userInteractionEnabled = false
+            player.setAccessibilityElement(false)
+            let key = LottieAnimationEntryKey(key: .bundle("LockdownWarning"), size: player.frame.size)
+            player.set(LottieAnimation(compressed: data, key: key, cachePurpose: .none, playPolicy: reducedMotion ? .framesCount(1) : .onceEnd))
+            return player
+        },
+        renderLockFrames: { scale in
+            guard let data = LocalAnimatedSticker.menu_lock.data else { return [] }
+            let colors = [LottieColor(keyPath: "**", color: .white)]
+            let key = LottieAnimationEntryKey(key: .bundle(LocalAnimatedSticker.menu_lock.rawValue), size: CGSize(width: 24, height: 24), backingScale: scale, colors: colors)
+            guard let renderer = LottieAnimation(compressed: data, key: key, cachePurpose: .none, colors: colors).initialize() else { return [] }
+            return (0...10).map { renderer.renderWaiting(at: Int32($0), timeout: 1)?.image }
+        }
+    ))
+}
+
 private func installRemoteAnimationsEmojiHooks() {
     RemoteAnimationsEmojiHooks.install(RemoteAnimationsEmojiHooks(
         installedVersion: {
@@ -217,9 +230,52 @@ private func installRemoteAnimationsEmojiHooks() {
     ))
 }
 
+private func installSceneEffectsHooks() {
+    SceneEffectsHooks.install(SceneEffectsHooks(
+        customReactionFallbackData: {
+            LocalAnimatedSticker.custom_reaction.data
+        },
+        loadCustomReactionFileAndAnimation: { context, fileId, size in
+            context.inlinePacksContext.load(fileId: fileId) |> mapToSignal { file in
+                if let file = file, let emoji = file.customEmojiText {
+                    return context.reactions.stateValue
+                    |> take(1) |> mapToSignal { value in
+                        if let reaction = value?.reactions.first(where: { $0.value == .builtin(emoji) }) {
+                            if let animation = reaction.aroundAnimation?._parse() {
+                                return context.account.postbox.mediaBox.resourceData(animation.resource)
+                                |> take(1)
+                                |> map { data in
+                                    if data.complete, let data = data.read() {
+                                        return (file, LottieAnimation(compressed: data, key: .init(key: .bundle("_status_effect_\(animation.fileId.id)"), size: size, backingScale: Int(System.backingScale), mirror: false), cachePurpose: .temporaryLZ4(.effect), playPolicy: .onceEnd))
+                                    } else {
+                                        return (file, nil)
+                                    }
+                                }
+                            }
+                        }
+                        return .single((file, nil))
+                    }
+                } else {
+                    return .single((file, nil))
+                }
+            }
+        },
+        makeInlineStickerLayer: { context, fileId, file, size in
+            let sublayer = InlineStickerItemLayer(account: context.account, inlinePacksContext: context.inlinePacksContext, emoji: .init(fileId: fileId, file: file, emoji: ""), size: size, checkStatus: true)
+            sublayer.isPlayable = true
+            return sublayer
+        },
+        isDefaultStatusesPack: { file in
+            isDefaultStatusesPackId(file.emojiReference)
+        }
+    ))
+}
+
 func installLottieRenderHooks() {
     installAlertsUIHooks()
+    installLockdownDialogsHooks()
     installRemoteAnimationsEmojiHooks()
+    installSceneEffectsHooks()
     installIsolatedServiceLogs()
     let log: (String) -> Void = { text in
         IsolatedServiceEarlyLog.shared.log("LottieRender", text)

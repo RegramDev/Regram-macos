@@ -1,5 +1,6 @@
 import Cocoa
 import ColorPalette
+import FeatureNavigation
 import InputDataUI
 import Localization
 import LoomCore
@@ -7,11 +8,11 @@ import LoomTelegram
 import LoomUI
 import ObjcUtils
 import Postbox
-import PremiumStatusUI
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramMediaUtils
+import TelegramMediaImages
+import WallpaperMedia
 import TelegramTheme
 import TGUIKit
 import ThemeSettings
@@ -26,6 +27,16 @@ enum AvatarConstructorBackground {
     case pattern(Wallpaper, ColorPalette)
 }
 
+private extension TelegramEngine {
+    func avatarConstructorPeer(_ id: PeerId) -> Signal<Peer, NoError> {
+        account.postbox.loadedPeerWithId(id)
+    }
+
+    func avatarConstructorStickers() -> Signal<ItemCollectionsView, NoError> {
+        account.postbox.itemCollectionsView(orderedItemListCollectionIds: [Namespaces.OrderedItemList.CloudRecentStickers, Namespaces.OrderedItemList.CloudSavedStickers], namespaces: [Namespaces.ItemCollection.CloudStickerPacks], aroundIndex: nil, count: 1)
+    }
+}
+
 final class AvatarConstructorLoomLibrary {
     private static let premiumPreviewWidth: CGFloat = 540
     private let context: any AccountContextProtocol
@@ -33,13 +44,23 @@ final class AvatarConstructorLoomLibrary {
     private let videoSignal: (MediaObjectToAvatar) -> Void
     private var backgrounds: [String: AvatarConstructorBackground] = [:]
     private let gradients: [(id: String, colors: [NSColor])]
+    private lazy var gradientSwatches: Value = .list(gradients.map { gradient in
+        .record(["id": .string(gradient.id), "colors": .list(gradient.colors.map { .int(Self.deviceRGB($0)) })])
+    })
     private var files: [String: TelegramMediaFile] = [:]
+    private struct Foregrounds {
+        let emojis: [String: TelegramMediaFile]
+        let stickers: [String: TelegramMediaFile]
+    }
+
+    private var publication = 0
+    private var pendingForegrounds: Foregrounds?
     private var pickers: [String: ViewController] = [:]
     private var pickerChanged: [String: (Value) -> Void] = [:]
     private let wallpapers: Signal<[TelegramWallpaper], NoError>
     private let emojies: Signal<LoadedStickerPack, NoError>
     let images: AvatarPatternLoomImages
-    private let premiumPreview: StickerPremiumPreview
+    private let premiumPreview: (any AvatarEditorStickerPremiumPreview)?
 
     init(context: any AccountContextProtocol, target: AvatarConstructorTarget, wallpapers: Signal<[TelegramWallpaper], NoError>? = nil, emojies: Signal<LoadedStickerPack, NoError>? = nil, videoSignal: @escaping (MediaObjectToAvatar) -> Void) {
         self.context = context
@@ -47,7 +68,7 @@ final class AvatarConstructorLoomLibrary {
         self.videoSignal = videoSignal
         self.wallpapers = wallpapers ?? context.engine.themes.wallpapers()
         self.emojies = emojies ?? context.engine.stickers.loadedStickerPack(reference: .animatedEmoji, forceActualized: false)
-        self.premiumPreview = StickerPremiumPreview(account: context.account)
+        self.premiumPreview = AppActions.perform(.avatarEditorMakeStickerPremiumPreview, context) ?? nil
         self.images = AvatarPatternLoomImages(account: context.account, fallback: (context as? LoomUIContextProviding)?.loomImages)
         self.gradients = (0 ..< 7).map { index in
             let colors = dayClassicPalette.peerColors(index)
@@ -65,8 +86,11 @@ final class AvatarConstructorLoomLibrary {
 
     var libraries: LoomLibraries {
         let libraries = LoomLibraries([LoomTelegramLibraries.avatarConstructor])
-        libraries.implementSource("avatarConstructor.state") { [self] _, _, update in
-            observe(update)
+        libraries.implementSource("avatarConstructor.state") { [self] args, _, update in
+            observe(emojiText: args.first?.asString, update)
+        }
+        libraries.implementAction("avatarConstructor.retainForegrounds") { [weak self] args, _ in
+            self?.retainForegrounds(args)
         }
         libraries.implementAction("avatarConstructor.set") { [weak self] args, _ in
             guard let self, args.count >= 6 else { return }
@@ -100,7 +124,7 @@ final class AvatarConstructorLoomLibrary {
 
     var layers: LoomHostedLayerFactory {
         { [weak self] element in
-            self?.premiumPreview.hostedLayer(for: element)
+            self?.premiumPreview?.hostedLayer(for: element)
         }
     }
 
@@ -116,8 +140,12 @@ final class AvatarConstructorLoomLibrary {
         files[key]
     }
 
+    private func fileKey(_ file: TelegramMediaFile) -> String {
+        "\(file.fileId.namespace):\(file.fileId.id)"
+    }
+
     private func register(_ file: TelegramMediaFile) -> String {
-        let key = "\(file.fileId.namespace):\(file.fileId.id)"
+        let key = fileKey(file)
         files[key] = file
         return key
     }
@@ -149,26 +177,23 @@ final class AvatarConstructorLoomLibrary {
         var fields: [String: Value] = [:]
         fields["event"] = .string(event)
         fields["file"] = .string(key)
-        if event == "premium" {
-            fields["preview"] = premiumPreview.record(file: file, width: Self.premiumPreviewWidth, dark: theme.colors.isDark)
+        if event == "premium", let preview = premiumPreview?.rawRecord(file: file, width: Self.premiumPreviewWidth, dark: theme.colors.isDark) {
+            fields["preview"] = preview
         }
         pickerChanged[kind]?(.record(fields))
     }
 
-    private func observe(_ update: @escaping (Value) -> Void) -> () -> Void {
-        update(record(ready: false, letters: "", emoji: nil, sticker: nil, patterns: []))
+    private func observe(emojiText: String?, _ update: @escaping (Value) -> Void) -> () -> Void {
+        pendingForegrounds = nil
+        update(record(ready: false, names: [], emojis: [:], stickers: [:], wallpapers: []))
 
         let context = self.context
         let emojies = self.emojies
-        let stickers = context.account.postbox.itemCollectionsView(orderedItemListCollectionIds: [Namespaces.OrderedItemList.CloudRecentStickers, Namespaces.OrderedItemList.CloudSavedStickers], namespaces: [Namespaces.ItemCollection.CloudStickerPacks], aroundIndex: nil, count: 1)
-        let wallpapers = self.wallpapers |> map { wallpapers -> [Wallpaper] in
-            return wallpapers.compactMap { wallpaper in
-                switch wallpaper {
-                case let .file(file):
-                    return file.isPattern ? Wallpaper(wallpaper) : nil
-                default:
-                    return nil
-                }
+        let stickers = context.engine.avatarConstructorStickers()
+        let wallpapers = self.wallpapers |> map { wallpapers in
+            wallpapers.compactMap { wallpaper -> Wallpaper? in
+                guard case let .file(file) = wallpaper, file.isPattern else { return nil }
+                return Wallpaper(wallpaper)
             }
         }
         let peerId: PeerId
@@ -178,66 +203,87 @@ final class AvatarConstructorLoomLibrary {
         case let .peer(id):
             peerId = id
         }
-        let peer = context.account.postbox.loadedPeerWithId(peerId)
+        let peer = context.engine.avatarConstructorPeer(peerId)
 
         let disposable = (combineLatest(wallpapers, emojies, peer, stickers) |> deliverOnMainQueue).start(next: { [weak self] wallpapers, pack, peer, stickers in
             guard let self else { return }
             guard case let .result(_, items, _) = pack else { return }
-            let emojiFiles = items.map { $0.file._parse() }
-            let emoji = emojiFiles.first(where: { $0.stickerText == "🤖" }) ?? emojiFiles.first
-            let saved = stickers.orderedItemListsViews[1].items.compactMap {
+            let packFiles = items.lazy.map { $0.file._parse() }
+            let matching = emojiText.flatMap { text in packFiles.first { $0.stickerText == text } }
+            let emojiFiles = ["matching": matching, "first": packFiles.first].compactMapValues { $0 }
+            let saved = stickers.orderedItemListsViews[1].items.lazy.compactMap {
                 $0.contents.get(SavedStickerItem.self)?.file._parse()
             }.first
-            let recent = stickers.orderedItemListsViews[0].items.compactMap {
+            let recent = stickers.orderedItemListsViews[0].items.lazy.compactMap {
                 $0.contents.get(RecentMediaItem.self)?.media._parse()
             }.first
             let first = (stickers.entries.first?.item as? StickerPackItem)?.file._parse()
-            let sticker = saved ?? recent ?? first
-            let colored = wallpapers.filter { !$0.settings.colors.isEmpty }
-            let patterns = colored.map { (wallpaper: $0, palette: dayClassicPalette) } + colored.map { (wallpaper: $0, palette: nightAccentPalette) }
-            update(self.record(ready: true, letters: peer.displayLetters.joined(), emoji: emoji.map(self.register), sticker: sticker.map(self.register), patterns: patterns))
+            let stickerFiles = ["saved": saved, "recent": recent, "installed": first].compactMapValues { $0 }
+            self.publication += 1
+            self.pendingForegrounds = Foregrounds(emojis: emojiFiles, stickers: stickerFiles)
+            update(self.record(ready: true, names: Self.names(of: peer), emojis: emojiFiles, stickers: stickerFiles, wallpapers: wallpapers))
         })
         return {
             disposable.dispose()
         }
     }
 
-    private func record(ready: Bool, letters: String, emoji: String?, sticker: String?, patterns: [(wallpaper: Wallpaper, palette: ColorPalette)]) -> Value {
-        var patternIds: [Value] = []
-        var seen = Set<String>()
-        for pattern in patterns {
-            let id = patternId(pattern.wallpaper, palette: pattern.palette)
-            guard seen.insert(id).inserted else { continue }
-            backgrounds[id] = .pattern(pattern.wallpaper, pattern.palette)
-            let image = images.register(id, wallpaper: pattern.wallpaper, palette: pattern.palette)
-            patternIds.append(.record(["id": .string(id), "image": .string(image)]))
+    private func retainForegrounds(_ args: [Value]) {
+        guard args.count == 3, args[0].asInt == publication, let assets = pendingForegrounds else { return }
+        pendingForegrounds = nil
+        if let source = args[1].asString, let file = assets.emojis[source] {
+            _ = register(file)
         }
-        return .record([
-            "ready": .bool(ready),
-            "letters": .string(letters),
-            "emoji": emoji.map { .string($0) } ?? .null,
-            "sticker": sticker.map { .string($0) } ?? .null,
-            "gradients": .list(gradients.map { gradient in
-                .record(["id": .string(gradient.id), "colors": .list(gradient.colors.map { .string(Self.hex($0)) })])
-            }),
-            "patterns": .list(patternIds),
+        if let source = args[2].asString, let file = assets.stickers[source] {
+            _ = register(file)
+        }
+    }
+
+    private static let patternShape = LoomShape.builder(["colorCount", "key"])
+
+    private func registerPatterns(_ wallpapers: [Wallpaper]) -> [Value] {
+        var registered = Set<String>()
+        var patterns: [Value] = []
+        patterns.reserveCapacity(wallpapers.count)
+        for wallpaper in wallpapers {
+            guard case let .file(slug, file, settings, _, _) = wallpaper else { continue }
+            let key = "p\(file.fileId.id)-\(slug)"
+            patterns.append(Self.patternShape.make(.int(settings.colors.count), .string(key)))
+            guard !settings.colors.isEmpty, registered.insert(key).inserted else { continue }
+            for palette in [dayClassicPalette, nightAccentPalette] {
+                let id = key + (palette.isDark ? "-n" : "-d")
+                backgrounds[id] = .pattern(wallpaper, palette)
+                _ = images.register(id, wallpaper: wallpaper, palette: palette)
+            }
+        }
+        return patterns
+    }
+
+    private static func names(of peer: Peer) -> [String?] {
+        switch peer {
+        case let user as TelegramUser: return [user.firstName, user.lastName]
+        case let group as TelegramGroup: return [group.title]
+        case let channel as TelegramChannel: return [channel.title]
+        case let community as TelegramCommunity: return [community.title]
+        default: return []
+        }
+    }
+
+    private func record(ready: Bool, names: [String?], emojis: [String: TelegramMediaFile], stickers: [String: TelegramMediaFile], wallpapers: [Wallpaper]) -> Value {
+        .record([
+            "ready": .bool(ready), "publication": .int(publication),
+            "names": .list(names.map { $0.map(Value.string) ?? .null }),
+            "emojis": .record(emojis.mapValues { .string(fileKey($0)) }),
+            "stickers": .record(stickers.mapValues { .string(fileKey($0)) }),
+            "gradients": gradientSwatches,
+            "patterns": .list(registerPatterns(wallpapers)),
         ])
     }
 
-    static func hex(_ color: NSColor) -> String {
+    private static func deviceRGB(_ color: NSColor) -> Int {
         let rgb = color.usingColorSpace(.deviceRGB) ?? color
         let component: (CGFloat) -> Int = { Int(max(0, min(255, ($0 * 255).rounded()))) }
-        return String(format: "#%02X%02X%02X", component(rgb.redComponent), component(rgb.greenComponent), component(rgb.blueComponent))
-    }
-
-    private func patternId(_ wallpaper: Wallpaper, palette: ColorPalette) -> String {
-        let suffix = palette.isDark ? "n" : "d"
-        switch wallpaper {
-        case let .file(slug, file, _, _, _):
-            return "p\(file.fileId.id)-\(slug)-\(suffix)"
-        default:
-            return "p-\(suffix)"
-        }
+        return (component(rgb.redComponent) << 16) | (component(rgb.greenComponent) << 8) | component(rgb.blueComponent)
     }
 
     private func set(file key: String, color: String, text: String, zoom: CGFloat, offset: NSPoint) {
@@ -330,11 +376,11 @@ private final class AvatarConstructorMonogramView: Control {
         let theme = LoomTheme.light
         let hostText = LoomHostText(limit: 1)
         let generation = hostText.register("label", layout.withPaletteIdentity(theme.identity))
-        let content: Value = .list([.record(["text": .string(text), "host": .string("label"), "gen": .int(Int(generation))])])
         let frame = CGRect(origin: .zero, size: layout.size)
         loom = LoomView(document: document, theme: theme, initialState: [
-            "content": content,
-            "smooth": .bool(System.backingScale == 1),
+            "label": .string(text),
+            "generation": .int(Int(generation)),
+            "backingScale": .double(Double(System.backingScale)),
         ], frame: frame, trust: .app, hostTextRegistry: hostText)
         super.init(frame: frame)
         userInteractionEnabled = false
@@ -353,12 +399,12 @@ private final class AvatarConstructorMonogramView: Control {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        loom.runtime.set("smooth", .bool(backingScaleFactor == 1))
+        loom.runtime.set("backingScale", .double(Double(backingScaleFactor)))
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        loom.runtime.set("smooth", .bool(backingScaleFactor == 1))
+        loom.runtime.set("backingScale", .double(Double(backingScaleFactor)))
     }
 
     override func isAccessibilityElement() -> Bool {

@@ -1,18 +1,20 @@
 import AppAnalytics
 import Cocoa
 import Foundation
+import IdentifiedEquatable
 import Localization
 import LockdownMode
 import Postbox
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramLinks
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
+import WebKit
 
 public protocol BrowserPage {
+    var findWebView: WKWebView? { get }
     func contextMenu() -> ContextMenu
     func backButtonPressed()
     func reloadPage()
@@ -25,12 +27,13 @@ public protocol BrowserPage {
 }
 
 public extension BrowserPage {
+    var findWebView: WKWebView? { nil }
     func cancelPendingInvoices() {}
     func cancelPendingPageActions() { cancelPendingInvoices() }
     func fullscreenChanged(_ isFullscreen: Bool) {}
 }
 
-public struct BrowserTabData: Comparable, Identifiable {
+public struct BrowserTabData: ValueComparable, Identifiable {
 
     public enum LoadingState: Equatable {
         case none
@@ -112,6 +115,10 @@ public struct BrowserTabData: Comparable, Identifiable {
     }
 
     public var titleText: String {
+        contentTitle ?? L.webBrowser.instantView
+    }
+
+    var contentTitle: String? {
         switch data {
         case let .mainapp(peer, _):
             return peer._asPeer().displayTitle
@@ -131,10 +138,7 @@ public struct BrowserTabData: Comparable, Identifiable {
                 return url
             }
         case .instantView:
-            if let title = external?.title {
-                return title
-            }
-            return L.webBrowser.instantView
+            return external?.title
         case .game:
             return external?.title ?? "Game"
         }
@@ -170,8 +174,8 @@ public struct BrowserTabData: Comparable, Identifiable {
         return self.unique
     }
 
-    public static func < (lhs: BrowserTabData, rhs: BrowserTabData) -> Bool {
-        return lhs.index < rhs.index
+    public func isValueLess(than rhs: BrowserTabData) -> Bool {
+        return self.index < rhs.index
     }
 
     public var peer: EnginePeer? {

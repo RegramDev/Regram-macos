@@ -7,6 +7,7 @@ import InAppSettings
 import Localization
 import TelegramTheme
 import TelegramContext
+import FeatureNavigation
 import InputDataUI
 import ImageDecodeXPC
 import LoomCore
@@ -36,7 +37,7 @@ enum WidgetAppIconLoomLibrary {
                 "selected": .bool(selected == icon),
                 "locked": .bool(false),
                 "loading": .bool(false),
-                "label": .string(name.isEmpty ? L.appearanceSettings.dockIcon : name),
+                "name": .string(name),
                 "x": .int(20 + (i % rowCount) * Int(iconSize.width)),
                 "y": .int(20 + (i / rowCount) * Int(iconSize.height)),
             ]))

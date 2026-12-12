@@ -3,15 +3,12 @@ import TGUIKit
 import TelegramCore
 import Postbox
 import SwiftSignalKit
-import ExternalVideoUtils
-import TelegramMedia
-import TelegramMediaUtils
+import VideoPreload
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import TelegramContext
 import TelegramUtils
-import MessageUtils
-import Localization
-import ShortPeerRow
-import InputDataUI
 import LoomCore
 import LoomTelegram
 import LoomUI
@@ -22,7 +19,7 @@ final class GalleryControlsLoomLibrary {
     private let context: any AccountContextProtocol
     private let interactions: GalleryInteractions
     private let thumbs: GalleryThumbsLoomLibrary
-    private let avatars: LoomPeerAvatars
+    private let avatars: any GalleryPeerAvatars
     private let state: ValuePromise<Value>
     private var snapshot: [String: Value]
     private var peerId: PeerId?
@@ -44,18 +41,14 @@ final class GalleryControlsLoomLibrary {
         self.context = context
         self.interactions = interactions
         self.thumbs = thumbs
-        self.avatars = LoomPeerAvatars(account: context.account, fallback: thumbs.images, placeholderFont: { _ in .avatar(18) })
+        self.avatars = GalleryHooks.shared.makePeerAvatars(context.account, thumbs.images, { _ in .avatar(18) })
         self.snapshot = [
             "phase": .string(onScreen ? "in" : "hidden"),
-            "entry": Self.entryFacts(nil, accountId: context.peerId.toInt64()),
-            "canShare": .bool(true),
-            "hasPeer": .bool(false),
-            "avatar": .string(""),
-            "name": .string(""),
-            "author": .string(""),
-            "date": .string(""),
-            "zoomIn": .bool(true),
-            "zoomOut": .bool(true),
+            "entry": .null,
+            "entryCanShare": .bool(true),
+            "galleryCanShare": .bool(true),
+            "author": .null,
+            "zoom": .null,
         ]
         self.state = ValuePromise(.record(snapshot))
     }
@@ -121,23 +114,30 @@ final class GalleryControlsLoomLibrary {
         guard let item, let interfaceState = item.entry.interfaceState else { return }
         self.item = item
         set(["entry": Self.entryFacts(item.entry, accountId: context.peerId.toInt64(), cachedData: cachedData)])
-        peerDisposable.set((context.account.postbox.loadedPeerWithId(interfaceState.0) |> deliverOnMainQueue).start(next: { [weak self, weak item] peer in
-            guard let self, let item else { return }
+        peerDisposable.set((context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: interfaceState.0)) |> deliverOnMainQueue).start(next: { [weak self, weak item] enginePeer in
+            guard let self, let item, let enginePeer else { return }
+            let peer = enginePeer._asPeer()
             let timestamp = interfaceState.1 == 0 ? 0 : interfaceState.1 - self.context.timeDifference
             self.avatars.update([peer])
             self.peerId = peer.id
+            let entryCanShare = item.entry.canShare
             self.set([
-                "hasPeer": .bool(true),
-                "avatar": .string(LoomPeerAvatars.name(peer.id)),
-                "name": .string(peer.displayTitle.prefixWithDots(30)),
-                "author": .string(peer.displayTitle),
-                "date": .string(timestamp == 0 ? "" : Self.dateFormatter.string(from: Date(timeIntervalSince1970: timestamp))),
-                "canShare": .bool(item.entry.canShare && self.interactions.canShare()),
+                "author": .record([
+                    "title": .string(peer.displayTitle),
+                    "avatar": .string(GalleryHooks.shared.peerAvatarName(peer.id)),
+                    "date": .string(timestamp == 0 ? "" : Self.dateFormatter.string(from: Date(timeIntervalSince1970: timestamp))),
+                ]),
+                "entryCanShare": .bool(entryCanShare),
+                "galleryCanShare": entryCanShare ? .bool(self.interactions.canShare()) : .null,
             ])
         }))
         zoomDisposable.set((item.magnify.get() |> deliverOnMainQueue).start(next: { [weak self, weak item] value in
             guard let self, let item else { return }
-            self.set(["zoomOut": .bool(item.minMagnify < value), "zoomIn": .bool(item.maxMagnify > value)])
+            self.set(["zoom": .record([
+                "value": .double(Double(value)),
+                "min": .double(Double(item.minMagnify)),
+                "max": .double(Double(item.maxMagnify)),
+            ])])
         }))
     }
 
@@ -149,63 +149,58 @@ final class GalleryControlsLoomLibrary {
         set(["phase": .string("out")])
     }
 
-    static func entryFacts(_ entry: GalleryEntry?, accountId: Int64 = 0, cachedData: CachedPeerData? = nil) -> Value {
-        var kind = "keep"
-        var noSave = false
-        var photoVideo = false
+    static func entryFacts(_ entry: GalleryEntry, accountId: Int64 = 0, cachedData: CachedPeerData? = nil) -> Value {
+        let canExport = entry.regramCanExport(accountId: accountId, cachedData: cachedData)
         switch entry {
-        case let .instantMedia(media, _)?:
-            let cantSave = !entry!.regramCanExport(accountId: accountId, cachedData: cachedData)
-            if media.media is TelegramMediaImage {
-                kind = "all"
-                noSave = cantSave
-            } else if let file = media.media as? TelegramMediaFile, file.isVideo {
-                kind = "all"
-                noSave = cantSave || isHLSVideo(file: file)
-            }
-        case let .message(historyEntry)?:
-            let message = historyEntry.message
-            let cantSave = !entry!.regramCanExport(accountId: accountId, cachedData: cachedData)
-            if message?.adAttribute != nil {
-                kind = "ad"
-            } else if message?.anyMedia is TelegramMediaImage {
-                kind = "image"
-                noSave = cantSave
-            } else if let file = message?.anyMedia as? TelegramMediaFile {
-                if file.isVideo {
-                    kind = "video"
-                    noSave = cantSave || isHLSVideo(file: file)
-                } else if !file.isGraphicFile {
-                    kind = "file"
-                    noSave = cantSave
-                } else {
-                    kind = "graphic"
-                    noSave = cantSave
-                }
-            } else if let webpage = message?.anyMedia as? TelegramMediaWebpage {
-                if case let .Loaded(content) = webpage.content, ExternalVideoLoader.isPlayable(content) {
-                    kind = "webVideo"
-                }
-            } else {
-                kind = "none"
-            }
-        case let .photo(_, _, photo, _, _, _, _, _, _)?:
-            kind = "photo"
-            photoVideo = !photo.videoRepresentations.isEmpty
-        case let .media(media, _, _)?:
-            if media is TelegramMediaImage {
-                kind = "mediaRotate"
-            } else if let file = media as? TelegramMediaFile, file.isVideo {
-                kind = "mediaRotate"
-            } else {
-                kind = "media"
-            }
-        case .secureIdDocument?:
-            kind = "all"
-        case nil:
-            kind = "keep"
+        case let .instantMedia(media, _):
+            return .record([
+                "kind": .string("instantMedia"),
+                "canExport": .bool(canExport),
+                "media": mediaFacts(media.media),
+            ])
+        case let .message(entry):
+            let message = entry.message
+            let ad = message?.adAttribute != nil
+            return .record([
+                "kind": .string("message"),
+                "ad": .bool(ad),
+                "canExport": .bool(canExport),
+                "secret": .bool(message?.containsSecretMedia == true),
+                "copyProtected": .bool(message?.isCopyProtected() == true),
+                "media": ad ? .null : mediaFacts(message?.anyMedia, messageDetails: true),
+            ])
+        case let .photo(_, _, photo, _, _, _, _, _, _):
+            return .record(["kind": .string("photo"), "videoCount": .int(photo.videoRepresentations.count)])
+        case let .media(media, _, _):
+            return .record(["kind": .string("media"), "media": mediaFacts(media)])
+        case .secureIdDocument:
+            return .record(["kind": .string("secureIdDocument")])
         }
-        return .record(["kind": .string(kind), "noSave": .bool(noSave), "photoVideo": .bool(photoVideo)])
+    }
+
+    private static func mediaFacts(_ media: (any Media)?, messageDetails: Bool = false) -> Value {
+        if media is TelegramMediaImage {
+            return .record(["kind": .string("image")])
+        }
+        if let file = media as? TelegramMediaFile {
+            let video = file.isVideo
+            return .record([
+                "kind": .string("file"),
+                "video": .bool(video),
+                "graphic": .bool(messageDetails && !video && file.isGraphicFile),
+                "hls": .bool(video && isHLSVideo(file: file)),
+            ])
+        }
+        if let webpage = media as? TelegramMediaWebpage {
+            let playable: Bool
+            if messageDetails, case let .Loaded(content) = webpage.content {
+                playable = GalleryHooks.shared.isExternalVideoPlayable(content)
+            } else {
+                playable = false
+            }
+            return .record(["kind": .string("webpage"), "playable": .bool(playable)])
+        }
+        return .null
     }
 
     private func set(_ values: [String: Value]) {

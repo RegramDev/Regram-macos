@@ -8,3 +8,10 @@ func chatListFolderSelectionIsLocked(_ data: FilterData, selectsAnotherFolder: B
     let customIndex = data.tabs.prefix(index).filter { $0 != .allChats }.count
     return customIndex >= freeLimit
 }
+
+func chatListFolderUpdatesPollId(for filter: ChatListFilter) -> Int32? {
+    guard case let .filter(folderId, _, _, data) = filter, data.isShared else {
+        return nil
+    }
+    return folderId
+}

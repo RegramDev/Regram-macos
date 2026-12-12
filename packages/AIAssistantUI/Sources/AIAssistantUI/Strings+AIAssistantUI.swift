@@ -119,6 +119,7 @@ enum L {
         static var chatContentsAgentOffline: String { Localization.translate(key: "AIAssistant.ChatContents.AgentOffline", hash: 0xbb13ced305cf8b0c) }
         static func chatContentsAgentRemoved(_ p1: String, _ p2: String) -> String { Localization.translate(key: "AIAssistant.ChatContents.AgentRemoved", hash: 0xe3c73346d5be7365, [p1, p2]) }
         static func chatContentsAgents(_ p1: Int) -> String { Localization.translate(key: "AIAssistant.ChatContents.Agents_other", pluralHashes: .init(zeroHolder: 0xd73df4418faf5ab0, zero: 0x3fc70a35db675cc1, one: 0x7efc54493dd1ec88, two: 0xb16357ae5ba6af08, few: 0xd53ffc931b920044, many: 0x49f39071503ab709, other: 0x64ea661ebef05bcc), [p1]) }
+        static var chatContentsAlreadySent: String { Localization.translate(key: "AIAssistant.ChatContents.AlreadySent", hash: 0xc312c16cf34037cf) }
         static var chatContentsAnswerInterrupted: String { Localization.translate(key: "AIAssistant.ChatContents.AnswerInterrupted", hash: 0x1c8f4b61a743d0f9) }
         static func chatContentsAskAbout(_ p1: String) -> String { Localization.translate(key: "AIAssistant.ChatContents.AskAbout", hash: 0xbcfc6599c18e39c8, [p1]) }
         static func chatContentsAskIn(_ p1: String) -> String { Localization.translate(key: "AIAssistant.ChatContents.AskIn", hash: 0xa1f52dc8f749c0d8, [p1]) }
@@ -131,7 +132,6 @@ enum L {
         static var chatContentsChecklist: String { Localization.translate(key: "AIAssistant.ChatContents.Checklist", hash: 0x063c265e895d1873) }
         static var chatContentsCompactCommand: String { Localization.translate(key: "AIAssistant.ChatContents.CompactCommand", hash: 0xa31813e7c9f51da9) }
         static var chatContentsCompacting: String { Localization.translate(key: "AIAssistant.ChatContents.Compacting", hash: 0x4babab3c246a3d60) }
-        static var chatContentsCompactingLocked: String { Localization.translate(key: "AIAssistant.ChatContents.CompactingLocked", hash: 0x7301f3b63bd91bb0) }
         static var chatContentsCompactionInterrupted: String { Localization.translate(key: "AIAssistant.ChatContents.CompactionInterrupted", hash: 0x1a82262214836b4a) }
         static func chatContentsCouldNotLoadAttachment(_ p1: String) -> String { Localization.translate(key: "AIAssistant.ChatContents.CouldNotLoadAttachment", hash: 0xa16911ee7940c2d8, [p1]) }
         static func chatContentsCouldNotPackFolder(_ p1: String) -> String { Localization.translate(key: "AIAssistant.ChatContents.CouldNotPackFolder", hash: 0x45a4e8b177fe7111, [p1]) }
@@ -163,7 +163,6 @@ enum L {
         static var chatContentsNewConversation: String { Localization.translate(key: "AIAssistant.ChatContents.NewConversation", hash: 0xa79ee366fa94ff50) }
         static var chatContentsNotEnoughToCompact: String { Localization.translate(key: "AIAssistant.ChatContents.NotEnoughToCompact", hash: 0x1b3855671747d11b) }
         static var chatContentsNotSent: String { Localization.translate(key: "AIAssistant.ChatContents.NotSent", hash: 0x1234cd3c1ee2122e) }
-        static func chatContentsOnlineAgents(_ p1: Int) -> String { Localization.translate(key: "AIAssistant.ChatContents.OnlineAgents_other", pluralHashes: .init(zeroHolder: 0x09edf9764bdfbf15, zero: 0xe969866966371bae, one: 0x6dfb59d662bb8a9c, two: 0x07a218c17a162f2c, few: 0x9d1d862a841e7b2c, many: 0x96ec38370e22875d, other: 0xe640f324a86c3ea9), [p1]) }
         static var chatContentsOpenDictator: String { Localization.translate(key: "AIAssistant.ChatContents.OpenDictator", hash: 0xcdee3701269da475) }
         static var chatContentsOpenInChat: String { Localization.translate(key: "AIAssistant.ChatContents.OpenInChat", hash: 0x1d697d0e54f67f91) }
         static var chatContentsOpening: String { Localization.translate(key: "AIAssistant.ChatContents.Opening", hash: 0x1003703b4420e125) }
@@ -269,6 +268,20 @@ enum L {
         static var connectControllerUnderstandsVoice: String { Localization.translate(key: "AIAssistant.ConnectController.UnderstandsVoice", hash: 0xcfd0b6c439dd3262) }
         static var connectControllerVoicePluginInfo: String { Localization.translate(key: "AIAssistant.ConnectController.VoicePluginInfo", hash: 0xe7b3a12bbfbfed91) }
         static var connectControllerWorksWithYourMac: String { Localization.translate(key: "AIAssistant.ConnectController.WorksWithYourMac", hash: 0xf808a39e413f45ef) }
+        static var designCardChanged: String { Localization.translate(key: "AIAssistant.DesignCard.Changed", hash: 0x3e476438fac3a396) }
+        static func designCardChangedScreen(_ p1: String) -> String { Localization.translate(key: "AIAssistant.DesignCard.ChangedScreen", hash: 0x9fdecfd8da02671c, [p1]) }
+        static var designCardHistory: String { Localization.translate(key: "AIAssistant.DesignCard.History", hash: 0x8d707afce89e3bf1) }
+        static var designCardOriginal: String { Localization.translate(key: "AIAssistant.DesignCard.Original", hash: 0x8389168747365d58) }
+        static var designCardOriginalButton: String { Localization.translate(key: "AIAssistant.DesignCard.OriginalButton", hash: 0x27aadb7f9cd01170) }
+        static var designCardRedo: String { Localization.translate(key: "AIAssistant.DesignCard.Redo", hash: 0x436b7e9cc75f093f) }
+        static func designCardText(_ p1: String) -> String { Localization.translate(key: "AIAssistant.DesignCard.Text", hash: 0x4d8fb64e34b43313, [p1]) }
+        static var designCardUndo: String { Localization.translate(key: "AIAssistant.DesignCard.Undo", hash: 0x4182f006bb349b7a) }
+        static func designCardVersion(_ p1: Int, _ p2: Int) -> String { Localization.translate(key: "AIAssistant.DesignCard.Version", hash: 0x6372875a6f4c3f0c, [p1, p2]) }
+        static var designHistoryFooter: String { Localization.translate(key: "AIAssistant.DesignHistory.Footer", hash: 0x9b5a16185740a489) }
+        static var designHistoryOriginal: String { Localization.translate(key: "AIAssistant.DesignHistory.Original", hash: 0xa02fe8f17eb53be9) }
+        static var designHistoryOriginalDetail: String { Localization.translate(key: "AIAssistant.DesignHistory.OriginalDetail", hash: 0xef4fc371e327b5c8) }
+        static var designHistoryTitle: String { Localization.translate(key: "AIAssistant.DesignHistory.Title", hash: 0x9edb9ba77dfb31f9) }
+        static func designHistoryVersion(_ p1: Int, _ p2: String) -> String { Localization.translate(key: "AIAssistant.DesignHistory.Version", hash: 0x018a5bd941668acd, [p1, p2]) }
         static var groupControllerAgentRequired: String { Localization.translate(key: "AIAssistant.GroupController.AgentRequired", hash: 0x8d5aa4761a20e4de) }
         static var groupControllerCreate: String { Localization.translate(key: "AIAssistant.GroupController.Create", hash: 0x871600def043ff9b) }
         static var groupControllerFirstAgentInfo: String { Localization.translate(key: "AIAssistant.GroupController.FirstAgentInfo", hash: 0xbe90eca314b03cd0) }
@@ -327,6 +340,26 @@ enum L {
         static var safetyControllerReadOnly: String { Localization.translate(key: "AIAssistant.SafetyController.ReadOnly", hash: 0x743bdce32249e3d2) }
         static var safetyControllerReadOnlyInfo: String { Localization.translate(key: "AIAssistant.SafetyController.ReadOnlyInfo", hash: 0x2322e3309bf2b65a) }
         static var safetyControllerSelectFoldersInfo: String { Localization.translate(key: "AIAssistant.SafetyController.SelectFoldersInfo", hash: 0xd4853d003dbe82ad) }
+        static var serviceChooseModel: String { Localization.translate(key: "AIAssistant.Service.ChooseModel", hash: 0x45b3eb989ab8cf8c) }
+        static var serviceChooseModelStatus: String { Localization.translate(key: "AIAssistant.Service.ChooseModelStatus", hash: 0x33dedc9439f85256) }
+        static var serviceConnecting: String { Localization.translate(key: "AIAssistant.Service.Connecting", hash: 0x4be04404e0fcdad2) }
+        static var serviceConnectingStatus: String { Localization.translate(key: "AIAssistant.Service.ConnectingStatus", hash: 0x62bf27db24dcc858) }
+        static var serviceInstallingPlugin: String { Localization.translate(key: "AIAssistant.Service.InstallingPlugin", hash: 0x7d03f16073b5c8ef) }
+        static var serviceNotConnected: String { Localization.translate(key: "AIAssistant.Service.NotConnected", hash: 0x689dcb8d22ad657b) }
+        static var serviceNotConnectedStatus: String { Localization.translate(key: "AIAssistant.Service.NotConnectedStatus", hash: 0xb2a21f90bb2fbe5b) }
+        static var serviceNotRunning: String { Localization.translate(key: "AIAssistant.Service.NotRunning", hash: 0xea8e19500d5178db) }
+        static var serviceOff: String { Localization.translate(key: "AIAssistant.Service.Off", hash: 0xad4d202e16b4e43e) }
+        static var serviceOffline: String { Localization.translate(key: "AIAssistant.Service.Offline", hash: 0xcc25a7cb185e015f) }
+        static var serviceOfflineStatus: String { Localization.translate(key: "AIAssistant.Service.OfflineStatus", hash: 0xd3184cc210faf389) }
+        static var serviceOnline: String { Localization.translate(key: "AIAssistant.Service.Online", hash: 0x0df952995d6cb9fe) }
+        static var serviceOnlineStatus: String { Localization.translate(key: "AIAssistant.Service.OnlineStatus", hash: 0x5b642c1f22d5c8ee) }
+        static var serviceSettingUp: String { Localization.translate(key: "AIAssistant.Service.SettingUp", hash: 0xd46cfccbe51845c2) }
+        static func serviceSettingUpDetail(_ p1: String) -> String { Localization.translate(key: "AIAssistant.Service.SettingUpDetail", hash: 0x057c9004c89b4f06, [p1]) }
+        static var serviceSignInAgain: String { Localization.translate(key: "AIAssistant.Service.SignInAgain", hash: 0x89ec8e16f75d86d7) }
+        static var serviceSignInAgainStatus: String { Localization.translate(key: "AIAssistant.Service.SignInAgainStatus", hash: 0xa07e120ca09679c9) }
+        static var serviceSomethingWentWrong: String { Localization.translate(key: "AIAssistant.Service.SomethingWentWrong", hash: 0x304743dbff9d6e30) }
+        static var serviceStopped: String { Localization.translate(key: "AIAssistant.Service.Stopped", hash: 0x4b837c8a95c9515f) }
+        static var serviceWaitingForApproval: String { Localization.translate(key: "AIAssistant.Service.WaitingForApproval", hash: 0x8140b5b9dcc02681) }
         static var settingsControllerAIAssistant: String { Localization.translate(key: "AIAssistant.SettingsController.AIAssistant", hash: 0x197accebbb94a134) }
         static var settingsControllerAgentAccess: String { Localization.translate(key: "AIAssistant.SettingsController.AgentAccess", hash: 0xe96013f72ce52697) }
         static var settingsControllerAgentAccessInfo: String { Localization.translate(key: "AIAssistant.SettingsController.AgentAccessInfo", hash: 0xeb12fdff3626f9a7) }
@@ -367,6 +400,7 @@ enum L {
         static var settingsControllerStatus: String { Localization.translate(key: "AIAssistant.SettingsController.Status", hash: 0x718c7acd6c30e442) }
         static var settingsControllerUsageMemoryInfo: String { Localization.translate(key: "AIAssistant.SettingsController.UsageMemoryInfo", hash: 0x287b642a3e5567c8) }
         static var settingsControllerVoiceMessages: String { Localization.translate(key: "AIAssistant.SettingsController.VoiceMessages", hash: 0xad7dfa2933b11777) }
+        static var setupStageOpenDictator: String { Localization.translate(key: "AIAssistant.SetupStage.OpenDictator", hash: 0x8d538508fd8d2c55) }
         static func shortcutsCannotRun(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "AIAssistant.Shortcuts.CannotRun", hash: 0x744bd67a04f1f8d4, [p1, p2, p3]) }
         static var shortcutsContinue: String { Localization.translate(key: "AIAssistant.Shortcuts.Continue", hash: 0xb7ab4a02306268a8) }
         static var shortcutsConversationRequired: String { Localization.translate(key: "AIAssistant.Shortcuts.ConversationRequired", hash: 0xf5d0a7bfc29ed71d) }
@@ -379,6 +413,8 @@ enum L {
         static var shortcutsKeepInAllChats: String { Localization.translate(key: "AIAssistant.Shortcuts.KeepInAllChats", hash: 0xae27c5c3e858737b) }
         static var shortcutsNewShortcut: String { Localization.translate(key: "AIAssistant.Shortcuts.NewShortcut", hash: 0x3a9825c697db8714) }
         static var shortcutsRemoveFromAllChats: String { Localization.translate(key: "AIAssistant.Shortcuts.RemoveFromAllChats", hash: 0x004165bd9500bf7c) }
+        static func shortcutsReviewHeader(_ p1: String) -> String { Localization.translate(key: "AIAssistant.Shortcuts.ReviewHeader", hash: 0x6ed4a00e1a4c7e80, [p1]) }
+        static func shortcutsReviewInformation(_ p1: String) -> String { Localization.translate(key: "AIAssistant.Shortcuts.ReviewInformation", hash: 0x75ebeda2e0658795, [p1]) }
         static var shortcutsShortcutLibrary: String { Localization.translate(key: "AIAssistant.Shortcuts.ShortcutLibrary", hash: 0x093e0d2369d42ad8) }
         static var shortcutsShortcutLibraryMenu: String { Localization.translate(key: "AIAssistant.Shortcuts.ShortcutLibraryMenu", hash: 0x96426e64c4f997f2) }
         static func shortcutsShortcutNotFound(_ p1: String) -> String { Localization.translate(key: "AIAssistant.Shortcuts.ShortcutNotFound", hash: 0xa00748c154835ad1, [p1]) }
@@ -615,6 +651,7 @@ enum L {
         static var editorControllerWriteSteps: String { Localization.translate(key: "AIShortcut.EditorController.WriteSteps", hash: 0x0afecbda5d951d45) }
         static var editorControllerWriteWithAI: String { Localization.translate(key: "AIShortcut.EditorController.WriteWithAI", hash: 0x468448e0913ed9ff) }
         static var editorControllerWritingSteps: String { Localization.translate(key: "AIShortcut.EditorController.WritingSteps", hash: 0x593dc7c2f323024b) }
+        static var fast: String { Localization.translate(key: "AIShortcut.Fast", hash: 0x9954f295d2a8161b) }
         static var libraryControllerCopySuffix: String { Localization.translate(key: "AIShortcut.LibraryController.CopySuffix", hash: 0xef868494acd4b5b0) }
         static var libraryControllerDelete: String { Localization.translate(key: "AIShortcut.LibraryController.Delete", hash: 0x1fa8f58dabb21ebf) }
         static var libraryControllerInAllChats: String { Localization.translate(key: "AIShortcut.LibraryController.InAllChats", hash: 0x21b04cd0090f988e) }
@@ -624,6 +661,9 @@ enum L {
         static var libraryControllerShortcutsHelp: String { Localization.translate(key: "AIShortcut.LibraryController.ShortcutsHelp", hash: 0x66f095173db49a5e) }
         static var libraryControllerStarters: String { Localization.translate(key: "AIShortcut.LibraryController.Starters", hash: 0xc330552497c66bf0) }
         static var libraryControllerYourShortcuts: String { Localization.translate(key: "AIShortcut.LibraryController.YourShortcuts", hash: 0x505059f8731928bf) }
+        static func line(_ p1: Int, _ p2: String) -> String { Localization.translate(key: "AIShortcut.Line_other", pluralHashes: .init(zeroHolder: 0xe125062fdee83743, zero: 0xe0c9257df274d364, one: 0x8a524af0a406013d, two: 0x9fc0296870293912, few: 0x173a58d4007c5f74, many: 0x264bcf4f39b9fa96, other: 0x2c4e5c281ee2f99b), [p1, p2]) }
+        static var noAI: String { Localization.translate(key: "AIShortcut.NoAI", hash: 0xca100524b3a45ae8) }
+        static func steps(_ p1: Int) -> String { Localization.translate(key: "AIShortcut.Steps_other", pluralHashes: .init(zeroHolder: 0xef6b2c71c943c69d, zero: 0x7281895d9c44acf8, one: 0x9a822b2a93276310, two: 0x858ea967dc4cefed, few: 0x53f0f48c1b09c992, many: 0x1e446fa2614f4042, other: 0x21c3e6d1f4e84b58), [p1]) }
     }
 
     enum alert {
@@ -643,6 +683,24 @@ enum L {
         static func controllerUpdateAvailableReleaseInfo(_ p1: String) -> String { Localization.translate(key: "Dictator.Controller.UpdateAvailableReleaseInfo", hash: 0x08c0aa71a6d87b85, [p1]) }
         static func controllerUpdateTo(_ p1: String) -> String { Localization.translate(key: "Dictator.Controller.UpdateTo", hash: 0x84687f9ed9a78af5, [p1]) }
         static func controllerVersion(_ p1: String) -> String { Localization.translate(key: "Dictator.Controller.Version", hash: 0x2a1d009fe053df11, [p1]) }
+        static func installerLocalBuild(_ p1: String) -> String { Localization.translate(key: "Dictator.Installer.LocalBuild", hash: 0x073b7268bead3068, [p1]) }
+        static func installerVersionBuild(_ p1: String, _ p2: Int) -> String { Localization.translate(key: "Dictator.Installer.VersionBuild", hash: 0xd3cf7c2ab720c926, [p1, p2]) }
+    }
+
+    enum localAgent {
+        static func clientCouldNotReachTheLocalAgent(_ p1: String) -> String { Localization.translate(key: "LocalAgent.Client.CouldNotReachTheLocalAgent", hash: 0x2a26c482dc592725, [p1]) }
+        static func clientLocalAgentFailed(_ p1: String) -> String { Localization.translate(key: "LocalAgent.Client.LocalAgentFailed", hash: 0x47f1afffd7db9697, [p1]) }
+        static var clientLocalAgentIsNotRunningOpenDictatorOn: String { Localization.translate(key: "LocalAgent.Client.LocalAgentIsNotRunningOpenDictatorOn", hash: 0x2b93ec11f933b9bb) }
+        static var clientStopped: String { Localization.translate(key: "LocalAgent.Client.Stopped", hash: 0x9f863d2f7304e28d) }
+        static var harnessModelsDaily: String { Localization.translate(key: "LocalAgent.HarnessModels.Daily", hash: 0xb97bd34536766b43) }
+        static func harnessModelsEveryDays(_ p1: Int) -> String { Localization.translate(key: "LocalAgent.HarnessModels.EveryDays_other", pluralHashes: .init(zeroHolder: 0x6405d2ec3c5d7497, zero: 0xe142187897514a3a, one: 0x5fdd35df126bc1d8, two: 0x991106b251e298cb, few: 0x730ab1607cc31588, many: 0x18341ac2fe1e2cca, other: 0xe296dad332728b13), [p1]) }
+        static func harnessModelsEveryHours(_ p1: Int) -> String { Localization.translate(key: "LocalAgent.HarnessModels.EveryHours_other", pluralHashes: .init(zeroHolder: 0xd1d632e33485b1e2, zero: 0xbca3f0e724ed843c, one: 0x3cd4d357172e9774, two: 0x900aebf442448426, few: 0x05a44c0f6fdefd94, many: 0x5ea7c83f7a4195b6, other: 0xda3fd7aa6d9f20ba), [p1]) }
+        static func harnessModelsEveryMinutes(_ p1: Int) -> String { Localization.translate(key: "LocalAgent.HarnessModels.EveryMinutes_other", pluralHashes: .init(zeroHolder: 0x3a43da952ea3dcbc, zero: 0x0c9a961c0aa4729c, one: 0xa538e1e2a8bf8ae6, two: 0xfab7ac1fd3b89e61, few: 0xc20f0236177d4ff4, many: 0x7995681b4225f519, other: 0x7b8e7659f9d3d2c4), [p1]) }
+        static var harnessModelsPaused: String { Localization.translate(key: "LocalAgent.HarnessModels.Paused", hash: 0x9251e329182099ab) }
+        static var statusUpdateAvailable: String { Localization.translate(key: "LocalAgent.Status.UpdateAvailable", hash: 0x2bc65c489a91d7a0) }
+        static var statusUpdateFailed: String { Localization.translate(key: "LocalAgent.Status.UpdateFailed", hash: 0x01e33e7c510c4c0a) }
+        static var statusUpdateReady: String { Localization.translate(key: "LocalAgent.Status.UpdateReady", hash: 0xaca25dd2455b28b0) }
+        static var statusUpdating: String { Localization.translate(key: "LocalAgent.Status.Updating", hash: 0xca4172c129880a62) }
     }
 
     enum lockdown {

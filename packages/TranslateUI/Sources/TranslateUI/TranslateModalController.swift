@@ -1,6 +1,5 @@
 import AppAnalytics
 import ChatHistoryModel
-import ChatUI
 import Cocoa
 import InAppSettings
 import InputDataUI

@@ -11,16 +11,13 @@ let deps: [(String, String)] = [
     ("TelegramTheme", "../TelegramTheme"),
     ("TelegramContext", "../TelegramContext"),
     ("TelegramUtils", "../TelegramUtils"),
-    ("TelegramMediaUtils", "../TelegramMediaUtils"),
-    ("MessageUtils", "../MessageUtils"),
     ("ChatHistoryModel", "../ChatHistoryModel"),
-    ("ChatUI", "../ChatUI"),
     ("AudioPlayerCore", "../AudioPlayerCore"),
     ("AvatarUI", "../AvatarUI"),
     ("ShortPeerRow", "../ShortPeerRow"),
     ("InputDataUI", "../InputDataUI"),
-    ("AlertsUI", "../AlertsUI"),
-    ("SelectPeersUI", "../SelectPeersUI"),
+    ("FeatureNavigation", "../FeatureNavigation"),
+    ("BasicAlerts", "../BasicAlerts"),
     ("AppAnalytics", "../AppAnalytics"),
 ]
 
@@ -52,6 +49,7 @@ let package = Package(
                 "ChannelAdminUI",
                 .product(name: "SharedCore", package: "SharedCore"),
                 .product(name: "TelegramContext", package: "TelegramContext"),
+                .product(name: "TelegramUtils", package: "TelegramUtils"),
                 .product(name: "rnoise", package: "rnoise"),
             ]),
     ]

@@ -23,17 +23,16 @@ final class TranslateFlowTests: XCTestCase {
             hasTranslateEntireChat: Bool = true,
             isRich: Bool = false,
             mode: String = "translate",
-            copyRestriction: String = "",
+            copyRestrictionKind: String = "",
             canCopy: Bool = true,
             fromCode: String = "es",
-            fromName: String = "Spanish",
+            fromLanguageKey: String = "Translate.Language.Spanish",
             fromRevealed: Bool = true,
             fromCanReveal: Bool = false,
             toCode: String = "en",
-            toName: String = "English",
+            toLanguageKey: String = "Translate.Language.English",
             toneId: String = "neutral",
             isDefaultTone: Bool = true,
-            toneName: String = "Neutral",
             styles: [Value] = [],
             styleId: String = "",
             selectedAuthor: String = "",
@@ -55,19 +54,18 @@ final class TranslateFlowTests: XCTestCase {
                 "hasTranslateEntireChat": .bool(hasTranslateEntireChat),
                 "isRich": .bool(isRich),
                 "mode": .string(mode),
-                "copyRestriction": .string(copyRestriction),
+                "copyRestrictionKind": .string(copyRestrictionKind),
                 "canCopy": .bool(canCopy),
                 "fromCode": .string(fromCode),
-                "fromName": .string(fromName),
+                "fromLanguageKey": .string(fromLanguageKey),
                 "fromSpans": .list([.record(["text": .string("Hola")])]),
                 "fromRichKey": .string(fromRichKey),
                 "fromRevealed": .bool(fromRevealed),
                 "fromCanReveal": .bool(fromCanReveal),
                 "toCode": .string(toCode),
-                "toName": .string(toName),
+                "toLanguageKey": .string(toLanguageKey),
                 "toneId": .string(toneId),
                 "isDefaultTone": .bool(isDefaultTone),
-                "toneName": .string(toneName),
                 "tones": .list([
                     .record(["id": .string("formal"), "title": .string("Formal")]),
                     .record(["id": .string("casual"), "title": .string("Casual")]),
@@ -113,7 +111,7 @@ final class TranslateFlowTests: XCTestCase {
         }
     }
 
-    private func makeHarness(initial: ((Harness) -> Value)? = nil) throws -> Harness {
+    private func makeHarness(environment: LoomEnvironment? = nil, initial: ((Harness) -> Value)? = nil) throws -> Harness {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0 ..< 4 { root.deleteLastPathComponent() }
         let source = try String(contentsOf: root.appendingPathComponent("TranslateUI/Sources/TranslateUI/Loom/translate.modal.loom"), encoding: .utf8)
@@ -156,11 +154,52 @@ final class TranslateFlowTests: XCTestCase {
         XCTAssertEqual(document.meta["width"], .int(360))
         XCTAssertEqual(document.meta["buttonState"], .string("button"))
         XCTAssertEqual(document.meta["rightButton"], .string("rightBar"))
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        let runtime = LoomRuntime(document: document, environment: environment, libraries: libraries, trust: .app)
         h.runtime = runtime
         runtime.activateSources()
         _ = runtime.flush()
         return h
+    }
+
+    private func assertLanguageHeader(_ id: String, in h: Harness, shows expected: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        func elements(_ root: Element) -> [Element] { [root] + root.children.flatMap(elements) }
+
+        let header = try XCTUnwrap(h.element(id), file: file, line: line)
+        let children = elements(header)
+        let label = try XCTUnwrap(children.first { $0.kind == .text }, file: file, line: line)
+        XCTAssertEqual(LoomSpans.plainText(label.style.spans), expected, file: file, line: line)
+        XCTAssertEqual(header.style.accessibilityLabel, expected, file: file, line: line)
+        XCTAssertTrue(children.contains { $0.style.image == "icon.translateChevron" }, file: file, line: line)
+    }
+
+    func testRussianLanguagePackFormatsBothAIEditorHeaders() throws {
+        let environment = DefaultEnvironment(strings: [
+            "Translate.From": "ОРИГИНАЛ: %@",
+            "Translate.To": "ПЕРЕВОД: %@",
+            "Translate.Language.Russian": "Русский",
+            "Translate.Language.English": "Английский",
+        ])
+        let h = try makeHarness(environment: environment) {
+            $0.record(isInputMode: true, dismissOnly: false, hasSend: true, hasTranslateEntireChat: false, fromCode: "ru", fromLanguageKey: "Translate.Language.Russian")
+        }
+
+        try assertLanguageHeader("from_header", in: h, shows: "ОРИГИНАЛ: Русский")
+        try assertLanguageHeader("to_header", in: h, shows: "ПЕРЕВОД: Английский")
+    }
+
+    func testLanguageHeadersHonorPositionalFormatsAndPlainLabels() throws {
+        let environment = DefaultEnvironment(strings: [
+            "Translate.From": "%1$@ (original)",
+            "Translate.To": "To:",
+            "Translate.Language.Spanish": "Spanish",
+            "Translate.Language.English": "English",
+        ])
+        let h = try makeHarness(environment: environment) {
+            $0.record(toneId: "formal", isDefaultTone: false)
+        }
+
+        try assertLanguageHeader("from_header", in: h, shows: "Spanish (original)")
+        try assertLanguageHeader("to_header", in: h, shows: "To: English (Formal)")
     }
 
     func testMessageTranslateMenusRevealCopyAndTranslateEntireChat() throws {
@@ -210,7 +249,7 @@ final class TranslateFlowTests: XCTestCase {
         XCTAssertEqual(h.toasts, ["Share.Link.Copied"])
         XCTAssertEqual(h.doneCount, 0)
 
-        h.pushState?(h.record(isInputMode: false, dismissOnly: true, hasTranslateEntireChat: true, copyRestriction: "Restricted", canCopy: false))
+        h.pushState?(h.record(isInputMode: false, dismissOnly: true, hasTranslateEntireChat: true, copyRestrictionKind: "chat", canCopy: false))
         _ = h.runtime.flush()
         XCTAssertNil(h.element("copy_button"))
         XCTAssertNil(h.element("copy_translation"))

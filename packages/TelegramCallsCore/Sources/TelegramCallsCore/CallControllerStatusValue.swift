@@ -4,9 +4,7 @@ import ColorPalette
 import TelegramContext
 import TelegramUtils
 import AVFoundation
-import TelegramMediaUtils
 import SystemPermissions
-import ProxyUtils
 
 public enum CallControllerStatusValue: Equatable {
     case text(String, Int32?)

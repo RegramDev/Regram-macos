@@ -1,6 +1,6 @@
 [submodule "submodules/libtgvoip"]
 	path = submodules/libtgvoip
-	url = https://github.com/telegramdesktop/libtgvoip
+	url = https://github.com/telegramdesktop/libtgvoip.git
 [submodule "submodules/Sparkle"]
 	path = submodules/Sparkle
 	url = https://github.com/macosswift/sparkle.git
