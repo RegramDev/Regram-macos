@@ -122,6 +122,9 @@ final class RegramLoomImages: LoomImageSource {
     }
 
     func contentIdentity(_ name: String) -> String {
+        if name.hasPrefix("regram:sym:") {
+            return "\(name):\(theme.colors.isDark ? 1 : 0):\(theme.colors.accent.hexString)"
+        }
         if name.hasPrefix("regram:") { return name }
         return fallback?.contentIdentity(name) ?? name
     }
@@ -690,7 +693,7 @@ final class RegramLoomDeclarativePage {
     }
 
     func inputRow(id: String, text: String, label: String = "", placeholder: String = "", limit: Int = 0, secure: Bool = false, prefix: String = "", error: String = "", onChange: @escaping (String) -> Void, onSubmit: (() -> Void)? = nil) -> RegramLoomRow {
-        let slot = min(inputValues.count, 5)
+        let slot = min(inputValues.count, 11)
         if inputValues.count <= slot {
             inputValues.append(text)
         } else {

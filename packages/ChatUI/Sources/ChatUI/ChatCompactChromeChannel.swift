@@ -132,7 +132,7 @@ extension ChatCompactChrome {
         return true
     }
 
-    static func shareButton(bubble: CGRect, stamp: CGRect, presentation: TelegramPresentationTheme, scale: CGFloat, listWidth: CGFloat? = nil, source: Bool = false, quickTranslateStacked: Bool = false) -> ChatLoomDrawnRowChrome.Button? {
+    static func shareButton(bubble: CGRect, stamp: CGRect, presentation: TelegramPresentationTheme, scale: CGFloat, listWidth: CGFloat? = nil, source: Bool = false, quickTranslateStacked: Bool = false, isLeftAligned: Bool = true) -> ChatLoomDrawnRowChrome.Button? {
         let size = NSMakeSize((29 + 4) * 1.05, (29 + 4) * 1.05)
         if let width = listWidth {
             let side = floorToScreenPixels(scale, (26 + 4) * 1.05)
@@ -144,8 +144,9 @@ extension ChatCompactChrome {
             return .init(frame: rect, icon: icon,
                          fill: wallpaper ? presentation.chatServiceItemColor : nil, blur: nil, radius: side / 2)
         }
-        let point = CGPoint(x: max(bubble.maxX + 10, stamp.maxX + 10), y: bubble.maxY - size.height + 3)
         let side = floorToScreenPixels(scale, (26 + 4) * 1.05)
+        let x = isLeftAligned ? max(bubble.maxX + 10, stamp.maxX + 10) : bubble.minX - side - 10
+        let point = CGPoint(x: x, y: bubble.maxY - size.height + 3)
         let rect = CGRect(origin: point, size: CGSize(width: side, height: side))
         guard ChatLoomDrawnChrome.valid(rect) else { return nil }
         if presentation.backgroundMode.hasWallpaper {

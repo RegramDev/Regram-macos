@@ -1,6 +1,7 @@
 import Cocoa
 
 struct ChatRowGeometry {
+    static let translationSingleMinimumHeight: CGFloat = 56
     static let translationStackMinimumHeight: CGFloat = 70
 
     static func quickTranslationFrame(shareFrame: CGRect, stacked: Bool, rowHeight: CGFloat) -> CGRect {

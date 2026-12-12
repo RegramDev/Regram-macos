@@ -229,7 +229,7 @@ extension ChatCompactChrome {
         }
 
         func height(content: CGRect, extra: CGFloat = 0) -> CGFloat {
-            let minimumHeight: CGFloat = quickTranslate && share ? ChatRowGeometry.translationStackMinimumHeight : 0
+            let minimumHeight: CGFloat = quickTranslate ? (share ? ChatRowGeometry.translationStackMinimumHeight : ChatRowGeometry.translationSingleMinimumHeight) : 0
             return max(minimumHeight, max(rightSize.height + 8, content.maxY + ChatCompactRowGeometry.listTopOffset + extra))
         }
 

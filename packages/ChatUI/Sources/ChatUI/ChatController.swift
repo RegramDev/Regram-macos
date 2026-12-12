@@ -1516,6 +1516,7 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
             "translationLLMBaseURL", "translationLLMEndpoint", "translationLLMPrompt",
             "translationLLMTemperatureTenths", "translationLLMUseContext",
             "translationConfigurationRevision", "serviceConfigurationRevision",
+            "transcriptionBackend", "transcriptionConfigurationRevision",
             "features.enablePanguOnReceiving", "allowSavingProtectedContent",
             "disableAllAds", "hideStories", "features.disableChatAvatarStories",
             "localPremium", "saveEditHistory"

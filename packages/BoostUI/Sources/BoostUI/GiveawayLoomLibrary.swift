@@ -127,10 +127,7 @@ enum GiveawayLoomLibrary {
     private static func prepaidIcon(_ prepaid: PrepaidGiveaway) -> CGImage? {
         switch prepaid.prize {
         case let .premium(months):
-            let image = generateGiveawayTypeImage(BoostHooks.shared.iconGiveawayRandom(), colorIndex: Int(months % 7))
-            return generateImage(image.systemSize, rotatedContext: { size, context in
-                context.draw(image, in: size.bounds)
-            })
+            return generateGiveawayTypeImage(BoostHooks.shared.iconGiveawayRandom(), colorIndex: Int(months % 7))
         case .stars:
             return BoostHooks.shared.iconGiveawayStars().precomposed()
         }
@@ -304,7 +301,7 @@ enum GiveawayLoomLibrary {
             let chooseRandomly: BoostGiveawayChooseRandomlyItem? = selected.isEmpty ? nil : BoostGiveawayChooseRandomlyItem(
                 title: L.giveaway.starChooseRandomly,
                 color: theme.colors.accent,
-                icon: BoostHooks.shared.iconGiveawayRandomResult().precomposed(theme.colors.accent),
+                icon: BoostHooks.shared.iconGiveawayRandomResult().precomposed(theme.colors.accent, flipVertical: true),
                 action: {
                     reply(.list([]))
                 }

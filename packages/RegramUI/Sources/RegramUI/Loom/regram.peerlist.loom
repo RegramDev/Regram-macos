@@ -10,6 +10,7 @@ state data = [
     "empty": "",
     "deleteTitle": "",
     "showManualAdd": false,
+    "showPickFromChats": false,
     "manualHeader": "",
     "manualPlaceholder": "",
     "manualKindLabel": "",
@@ -69,10 +70,16 @@ on open(id) {
         regramPeerList.pickFromChats()
     } else if id == "clearRecent" {
         if data.clearEnabled {
-            ui.confirm("confirmClear", data.clearTitle, data.clearConfirm, data.clearTitle)
+            ui.confirm("confirmClear", data.clearTitle, l10n("Chat.Confirm.ActionUndonable"), data.clearTitle, true)
         }
     } else {
         regramPeerList.open(id)
+    }
+}
+
+on action(id, actionId) {
+    if actionId == "remove" {
+        regramPeerList.remove(id)
     }
 }
 
@@ -119,16 +126,20 @@ SettingsScreen {
         if data.manualNotice != "" {
             Footer(text: data.manualNotice, bold: false)
         }
+    } else if data.showPickFromChats {
+        SectionGap()
+        Card {
+            ActionRow(title: data.manualPickButton, id: "pickFromChats")
+        }
     }
     SectionGap()
     if count(data.peers) == 0 {
-        if data.notice != "" && !data.showManualAdd {
-            Header(text: data.empty)
-        } else {
-            VStack(spacing: 0) {
-                EmptyState(text: data.empty)
-            }.frame(height: 160).fillWidth()
+        if data.notice != "" {
+            Footer(text: data.notice, bold: false)
         }
+        VStack(spacing: 0) {
+            EmptyState(text: data.empty)
+        }.frame(height: 160).fillWidth()
     } else {
         if data.notice != "" {
             Header(text: data.notice)
@@ -144,8 +155,7 @@ SettingsScreen {
                         status: peer.subtitle,
                         height: 48,
                         photo: 34,
-                        deleting: peer.canRemove,
-                        deletable: peer.canRemove
+                        actions: peer.canRemove ? [["id": "remove", "icon": "icon.deleteItem", "label": data.deleteTitle]] : []
                     )
                 } else {
                     Row(id: peer.id, height: peer.subtitle != "" ? 48 : listRowHeight) {

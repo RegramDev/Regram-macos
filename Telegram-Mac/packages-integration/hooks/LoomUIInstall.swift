@@ -743,7 +743,7 @@ func telegramLoomTheme(_ presentation: TelegramPresentationTheme) -> LoomTheme {
     named["icon.chatHeaderTranslate"] = { icons.chat_header_translate }
     named["icon.chatHeaderTranslateActions"] = { icons.chat_header_translate_actions }
     named["icon.chatHeaderBotSettings"] = { icons.chat_header_bot_settings }
-    named["icon.joinGroupCallClose"] = { upright(icons.glass_close) }
+    named["icon.joinGroupCallClose"] = { icons.glass_close }
     named["icon.groupCallInviteLarge"] = { TelegramThemeHooks.shared.image(.iconGroupCallInviteLarge).precomposed(colors.underSelectedColor) }
     var groupCallInviteMore: CGImage?
     named["icon.groupCallInviteMore"] = {
@@ -1271,7 +1271,7 @@ func telegramLoomTheme(_ presentation: TelegramPresentationTheme) -> LoomTheme {
     let images = LoomThemeImages { name in
         let boostPrefix = "icon.fragmentBoostLevel."
         if name.hasPrefix(boostPrefix), let level = Int(name.dropFirst(boostPrefix.count)) {
-            return generateDisclosureActionBoostLevelBadgeImage(text: L.boost.badgeLevel(level))
+            return upright(generateDisclosureActionBoostLevelBadgeImage(text: L.boost.badgeLevel(level)))
         }
         return named[name]?() ?? loomSymbolImage(name, colors: colors)
     }
@@ -1442,7 +1442,7 @@ func loomNamedImages(check: CGImage?, icons: TelegramIconsTheme, upright: @escap
         "icon.locationMapLocate": { icons.locationMapLocate },
         "icon.settingsNotifications": { upright(icons.settingsNotifications) },
         "icon.create_new_message_general": { upright(icons.create_new_message_general) },
-        "icon.chat_filter_add": { upright(icons.chat_filter_add) },
+        "icon.chat_filter_add": { icons.chat_filter_add },
         "icon.notificationSoundAdd": { upright(icons.notification_sound_add) },
         "icon.settingsPrivacy": { upright(icons.settingsSecurity) },
         "icon.settingsStorage": { upright(icons.settingsStorage) },
@@ -1492,14 +1492,14 @@ func loomNamedImages(check: CGImage?, icons: TelegramIconsTheme, upright: @escap
         "icon.newChatCamera": { icons.newChatCamera },
         "icon.deleteItemDisabled": { icons.deleteItemDisabled },
         "icon.resort": { icons.resort },
-        "icon.stickersAddFeatured": { upright(icons.stickersAddFeatured) },
+        "icon.stickersAddFeatured": { icons.stickersAddFeatured },
         "icon.stickersAddedFeatured": { icons.stickersAddedFeatured },
         "icon.installedStickersSuggest": { upright(icons.installed_stickers_suggest) },
         "icon.installedStickersLoop": { upright(icons.installed_stickers_loop) },
         "icon.installedStickersTrending": { upright(icons.installed_stickers_trending) },
         "icon.installedStickersArchive": { upright(icons.installed_stickers_archive) },
         "icon.installedStickersCustomEmoji": { upright(icons.installed_stickers_custom_emoji) },
-        "icon.installedStickersReactions": { upright(icons.installed_stickers_reactions) },
+        "icon.installedStickersReactions": { icons.installed_stickers_reactions },
         "icon.installedStickersDynamicOrder": { upright(icons.installed_stickers_dynamic_order) },
         "icon.dataStorageUsage": { upright(TelegramThemeHooks.shared.image(.iconStorageUsage).precomposed(flipVertical: true)) },
         "icon.dataNetworkUsage": { upright(TelegramThemeHooks.shared.image(.iconNetworkUsage).precomposed(flipVertical: true)) },
@@ -1522,7 +1522,7 @@ func loomNamedImages(check: CGImage?, icons: TelegramIconsTheme, upright: @escap
         "icon.chatSearchDown": { upright(icons.chatSearchDown) },
         "icon.chevronUp": { icons.chatSearchUp },
         "icon.chevronDown": { icons.chatSearchDown },
-        "icon.chatFilterAdd": { upright(icons.chat_filter_add) },
+        "icon.chatFilterAdd": { icons.chat_filter_add },
         "icon.proxyConnectedListItem": { icons.proxyConnectedListItem },
         "icon.proxyNextWaitingListItem": { icons.proxyNextWaitingListItem },
         "icon.proxyInfoListItem": { icons.proxyInfoListItem },
@@ -1729,7 +1729,7 @@ private final class LoomStepSliderControl: LoomNativeControl {
                 }
                 let title = fields["title"]?.text ?? ""
                 titles.append(title)
-                images.append(fields["image"].flatMap { theme.images?($0.text) })
+                images.append(fields["image"].flatMap { theme.images?($0.text) }.flatMap { NSImage(cgImage: $0, size: $0.systemSize).precomposed(flipVertical: true) })
                 values.append(fields["label"]?.text ?? title)
             } else {
                 titled = true

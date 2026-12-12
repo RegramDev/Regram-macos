@@ -16,12 +16,12 @@ import TGUIKit
 
 public func walletMoveActionIcon(_ name: String, diameter: CGFloat = 40) -> CGImage? {
     guard let glyph = NSImage(named: name)?.precomposed(.white) else { return nil }
-    return generateImage(NSMakeSize(diameter, diameter), rotatedContext: { size, context in
+    return generateImage(NSMakeSize(diameter, diameter), contextGenerator: { size, context in
         context.clear(size.bounds)
         context.addEllipse(in: size.bounds)
         context.clip()
         if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [NSColor(0x72d5fd).cgColor, NSColor(0x2a9ef1).cgColor] as CFArray, locations: [0, 1]) {
-            context.drawLinearGradient(gradient, start: .zero, end: NSMakePoint(0, size.height), options: [])
+            context.drawLinearGradient(gradient, start: NSMakePoint(0, size.height), end: .zero, options: [])
         }
         context.draw(glyph, in: size.bounds.insetBy(dx: diameter / 8, dy: diameter / 8))
     })

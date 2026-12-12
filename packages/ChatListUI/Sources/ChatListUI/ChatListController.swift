@@ -1204,7 +1204,7 @@ public class ChatListController<Context: AccountContextProtocol> : PeersListCont
             "features.hidePrivateChatActivities", "features.communityAvatarTapAction",
             "features.chatListSwipeAction", "features.showArchiveInFolders",
             "allowSavingProtectedContent", "unlimitedPinnedChats",
-            "features.keepNewChatsVisibleAtTop", "disableChatSwipeOptions", "localPremium"
+            "features.keepNewChatsVisibleAtTop", "disableChatSwipeOptions", "disableAllAds", "localPremium"
         ]
         let regramFilterChanges = regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: regramChatListKeys) |> map { _ -> Int64 in regramFilterRevision.modify { $0 &+ 1 } }
         let regramArchiveGroup: Signal<EngineChatList.GroupItem?, NoError> = makeRegramArchiveGroupSignal(account: context.account, accountId: context.peerId.toInt64(), filterSignal: filterSignal, hiddenChats: hiddenChats)

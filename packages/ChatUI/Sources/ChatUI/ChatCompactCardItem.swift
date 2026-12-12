@@ -47,6 +47,7 @@ final class ChatCompactCardItem: HostedRowItem, ChatHistoryMessageRow, ChatCompa
     let date: ChatHostSelectableText?
     let fullDate: String?
     var isSharable: Bool { listChrome?.share ?? chrome.channel?.share ?? false }
+    var hasSource: Bool { chrome.source != nil }
     var hasBubble: Bool { isBubbled }
     let compactReply: ChatCompactReply?
     let listChrome: ChatCompactChrome.List?
@@ -569,14 +570,22 @@ final class ChatCompactCardItem: HostedRowItem, ChatHistoryMessageRow, ChatCompa
     }
 
     private func share(_ geometry: ChatCompactCardGeometry) -> ChatLoomDrawnRowChrome.Button? {
-        guard isSharable else { return nil }
+        guard isSharable || chrome.source != nil else { return nil }
         return ChatCompactChrome.shareButton(bubble: geometry.bubbleFrame, stamp: geometry.stampFrame, presentation: presentation,
-                                             scale: presentation.scaleFactor)
+                                             scale: presentation.scaleFactor, source: chrome.source != nil, isLeftAligned: isLeftAligned)
     }
 
     func perform(_ region: ChatLoomTextBubble.Region) -> Bool {
         switch region {
         case .share:
+            if let source = chrome.source, let message = firstMessage {
+                if message.id.peerId == repliesPeerId, let thread = message.replyAttribute?.threadMessageId {
+                    chatInteraction.openReplyThread(thread, false, true, .comments(origin: source))
+                } else {
+                    chatInteraction.openInfo(source.peerId, true, source, nil)
+                }
+                return true
+            }
             guard isSharable, let message = firstMessage else { return false }
             ChatHistoryRowActions.share(message, interaction: chatInteraction)
             return true

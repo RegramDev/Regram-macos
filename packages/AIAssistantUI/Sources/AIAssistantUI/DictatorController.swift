@@ -38,7 +38,8 @@ public enum DictatorArtwork {
             return cached
         }
         guard let source = installed.map({ NSWorkspace.shared.icon(forFile: $0.path) }) ?? NSImage(named: "DictatorAppIcon") else {
-            return AIAssistantArtwork.badge(size: size, cornerRadius: size / 4)
+            guard let fallback = AIAssistantArtwork.badge(size: size, cornerRadius: size / 4) else { return nil }
+            return flipped ? NSImage(cgImage: fallback, size: NSMakeSize(size, size)).precomposed(flipVertical: true) : fallback
         }
         let composed = NSImage(size: NSMakeSize(size, size), flipped: false) { rect in
             let radius = size * 0.225
