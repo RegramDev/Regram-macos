@@ -17,13 +17,13 @@ def replace_once(source, old, new):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--products", type=Path, default=ROOT / "packages/RegramCore/.build/release")
+    parser.add_argument("--products", type=Path, default=ROOT / "packages/RezaCore/.build/release")
     args = parser.parse_args()
     shared = (ROOT / "tools/tests/regram-network-policy/NetworkEditorChecks.swift").read_text().split("struct EditorPeerId", 1)[0]
     shared = replace_once(shared, "case none, next, loading, switchable(Bool), contextSelector", "case none, next, loading, context(String), switchable(Bool), contextSelector")
     shared = replace_once(shared, '        case .loading: return "loading"\n', '        case .loading: return "loading"\n        case let .context(value): return value\n')
     shared = replace_once(shared, "updateDatas: @escaping ([InputDataIdentifier: InputDataValue]) -> InputDataValidation,", "updateDatas: @escaping ([InputDataIdentifier: InputDataValue]) -> InputDataValidation = { _ in .fail(.none) },")
-    production = (ROOT / "packages/RegramUI/Sources/RegramUI/RegramDatacenterController.swift").read_text()
+    production = (ROOT / "packages/RezaUI/Sources/RezaUI/RegramDatacenterController.swift").read_text()
     if production.count("NSPasteboard.general") != 2:
         raise RuntimeError("Review the changed clipboard boundary")
     production = "\n".join(line for line in production.splitlines() if not line.startswith("import "))
@@ -36,7 +36,7 @@ def main():
         source = directory / "DatacenterChecks.swift"
         source.write_text(shared + "\n" + probe + "\n" + (HERE / "DatacenterChecks.swift").read_text() + "\n" + production)
         binary = directory / "datacenter-checks"
-        subprocess.run(["xcrun", "swiftc", "-O", "-D", "STABLE", "-parse-as-library", "-target", platform.machine() + "-apple-macos12.0", "-I", str(args.products), str(args.products / "RegramCore.o"), str(args.products / "SwiftSignalKit.o"), str(source), "-o", str(binary)], check=True)
+        subprocess.run(["xcrun", "swiftc", "-O", "-D", "STABLE", "-parse-as-library", "-target", platform.machine() + "-apple-macos12.0", "-I", str(args.products), str(args.products / "RezaCore.o"), str(args.products / "SwiftSignalKit.o"), str(source), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
 
 

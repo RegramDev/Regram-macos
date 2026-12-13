@@ -62,7 +62,7 @@ final class StoryMediaFlowTests: XCTestCase {
 
     func testDeleteSelectionSendsTheIdsDescribedInThePrompt() throws {
         let flow = try Flow(screen: "stories.media.panel")
-        flow.updatePanel(selection: [51, 52])
+        flow.updatePanel(selection: [52, 51])
         try flow.tap("delete")
         flow.updatePanel(selection: [52, 54, 55])
         XCTAssertEqual(flow.selectionConfirmation?.ids, [51, 52])
@@ -249,7 +249,7 @@ final class StoryMediaFlowTests: XCTestCase {
         XCTAssertEqual(flow.chipIds, ["chip.-1", "chip.7", "chip.5", "chip.-2"])
         flow.updateAlbums(Self.albums(selected: -1, access: false))
         XCTAssertTrue(try flow.element("chip.5").style.moveDisabled)
-        flow.updateAlbums(.record(["chips": .list([Self.chip(-1, "all", selected: true), Self.chip(5, "album", title: "Trips"), Self.chip(-2, "add")]), "access": .bool(true), "reorder": .bool(false), "shareable": .bool(false), "ink": .string("text"), "fill": .string("text@0.05")]))
+        flow.updateAlbums(.record(["collections": .list([Self.chip(-1, "all", selected: true), Self.chip(5, "album", title: "Trips"), Self.chip(-2, "add")]), "access": .bool(true), "hasAddress": .bool(false), "ink": .null, "selectionFill": .null]))
         XCTAssertTrue(try flow.element("chip.5").style.moveDisabled)
     }
 
@@ -258,7 +258,7 @@ final class StoryMediaFlowTests: XCTestCase {
         var record = Self.albums(selected: -1)
         if case var .record(fields) = record {
             fields["ink"] = .string("#ff0000ff")
-            fields["fill"] = .string("#ff00000d")
+            fields["selectionFill"] = .string("#ff00000d")
             record = .record(fields)
         }
         flow.updateAlbums(record)
@@ -276,24 +276,23 @@ final class StoryMediaFlowTests: XCTestCase {
 
     static func albums(selected: Int, access: Bool = true, shareable: Bool = false) -> Value {
         .record([
-            "chips": .list([chip(-1, "all", selected: selected == -1), chip(5, "album", title: "Trips", selected: selected == 5), chip(7, "album", title: "Pets", selected: selected == 7)] + (access ? [chip(-2, "add")] : [])),
+            "collections": .list([chip(-1, "all", selected: selected == -1), chip(5, "album", title: "Trips", selected: selected == 5), chip(7, "album", title: "Pets", selected: selected == 7)] + (access ? [chip(-2, "add")] : [])),
             "access": .bool(access),
-            "reorder": .bool(access),
-            "shareable": .bool(shareable),
-            "ink": .string("text"),
-            "fill": .string("text@0.05"),
+            "hasAddress": .bool(shareable),
+            "ink": .null,
+            "selectionFill": .null,
         ])
     }
 
     static func story(_ id: String, views: String = "", privacy: Value = .null, duration: String = "") -> Value {
-        .record(["id": .string(id), "art": .string("storyTile:\(id)"), "duration": .string(duration), "streamable": .bool(false), "live": .bool(false), "views": .string(views), "privacy": privacy, "tl": .double(0), "tr": .double(0), "bl": .double(0), "br": .double(0), "label": .string("Story"), "value": .string("")])
+        .record(["id": .string(id), "art": .string("storyTile:\(id)"), "duration": .string(duration), "streamable": .bool(false), "live": .bool(false), "views": .string(views), "privacy": privacy, "tl": .double(0), "tr": .double(0), "bl": .double(0), "br": .double(0), "date": .string("Nov 21"), "seenCount": .null, "spokenDuration": .null])
     }
 
-    static func grid(rows: [[Value]], selected: [String]? = nil, empty: String = "", header: String = "", standalone: Bool = false, selectedImage: Value = .null) -> Value {
+    static func grid(rows: [[Value]], selected: [String]? = nil, empty: String = "", showArchiveHeader: Bool = false, standalone: Bool = false, selectedImage: Value = .null) -> Value {
         var selection: [String: Value] = [:]
         for id in selected ?? [] { selection[id] = .bool(true) }
         return .record([
-            "standalone": .bool(standalone), "transparent": .bool(false), "albums": .bool(false), "header": .string(header), "top": .double(0), "bottom": .double(0),
+            "standalone": .bool(standalone), "transparent": .bool(false), "albums": .bool(false), "showArchiveHeader": .bool(showArchiveHeader), "top": .double(0), "bottom": .double(0),
             "empty": .string(empty), "selecting": .bool(selected != nil), "selected": .record(LoomRecord(selection)), "selectedImage": selectedImage,
             "block": .double(600), "left": .double(0), "tileWidth": .double(149), "tileHeight": .double(201), "radius": .double(20),
             "ink": .string("text"), "gray": .string("secondary"), "accent": .string("accent"), "fill": .string("card"), "accentText": .string("accentText"),
@@ -394,8 +393,8 @@ final class StoryMediaFlowTests: XCTestCase {
 
     func testArchiveHeaderShowsAboveTheGrid() throws {
         let flow = try Flow(screen: "stories.media.grid")
-        flow.updateGrid(Self.grid(rows: [[Self.story("a")]], header: "Only you", standalone: true))
-        XCTAssertEqual(try flow.text(in: "header"), "Only you")
+        flow.updateGrid(Self.grid(rows: [[Self.story("a")]], showArchiveHeader: true, standalone: true))
+        XCTAssertEqual(try flow.text(in: "header"), "Only you can see archived stories unless you choose to post them to your profile.")
     }
 
     func testStoryMenuItems() throws {
@@ -558,18 +557,18 @@ final class StoryMediaFlowTests: XCTestCase {
             for _ in 0..<4 { root.deleteLastPathComponent() }
             let url = root.appendingPathComponent("StoriesUI/Sources/StoriesUI/Loom/\(screen).loom")
             let document = try LoomCompiler.compile(String(contentsOf: url, encoding: .utf8), prelude: LoomPrelude.telegram, libraries: libraries, trust: .app)
-            let environment = DefaultEnvironment(strings: ["StoryMedia.DeleteConfirm_other": "Are you sure you want to delete %d stories?"])
+            let environment = DefaultEnvironment(strings: ["StoryMedia.DeleteConfirm_other": "Are you sure you want to delete %d stories?", "StoryMedia.ArchiveText": "Only you can see archived stories unless you choose to post them to your profile."])
             runtime = LoomRuntime(document: try Document(data: document.encoded()), environment: environment, lazy: screen != "stories.media.grid", libraries: libraries, trust: .app)
             runtime.activateSources()
             _ = runtime.flush()
         }
 
         static func panel(selection: [Int], archived: Bool, onStage: Bool, access: Bool, album: Bool, hasItems: Bool, ink: String) -> Value {
-            .record(["selection": .list(selection.map(Value.int)), "archived": .bool(archived), "onStage": .bool(onStage), "access": .bool(access), "album": .bool(album), "hasItems": .bool(hasItems), "ink": .string(ink), "tint": .null, "addTint": .string("accent")])
+            .record(["selection": .list(selection.map(Value.int)), "archived": .bool(archived), "onStage": .bool(onStage), "access": .bool(access), "selectedCollection": .int(album ? 5 : -1), "itemCount": .int(hasItems ? 1 : 0), "ink": .string(ink), "tint": .null])
         }
 
         static func bar(selecting: Bool, archived: Bool, hasItems: Bool) -> Value {
-            .record(["selecting": .bool(selecting), "archived": .bool(archived), "hasItems": .bool(hasItems)])
+            .record(["selecting": .bool(selecting), "archived": .bool(archived), "itemCount": .int(hasItems ? 1 : 0)])
         }
 
         func updatePanel(selection: [Int] = [], archived: Bool = false, onStage: Bool = true, access: Bool = false, album: Bool = false, hasItems: Bool = true, ink: String = "text") {

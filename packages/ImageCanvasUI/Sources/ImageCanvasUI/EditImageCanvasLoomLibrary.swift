@@ -11,7 +11,7 @@ import Postbox
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramMedia
+import LottiePlayer
 import TelegramTheme
 import TextRecognizing
 import TGUIKit
@@ -1734,7 +1734,7 @@ enum EditImageCanvasLoomLibrary {
             "currentColor": .string("#" + currentColor.hexString),
             "currentColorAlpha": .double(Double(currentColor.alpha)),
             "currentColorIsPreset": .bool(isPreset),
-            "currentColorName": .string(editImageCanvasColorName(currentColor)),
+            "currentColorKey": .string(currentColor.accessibilityHueKey),
             "hasSizeSlider": .bool(state.currentSizeValue != nil),
             "sizeSliderValue": .double(Double(state.currentSizeValue ?? 0.5)),
             "sizePreviewDiameter": .double(Double(sizePreviewDiameter)),

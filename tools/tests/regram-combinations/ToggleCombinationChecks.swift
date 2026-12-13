@@ -6,8 +6,8 @@ import GeneralRows
 import TelegramCore
 import Postbox
 import ChatHistoryModel
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import SwiftSignalKit
 
 let fixtureSuite = "RegramToggleCombinationChecks." + UUID().uuidString

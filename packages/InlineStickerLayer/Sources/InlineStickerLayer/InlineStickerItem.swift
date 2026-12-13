@@ -1,4 +1,5 @@
 import Cocoa
+import IdentifiedEquatable
 import TelegramUtils
 import LoomNative
 import TelegramCore
@@ -6,17 +7,18 @@ import Postbox
 import SwiftSignalKit
 import InputView
 import TelegramTheme
-import TelegramMedia
+import LottiePlayer
 
 public final class InlineStickerItem : NSObject {
 
-    public enum Source : Equatable {
+    public enum Source : ValueEquatable {
         case attribute(TextInputTextCustomEmojiAttribute)
         case reference(StickerPackItem)
         case avatar(EnginePeer)
         case rendered(CGImage)
 
-        public static func == (lhs: Source, rhs: Source) -> Bool {
+        public func isValueEqual(to rhs: Source) -> Bool {
+            let lhs = self
             switch (lhs, rhs) {
             case let (.attribute(l), .attribute(r)):
                 return l.hasSameRendering(as: r)

@@ -3,7 +3,7 @@ import Postbox
 import TelegramCore
 import TelegramContext
 import InputView
-import RegramCore
+import RezaCore
 
 private func regramPanguInput(_ input: ChatTextInputState) -> ChatTextInputState {
     let protected = input.messageTextEntities([.Links, .Mentions, .Hashtags, .Commands]).compactMap { entity -> Range<Int>? in

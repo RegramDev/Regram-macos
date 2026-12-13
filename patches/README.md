@@ -1,8 +1,8 @@
-# Regram TelegramCore patch
+# Reza TelegramCore patch
 
-`regram-telegram-core.patch` applies directly on the macOS repository's pinned `telegram-ios` revision `b919624ae54abe93270a0b53074563f5f507295e`.
+`reza-telegram-core.patch` applies on top of `scripts/telegram-ios-macos.patch` on the macOS repository's pinned `telegram-ios` revision `4334a025cfdfcbf10ed5d98d5f07914797e7c19f`.
 
-Run `bash scripts/prepare-regram-core.sh` after initializing that submodule and before opening the workspace. `scripts/configure_frameworks.sh` also runs it. Repeating it is safe; a conflicting checkout produces an error without overwriting local changes.
+Run `bash scripts/prepare-reza-core.sh` after initializing that submodule and before opening the workspace. `scripts/configure_frameworks.sh` also runs it. Repeating it is safe; a conflicting checkout produces an error without overwriting local changes.
 
 The patch contains account-scoped Regram policy hooks, message retention and edit attributes, local overflow pins, transcription provenance, external translation provenance, audio draining for transcription, the two local Swift Package path repairs needed by this checkout, and automatic Metal shader compilation for Xcode 27. It preserves the macOS core's server-message merge and adaptive Rust download scheduling.
 

@@ -4,7 +4,7 @@ import TelegramCore
 import Postbox
 import TelegramContext
 import SwiftSignalKit
-import RegramCore
+import RezaCore
 import TelegramTheme
 
 private struct LocalAppearance: Codable {

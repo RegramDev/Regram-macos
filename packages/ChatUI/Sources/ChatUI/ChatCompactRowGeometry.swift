@@ -39,6 +39,7 @@ struct ChatCompactRowGeometry: Equatable {
         init(_ text: LoomHostTextLayout) {
             size = text.size
             lastLine = ChatCompactRowGeometry.lastLine(text)
+            forcesLine = text.lines.last?.chatFirstRunIsRTL ?? false
         }
     }
 
@@ -267,7 +268,7 @@ struct ChatCompactRowGeometry: Equatable {
                 if leftInset + chrome.forwardInset + lastLine.width + (rightSize.width + Self.dateGap) > blockWidth {
                     additional = rightSize.height
                 }
-            } else if max(contentSize.width, titleWidth) < lastLine.width + (rightSize.width + Self.dateGap) {
+            } else if max(contentSize.width, titleWidth, input.reactions?.size.width ?? 0) < lastLine.width + (rightSize.width + Self.dateGap) {
                 additional = rightSize.height
             }
         } else if input.text.forcesLine || (input.webpage != nil && !input.webpageAbove) {
@@ -280,18 +281,7 @@ struct ChatCompactRowGeometry: Equatable {
 
         var width = contentSize.width
         if additional == nil && rightSize.width > 0, let lastLine, lastLine.single {
-            width = max(width, lastLine.width)
-            if width + rightSize.width < blockWidth {
-                if lastLine.width + rightSize.width > contentSize.width {
-                    width += rightSize.width + Self.dateGap + Self.bubbleInset * 2
-                } else {
-                    width += Self.innerInset
-                }
-            } else {
-                let add = lastLine.width + rightSize.width + Self.dateGap - width
-                if add > 0 { width += add }
-                width += Self.innerInset
-            }
+            width = max(contentSize.width, lastLine.width + rightSize.width + Self.dateGap) + Self.innerInset
         } else {
             width += Self.innerInset
         }

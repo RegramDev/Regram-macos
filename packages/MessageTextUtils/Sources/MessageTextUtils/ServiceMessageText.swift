@@ -1,6 +1,5 @@
 import Cocoa
 import TelegramCore
-import TGCurrencyFormatter
 import Postbox
 import LoomNative
 import SwiftSignalKit
@@ -10,10 +9,8 @@ import InputView
 import Localization
 import TelegramTheme
 import TelegramUtils
-import TelegramMediaUtils
 import MessageUtils
 import TelegramContext
-import SecureIdUtils
 import InlineStickerLayer
 
 func incomingGramTransferPreviewText(_ message: Message, accountPeerId: PeerId, includeDiamond: Bool) -> String? {

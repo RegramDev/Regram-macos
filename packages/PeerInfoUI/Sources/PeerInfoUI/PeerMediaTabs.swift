@@ -3,11 +3,12 @@ import SwiftSignalKit
 import TelegramCore
 import Postbox
 import TelegramContext
-import HiddenChats
+import HiddenChatHooks
+import InputDataUI
 import ChatHistoryModel
 import TelegramLinks
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 func peerMediaAvailableTabs(context: any AccountContextProtocol, peerId: PeerId, threadInfo: ThreadInfo?, isProfileIntended: Bool, hasMembersPage: Bool, hasCommonGroups: Bool, hasSimilarChannels: Bool, hasSimilarBots: Bool, hasSaved: Bool, storyListContext: StoryListContext, archiveStoryListContext: StoryListContext?, tagsList: [PeerMediaCollectionMode]) -> Signal<[(tag: PeerMediaCollectionMode, exists: Bool, hasLoaded: Bool)], NoError> {
         let membersTab:Signal<(tag: PeerMediaCollectionMode, exists: Bool, hasLoaded: Bool), NoError>
@@ -176,7 +177,7 @@ func peerMediaAvailableTabs(context: any AccountContextProtocol, peerId: PeerId,
         
         let mainTab = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.ProfileMainTab(id: peerId))
         
-        let opensWithoutHistory = HiddenChatsContext.context(for: context.account).current.opensWithoutHistory(peerId)
+        let opensWithoutHistory = FeatureHiddenChatsHooks.context(for: context.account).current.opensWithoutHistory(peerId)
         let combinedTabs = combineLatest(membersTab, combineLatest(tabItems), commonGroupsTab, storiesTab, archiveStoriesTab, similarChannels, similarBots, savedMessagesTab, savedTab, giftsTab, pollsTab, mainTab)
         return combineLatest(combinedTabs, regramPreferenceChanges(accountId: context.peerId.toInt64())) |> map { combined, _ -> [(tag: PeerMediaCollectionMode, exists: Bool, hasLoaded: Bool)] in
             let (members, generalTabs, commonGroups, stories, archiveStories, similarChannels, similarBots, savedMessagesTab, savedTab, giftsTab, pollsTab, mainTab) = combined

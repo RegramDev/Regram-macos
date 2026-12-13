@@ -1,7 +1,6 @@
 import Cocoa
 import FoundationUtils
 import TelegramCore
-import TGCurrencyFormatter
 import Postbox
 import LoomNative
 import SwiftSignalKit
@@ -11,10 +10,9 @@ import InputView
 import Localization
 import TelegramTheme
 import TelegramUtils
-import TelegramMediaUtils
+import MessageMedia
 import MessageUtils
 import TelegramContext
-import SecureIdUtils
 import InlineStickerLayer
 
 public enum MessageTextMediaViewType {

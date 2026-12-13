@@ -4,10 +4,11 @@ meta closeButton = true
 meta width = 400
 meta height = 520
 
+import "./ai.error.loom"
 import ui
 import ai
 
-state original = ["id": "", "title": "", "json": ""]
+state original = ["id": "", "title": "", "json": "", "pinned": true]
 state name = ""
 state icon = ""
 state iconFileId = nil
@@ -19,8 +20,8 @@ state error = ""
 state showInChat = true
 state canDelete = false
 state canPickEmoji = false
-state deleteInfo = ""
 
+func scriptProblemText(problem) = problem.line != nil ? l10n("AIShortcut.Line_other", problem.line, problem.message) : problem
 func canWrite() = describe != "" && !generating
 
 on input(id, text) {
@@ -29,7 +30,10 @@ on input(id, text) {
 }
 on submit(id) { emit("primary") }
 on primary() { ai.saveShortcut("saved", original.json, name, icon, iconFileId, script, showInChat) }
-on saved(problem) { if problem == "" { ui.done() } else { error = problem; ui.shake("script") } }
+on saved(problem) {
+    let message = scriptProblemText(problem)
+    if message == "" { ui.done() } else { error = message; ui.shake("script") }
+}
 on emoji(text, fileId) { icon = text; pickedIcon = text; iconFileId = fileId }
 on write() {
     if canWrite() {
@@ -40,13 +44,14 @@ on write() {
 }
 on written(problem, shortcut) {
     generating = false
-    if problem != "" { error = problem } else {
+    let message = clientErrorText(problem)
+    if message != "" { error = message } else {
         let wasEmpty = script == ""
         script = shortcut.script
         describe = ""
         if name == "" || shortcut.title != "" && wasEmpty { name = shortcut.title }
         if icon == "" { icon = shortcut.icon; pickedIcon = "" }
-        error = shortcut.problem
+        error = scriptProblemText(shortcut.problem)
     }
 }
 on step(line) { script = ai.appendShortcutStep(script, line); error = "" }
@@ -54,7 +59,7 @@ on toggle(id) { showInChat = !showInChat }
 on deleteConfirmed() { ai.deleteShortcut(original.id); ui.done("deleted") }
 
 component StepsHelp(text) {
-    Text(text).font(size: 12).color(.listGray).markdown().padding(leading: 34, top: 9, bottom: 2, trailing: 20)
+    Text(text).font(size: 12).color(.listGray).markdown().padding(leading: headerInset, top: 9, bottom: 2, trailing: pageInset)
 }
 
 Screen {
@@ -88,7 +93,7 @@ Screen {
         InputRow(text: $script, id: "script", placeholder: l10n("AIShortcut.EditorController.ScriptPlaceholder"), limit: 6000, counter: true)
         RowSeparator()
         HStack(spacing: 0) { RowTitle(text: l10n("AIShortcut.EditorController.AddStep"), color: "accent"); Spacer() }
-            .padding(h: 14).frame(minHeight: 40).fillWidth().pressColor(.highlight).tapOnPress().id("steps")
+            .padding(h: rowInset).frame(minHeight: 40).fillWidth().pressColor(.highlight).tapOnPress().id("steps")
             .onTap { ui.menu("step", stepExamples()) }
             .onMenu { ui.menu("step", stepExamples()) }
     }
@@ -100,7 +105,7 @@ Screen {
         SectionGap()
         Card {
             ActionRow(title: l10n("AIShortcut.EditorController.DeleteShortcut"), id: "delete", color: "red")
-                .onTap { ui.confirm("deleteConfirmed", l10n("AIAssistant.Shortcuts.DeleteShortcut", original.title), deleteInfo, l10n("AIAssistant.Shortcuts.Delete")) }
+                .onTap { ui.confirm("deleteConfirmed", l10n("AIAssistant.Shortcuts.DeleteShortcut", original.title), l10n(original.pinned ? "AIShortcut.ChipMenu.RemovedFromAllChats" : "AIShortcut.ChipMenu.RemovedFromLibrary"), l10n("AIAssistant.Shortcuts.Delete")) }
         }
     }
     SectionGap()

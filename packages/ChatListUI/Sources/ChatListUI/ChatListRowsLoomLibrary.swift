@@ -1,4 +1,5 @@
 import Cocoa
+import ChatPermissions
 import CoreText
 import TGUIKit
 import ColorPalette
@@ -8,7 +9,7 @@ import SwiftSignalKit
 import DateUtils
 import TelegramContext
 import Localization
-import PremiumStatusUI
+import PremiumStatusViews
 import TelegramTheme
 import TelegramUtils
 import MessageUtils
@@ -23,17 +24,18 @@ import LoomUI
 import InAppSettings
 import AvatarUI
 import InlineStickerLayer
-import TelegramMedia
-import TelegramMediaUtils
-import HTMLBubbles
+import LottiePlayer
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import ChatHistoryModel
-import RegramCore
+import RezaCore
 
 enum ChatListLoomRows {
     static func key(_ id: UIChatListEntryId) -> String {
         switch id {
-        case let .chatId(itemId, peerId, _):
-            return "c\(itemKey(itemId)).\(peerId.toInt64()).-1"
+        case let .chatId(itemId, peerId, index):
+            return "c\(itemKey(itemId)).\(peerId.toInt64()).\(index)"
         case let .groupId(group):
             switch group {
             case .root: return "g0"
@@ -54,6 +56,13 @@ enum ChatListLoomRows {
         case .aiAssistant: return "aiAssistant"
         case let .aiChat(id): return "aiChat.\(id)"
         }
+    }
+
+    static func selectionKey(_ id: UIChatListEntryId, folderId: Int32) -> String {
+        if case let .chatId(itemId, peerId, _) = id {
+            return key(.chatId(itemId, peerId, folderId))
+        }
+        return key(id)
     }
 
     private static func itemKey(_ id: EngineChatList.Item.Id) -> String {
@@ -111,7 +120,7 @@ enum ChatListLoomRows {
         case let .aiChat(item, appearMode, hideContent):
             return (chat(item.peer, AIChatListRowItem.previewMessages(item), readState: AIChatListRowItem.readState(item), appearMode: appearMode, hideContent: hideContent), Synthetic(title: item.title, pinned: item.pinned != nil, card: false))
         case let .htmlDemo(_, id):
-            guard let demo = HTMLDemoCatalog.chat(id) else { return nil }
+            guard let demo = ChatHTMLDemoHooks.shared.chatPreview(id) else { return nil }
             return (chat(EnginePeer(demo.peer), HTMLDemoChatListRowItem.previewMessages(demo), readState: nil), Synthetic(title: nil, pinned: false, card: false))
         default:
             return nil
@@ -122,8 +131,9 @@ enum ChatListLoomRows {
         guard case var .record(fields) = record else { return record }
         if let title = synthetic.title {
             fields["title"] = .string(title)
-            let badge = fields["badge"]?.text ?? ""
-            fields["label"] = .string(badge != "" && badge != " " ? "\(title), \(badge)" : title)
+            fields["label"] = nil
+            fields["myNotes"] = nil
+            fields["peerless"] = nil
         }
         fields["pinned"] = .bool(synthetic.pinned)
         fields["card"] = .bool(synthetic.card)
@@ -132,6 +142,7 @@ enum ChatListLoomRows {
         }
         fields["canMove"] = .bool(false)
         fields["tags"] = .list([])
+        fields["tagLayout"] = nil
         fields["swipeLeading"] = .list([])
         fields["swipeTrailing"] = .list([])
         return .record(fields)
@@ -404,7 +415,7 @@ enum ChatListLoomRows {
             authorPrefix = ""
         }
         main.append(authorPrefix, color: primary)
-        let preview = chatListText(account: context.account, for: message, draft: draft, isPremium: context.isPremium).previewPrefix(lines: 2)
+        let preview = ChatListLockdownPreview.text(chatListText(account: context.account, for: message, draft: draft, isPremium: context.isPremium), message: message, draft: draft).previewPrefix(lines: 2)
         if case let .spans(spans) = chipSpans(preview, base: colors.grayText, block: nil, leadingTopic: fastTrack) { main.append(spans) }
 
         let textWidth = max(1, width - 20)
@@ -551,7 +562,7 @@ enum ChatListLoomRows {
 
     private static let tagWidths = Atomic<[TagWidthKey: CGFloat]>(value: [:])
 
-    private static let tagRecordShape = LoomShape.of(sorted: ["color", "fill", "invertOnSelection", "selectedSpans", "spans", "text"])
+    private static let tagRecordShape = LoomShape.of(sorted: ["color", "fill", "invertOnSelection", "selectedSpans", "spans", "text", "width"])
     private static let folderTagOverflowColor = 7
 
     static func applyFolderTagTheme(_ theme: inout LoomTheme, presentation: TelegramPresentationTheme) {
@@ -581,12 +592,12 @@ enum ChatListLoomRows {
         }
     }
 
-    private static func tagRecords(_ folders: [ChatListFilter], availableWidth: CGFloat, context: any AccountContextProtocol) -> [Value] {
+    private static func tagRecords(_ folders: [ChatListFilter], availableWidth: CGFloat, context: any AccountContextProtocol) -> (items: [Value], layout: Value) {
         let palette = theme.colors
         let monochrome = palette.parent.isMonochrome
         let font = NSFont.bold(10)
         let invertOnSelection = context.layout != .single && !palette.hasSubtleListSelection
-        var tags: [(width: CGFloat, record: Value)] = []
+        var tags: [Value] = []
         for tab in folders {
             guard let color = tab.data?.color else { continue }
             let index = abs(Int(color.rawValue) % Self.folderTagOverflowColor)
@@ -616,24 +627,12 @@ enum ChatListLoomRows {
                     width = measured
                 }
             }
-            tags.append((width, tagRecord(title, foreground: foreground, colorIndex: index, invertOnSelection: invertOnSelection,
-                                          spans: spans, selectedSpans: selectedSpans)))
+            tags.append(tagRecord(title, foreground: foreground, colorIndex: index, invertOnSelection: invertOnSelection,
+                                  spans: spans, selectedSpans: selectedSpans, width: width))
         }
-        var shown = tags.count
-        var maxX: CGFloat = 0
-        for (i, tag) in tags.enumerated() {
-            maxX += tag.width + 4 + 3
-            if maxX + 20 > availableWidth - 20 {
-                shown = i
-                break
-            }
-        }
-        var out = tags.prefix(shown).map(\.record)
-        if shown < tags.count {
-            out.append(tagRecord("+\(tags.count - shown)", foreground: monochrome ? palette.text : palette.grayIcon,
-                                 colorIndex: folderTagOverflowColor, invertOnSelection: invertOnSelection))
-        }
-        return out
+        let overflow = tagRecord("", foreground: monochrome ? palette.text : palette.grayIcon,
+                                 colorIndex: folderTagOverflowColor, invertOnSelection: invertOnSelection)
+        return (tags, .record(["availableWidth": .double(Double(availableWidth)), "overflow": overflow]))
     }
 
     private static func tagCaptionWidth(_ title: String, font: NSFont, width: CGFloat) -> CGFloat {
@@ -647,9 +646,9 @@ enum ChatListLoomRows {
     }
 
     private static func tagRecord(_ title: String, foreground: NSColor, colorIndex: Int, invertOnSelection: Bool,
-                                  spans: Value = .spans(.empty), selectedSpans: Value = .null) -> Value {
+                                  spans: Value = .spans(.empty), selectedSpans: Value = .null, width: CGFloat = 0) -> Value {
         .record(LoomRecord(shape: tagRecordShape, values: [.string(hex(foreground)), .string(folderTagFill(colorIndex)),
-                                                         .bool(invertOnSelection), selectedSpans, spans, .string(title)]))
+                                                         .bool(invertOnSelection), selectedSpans, spans, .string(title), .double(Double(width))]))
     }
 
     static let mediaPreviewPrefix = "chatlist-preview:"
@@ -690,25 +689,26 @@ enum ChatListLoomRows {
     }
 
     private static let chatRecordShape = LoomShape.of(sorted: [
-        "activity", "archived", "assistant", "avatar", "badge", "badgeMuted", "badgeWidth", "call", "canDrop", "canMove", "canPreview", "closed",
-        "community", "compact", "date", "forum", "forumOpen", "gram", "height", "hidden", "iconSize", "iconY",
-        "id", "inset", "kind", "label", "live", "liveTop", "mark", "mediaPreviews", "mention", "miniApp", "miniAppButton", "miniAppTextWidth", "monoforum", "muted",
-        "next", "online", "peerId", "pinned", "poll", "reaction", "ring", "secret", "sender", "senderMax", "stack",
-        "star", "state", "status", "statusWidth", "storyReply", "storyTap", "swipeLeading", "swipeTrailing", "tags", "text", "textActive",
-        "timer", "title", "titleAdornmentGap", "titleColor", "titleDateGap", "titleGap", "topic", "topicIcon", "topicMax", "topics", "typing",
+        "activity", "archived", "assistant", "avatar", "badge", "badgeMuted", "badgeWidth", "call", "canDrop", "canMove",
+        "canPreview", "closed", "community", "compact", "date", "dateContext", "forum", "forumOpen", "forumSelected", "gram",
+        "height", "hidden", "iconSize", "iconY", "id", "inset", "kind", "label", "live", "liveTop", "mark", "mediaPreviews", "mention", "miniApp",
+        "miniAppButton", "miniAppTextWidth", "monoforum", "muted", "myNotes", "next", "online", "peerId", "pinned", "poll",
+        "reaction", "ring", "secret", "sender", "senderMax", "stack", "star", "state", "status", "statusWidth",
+        "storyReply", "storyTap", "swipeLeading", "swipeTrailing", "tagLayout", "tags", "text", "textActive", "timer", "title", "titleAdornmentGap", "titleColor",
+        "titleDateGap", "titleGap", "topic", "topicIcon", "topicMax", "topics", "typing",
     ])
 
     private static let archiveRecordShape = LoomShape.of(sorted: [
-        "animate", "avatar", "badge", "badgeMuted", "call", "collapsed", "community", "compact", "date", "height",
-        "hidden", "id", "kind", "label", "live", "liveTop", "lottie", "next", "online", "peerId", "ring", "stack",
-        "star", "storyTap", "swipeLeading", "swipeTrailing", "text", "timer", "title", "topicIcon",
+        "animate", "archiveHidden", "avatar", "badgeMuted", "call", "collapsed", "community", "compact", "date", "height",
+        "hidden", "id", "kind", "live", "liveTop", "next", "online", "peerId", "stack", "star", "stories", "swipeLeading",
+        "swipeTrailing", "text", "timer", "topicIcon", "unreadCount",
     ])
 
     static let stubRecordShape = LoomShape.of(sorted: ["height", "id", "kind"])
     static let spaceRecordShape = LoomShape.of(sorted: ["id", "kind"])
 
     static func record(_ entry: UIChatListEntry, key: String, groupId: EngineChatList.Group, savedMessages: Bool = false, context: any AccountContextProtocol, width: CGFloat = 0, dates: DateCache? = nil, topicsOverride: Bool? = nil,
-                       previousFolderTagTopicWidth: CGFloat = 0, ignoresDraft: Bool = false, previewMessages: [Message]? = nil) -> Value? {
+                       previousFolderTagTopicWidth: CGFloat = 0, ignoresDraft: Bool = false, previewMessages: [Message]? = nil, allowCompact: Bool = true) -> Value? {
         guard case let .chat(item, activities, addition, _, _, selectedForum, appearMode, hideContent, _, _, canPreview, assistantReply) = entry else { return nil }
         let renderedPeer = item.renderedPeer
         guard let peer = renderedPeer.chatMainPeer?._asPeer() else {
@@ -730,7 +730,7 @@ enum ChatListLoomRows {
         let originalMessages = item.messages.map { $0._asMessage() }
         let messages = (previewMessages ?? originalMessages).filter { !$0.rgIsRevoked && !regramShouldHideMessage($0, accountId: context.peerId.toInt64()) }
         let message = messages.first(where: { !$0.text.isEmpty }) ?? messages.first
-        let latestMessage = originalMessages.first ?? message
+        let latestMessage = messages.first ?? (originalMessages.isEmpty ? nil : (previewMessages == nil && originalMessages.count == messages.count ? originalMessages.first : nil))
         let isSecret = renderedPeer.peers[renderedPeer.peerId]?._asPeer() is TelegramSecretChat
         let colors = theme.colors
 
@@ -738,32 +738,36 @@ enum ChatListLoomRows {
         if let channel = peer as? TelegramChannel, !channel.hasPermission(.sendSomething) { draft = nil }
         if draft?.text.isEmpty == true { draft = nil }
 
-        let title: String
+        let title: Value
         let avatar: String
+        var myNotes: Value = .null
         var topicIcon = ""
         if let thread {
-            title = thread.data.info.title
+            title = .string(thread.data.info.title)
             avatar = ""
             topicIcon = ":\(thread.data.info.icon ?? 0):\(thread.data.info.iconColor):\(thread.id == 1 ? 1 : 0):" + thread.data.info.title
         } else if savedMessages, peer.id == context.peerId {
-            title = L.peer.myNotes
+            title = .null
+            myNotes = .bool(true)
             avatar = ChatListLoomLibrary.myNotesAvatar
         } else if peer.id.isAnonymousSavedMessages {
-            title = peer.displayTitle
+            title = .string(peer.displayTitle)
             avatar = ChatListLoomLibrary.hiddenAuthorAvatar
         } else if peer.id == context.peerId {
-            title = L.peer.savedMessages
+            title = .null
+            myNotes = .bool(false)
             avatar = ChatListLoomLibrary.savedAvatar
         } else if peer.id == repliesPeerId {
-            title = peer.displayTitle
+            title = .string(peer.displayTitle)
             avatar = ChatListLoomLibrary.repliesAvatar
         } else if peer.isMonoForum, let main = renderedPeer.chatOrMonoforumMainPeer?._asPeer() {
-            title = main.displayTitle
+            title = .string(main.displayTitle)
             avatar = LoomPeerAvatars.name(peer.id)
         } else {
-            title = RGGroupRemarks.shared.name(accountId: context.peerId.toInt64(), peerId: peer.id.toInt64()) ?? peer.displayTitle
+            title = .string(RGGroupRemarks.shared.name(accountId: context.peerId.toInt64(), peerId: peer.id.toInt64()) ?? peer.displayTitle)
             avatar = LoomPeerAvatars.name(peer.id)
         }
+        let timer: Value = !isTopic ? item.autoremoveTimeout.map { .record(["seconds": .int(Int($0))]) } ?? .string("") : .string("")
 
         var date = ""
         if let latestMessage {
@@ -775,11 +779,17 @@ enum ChatListLoomRows {
         let closed = draft == nil && latestMessage != nil && closedTopic
         let state = closed ? "" : outgoingState(item: item, message: latestMessage, draft: draft, peer: peer, threadData: thread?.data, context: context)
 
-        let hasGram = chatListHasUnreadIncomingGramTransfer(originalMessages, readState: item.readCounters, accountPeerId: context.peerId)
+        let hasGram = chatListHasUnreadIncomingGramTransfer(messages, readState: item.readCounters, accountPeerId: context.peerId)
         let mention = item.hasUnseenMentions && !hasGram
         let reaction = item.hasUnseenReactions && !hasGram
         let poll = item.hasUnseenPollVotes && !hasGram
         let badge = badgeText(item, messages: messages, context: context)
+        let label: Value
+        if case let .string(titleText) = title {
+            label = .string(badge != "" && badge != " " ? "\(titleText), \(badge)" : titleText)
+        } else {
+            label = .null
+        }
         let badgeWidth = legacyBadgeWidth(badge)
         let miniApp = !isTopic && peer.botInfo?.flags.contains(.hasWebApp) == true && (item.readCounters?.count ?? 0) == 0 && !hasGram && context.layout != .minimisize
         let miniAppCaption = miniApp ? ChatListMiniAppCaption() : nil
@@ -798,7 +808,7 @@ enum ChatListLoomRows {
                 return .record([
                     "image": .string(previewMediaName(row: key, index: index, message: preview.message, media: preview.media)),
                     "play": .bool(video.map { !$0.isAnimated } ?? false),
-                    "protected": .bool(preview.message.containsSecretMedia || preview.message.isCopyProtected() || preview.message.paidContent != nil),
+                    "protected": .bool(preview.message.containsSecretMedia || preview.message.paidContent != nil || !regramCanSaveMessage(preview.message, accountId: context.peerId.toInt64())),
                     "spoiler": .bool(preview.message.isMediaSpoilered),
                 ])
             }
@@ -822,32 +832,34 @@ enum ChatListLoomRows {
             senderSpans = ChatListLoomRows.senderSpans(name, author: author.id != context.account.peerId && !isTopic ? author : nil, importedSignature: sender.importedSignature)
         }
 
-        var adLabel: String?
+        var psaType: String?
         var adText: String?
+        var sponsored = false
         if let addition {
             switch addition.item.promoInfo.content {
             case let .psa(type, text):
-                adLabel = localizedPsa("psa.chatlist", type: type)
+                psaType = type
                 adText = text
             case .proxy:
-                adLabel = L.chatList.sponsoredChannel
+                sponsored = true
             }
         }
+        let dateContext: Value = draft != nil || addition != nil ? .record([
+            "hasDraft": .bool(draft != nil),
+            "psaType": psaType.map(Value.string) ?? .null,
+            "sponsored": .bool(sponsored),
+        ]) : .null
         let text: NSAttributedString
         if topics {
             text = NSAttributedString()
         } else if addition != nil, message == nil {
             text = NSAttributedString(string: adText ?? "").previewPrefix(lines: regramLayout.messageLines).trimmed
         } else {
-            text = chatListText(account: context.account, for: message, messagesCount: messages.count, renderedPeer: renderedPeer, draft: draft, folder: false, applyUserName: false, isPremium: context.isPremium).previewPrefix(lines: regramLayout.messageLines).trimmed
+            text = ChatListLockdownPreview.text(chatListText(account: context.account, for: message, messagesCount: messages.count, renderedPeer: renderedPeer, draft: draft, folder: false, applyUserName: false, isPremium: context.isPremium), message: message, draft: draft).previewPrefix(lines: regramLayout.messageLines).trimmed
         }
 
         let channel = peer as? TelegramChannel
         let community = !isTopic && channel?.linkedCommunityId != nil && regramSettings["features.communityAvatarTapAction"].string != "chat"
-        var timer = ""
-        if let timeout = item.autoremoveTimeout, !community, !live, !isTopic {
-            timer = shortTimeIntervalString(value: timeout)
-        }
 
         var online = false
         if !live, let presence = item.presence?._asPresence(), context.peerId != renderedPeer.peerId, renderedPeer.peerId != servicePeerId {
@@ -886,10 +898,8 @@ enum ChatListLoomRows {
         let adornmentGap = titleStatusGap(peer: titlePeer, accountPeerId: context.peerId, mark: mark, statusWidth: status.isEmpty ? nil : CGFloat(statusWidth))
             + titleStateGap(state: state, closedTopic: closedTopic, showsLock: closed, message: latestMessage, read: stateIsRead, accountPeerId: context.peerId)
             + (isSecret ? 10 - theme.icons.secretImage.backingSize.width - 2 : 0)
-        let titleDateGap = draft != nil && adLabel == nil ? legacyLineWidth(date, font: .normal(.short)) : 0
+        let titleDateGap = draft != nil && addition == nil ? legacyLineWidth(date, font: .normal(.short)) : 0
         let swipes: (leading: Value, trailing: Value) = savedMessages ? (.list([]), .list([])) : ChatListChromeLoomLibrary.swipeOptions(entry: entry, groupId: groupId, context: context)
-        var label = title
-        if badge != "" && badge != " " { label += ", \(badge)" }
         var senderMax = 0.0
         var topicMax = 0.0
         if !topic.isEmpty {
@@ -908,10 +918,10 @@ enum ChatListLoomRows {
             topicMax = Double(max(0, chatNameWidth - senderWidth - 20))
         }
 
-        let tags: [Value]
+        let tags: (items: [Value], layout: Value)
         var folderTagTopicWidth: CGFloat = 0
         if folderTags.isEmpty {
-            tags = []
+            tags = ([], .null)
         } else {
             var tagWidthBudget = max(200, width) - 27 - (inset - 20)
             if badgeWidth > 0 { tagWidthBudget -= badgeWidth + 5 }
@@ -937,11 +947,11 @@ enum ChatListLoomRows {
         let hideActivities = regramSettings["features.hidePrivateChatActivities"].bool && peer is TelegramUser
         let visibleActivities = (hideActivities || !item.topForumTopicItems.isEmpty) ? [] : activities
         let activity = activityRecord(visibleActivities, peerId: renderedPeer.peerId, colors: colors)
-        let isCompactLayout = regramLayout.compact && !isTopic && context.layout != .minimisize && !hideContent
+        let isCompactLayout = allowCompact && regramLayout.compact && !isTopic && context.layout != .minimisize && !hideContent
         let rowH: Double
         if isCompactLayout {
             let hasSender = senderSpans.count > 0
-            let hasTags = !tags.isEmpty
+            let hasTags = !tags.items.isEmpty
             let authorH: Double = (!topics && !hasTags && hasSender) ? 18 : 0
             let bodyLines = topics ? 2 : (hasTags ? 1 : (hasSender ? 1 : regramLayout.messageLines))
             let bodyH: Double = topics ? 34 : (bodyLines == 1 ? 18 : 32)
@@ -967,9 +977,11 @@ enum ChatListLoomRows {
             .bool(closed),
             .bool(community),
             .bool(context.layout == .minimisize || hideContent),
-            .string(adLabel ?? (draft == nil ? date : "")),
+            .string(date),
+            dateContext,
             .bool(opensForum),
             .bool(isForum && !isTopic && selectedForum == peer.id),
+            .bool(selectedForum != nil),
             .bool(hasGram),
             .double(rowH),
             .bool(hideContent),
@@ -978,7 +990,7 @@ enum ChatListLoomRows {
             .string(key),
             .double(Double(inset)),
             .string("chat"),
-            .string(label),
+            label,
             .bool(live),
             .double(live ? Double(60 - floor(liveBadgeHeight * 0.7)) : 0),
             .string(mark),
@@ -989,6 +1001,7 @@ enum ChatListLoomRows {
             .double(Double(miniAppWidth)),
             monoforumCaption?.record ?? .null,
             .bool(muted),
+            myNotes,
             .string(""),
             .bool(online),
             .string(String(peer.id.toInt64())),
@@ -1008,11 +1021,12 @@ enum ChatListLoomRows {
             .bool(!ring.isEmpty && selectedForum == nil),
             swipes.leading,
             swipes.trailing,
-            .list(tags),
+            tags.layout,
+            .list(tags.items),
             previewText.normal,
             previewText.active,
-            .string(timer),
-            .string(title),
+            timer,
+            title,
             .double(Double(adornmentGap)),
             .string(isSecret ? hex(theme.chatList.secretChatTextColor) : "text"),
             .double(Double(titleDateGap)),
@@ -1052,7 +1066,7 @@ enum ChatListLoomRows {
         if let message {
             date = DateUtils.string(forMessageListDate: Int32(clamping: Int64(TimeInterval(message.timestamp) - context.timeDifference)))
         }
-        let text = chatListText(account: context.account, for: message, messagesCount: messages.count, renderedPeer: item.renderedPeer, draft: item.draft, folder: false, applyUserName: false, isPremium: context.isPremium).previewPrefix(lines: regramLayout.messageLines).trimmed
+        let text = ChatListLockdownPreview.text(chatListText(account: context.account, for: message, messagesCount: messages.count, renderedPeer: item.renderedPeer, draft: item.draft, folder: false, applyUserName: false, isPremium: context.isPremium), message: message, draft: item.draft).previewPrefix(lines: regramLayout.messageLines).trimmed
         let previewText = previewSpans(text, base: theme.colors.grayText)
         let rowH: Double = (regramLayout.compact && context.layout != .minimisize && !hideContent) ? regramLayout.rowHeight(titleHeight: 17, authorHeight: 0, bodyHeight: regramLayout.messageLines == 1 ? 18 : 32, tagsHeight: 0) : 70
         let badge = badgeText(item, messages: messages, context: context)
@@ -1060,7 +1074,8 @@ enum ChatListLoomRows {
         return .record([
             "id": .string(key), "kind": .string("chat"), "height": .double(rowH), "next": .string(""), "peerId": .string(String(item.renderedPeer.peerId.toInt64())), "avatar": .string(""),
             "title": .string(""), "titleColor": .string("text"), "secret": .bool(false), "mark": .string(""), "status": .string(""), "statusWidth": .int(16),
-            "muted": .bool(item.isMuted), "pinned": .bool(entry.index.pinningIndex != nil), "date": .string(item.draft == nil ? date : ""), "state": .string(outgoingState(item: item, message: message, draft: item.draft, peer: nil, threadData: nil, context: context)),
+            "muted": .bool(item.isMuted), "pinned": .bool(entry.index.pinningIndex != nil), "date": .string(date),
+            "dateContext": item.draft == nil ? .null : .record(["hasDraft": .bool(true)]), "state": .string(outgoingState(item: item, message: message, draft: item.draft, peer: nil, threadData: nil, context: context)),
             "sender": .spans(.empty), "text": previewText.normal, "textActive": previewText.active, "typing": .string(""), "badge": .string(badge), "badgeWidth": .double(Double(legacyBadgeWidth(badge))),
             "badgeMuted": .bool(item.isMuted || (item.readCounters?.isMuted ?? false)), "mention": .bool(item.hasUnseenMentions), "gram": .bool(false),
             "reaction": .bool(item.hasUnseenReactions), "poll": .bool(false), "assistant": .bool(false), "archived": .bool(groupId != .root), "call": .bool(false),
@@ -1069,7 +1084,7 @@ enum ChatListLoomRows {
             "canDrop": .bool(false), "storyTap": .bool(false), "topic": .string(""), "senderMax": .double(0), "topicMax": .double(0), "topics": .bool(false),
             "forum": .bool(false), "forumOpen": .bool(false), "topicIcon": .string(""), "closed": .bool(false), "inset": .double(70),
             "titleGap": .double(appearMode == .short ? 20 : 0), "iconSize": .double(30), "iconY": .double(15), "canMove": .bool(true),
-            "stack": .bool(false), "hidden": .bool(hideContent), "label": .string(badge != "" && badge != " " ? badge : ""),
+            "stack": .bool(false), "hidden": .bool(hideContent), "peerless": .bool(true),
             "swipeLeading": swipes.leading, "swipeTrailing": swipes.trailing,
         ])
     }
@@ -1090,15 +1105,12 @@ enum ChatListLoomRows {
         guard case let .group(_, group, _, hideStatus, _, hideContent, storyState) = entry, group.id != .root else { return nil }
         guard let row = legacyItem as? ChatListRowItem else { return nil }
         if row.isAutohidden { return autohiddenRecord(key: key) }
-        var ring = ""
         let regramSettings = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())
         let regramLayout = RegramChatListLayoutPreferences(settings: regramSettings)
         let hideStories = regramSettings["hideStories"].bool
-        if !hideStories, let storyState, !storyState.items.isEmpty {
-            let unseen = storyState.items.filter { $0.unseenCount > 0 }.count
-            let live = storyState.items.contains { $0.hasLiveItems }
-            ring = ringPrefix + "\(storyState.items.count):\(unseen):0\(live ? "l" : "")"
-        }
+        let stories: [Value] = hideStories ? [] : (storyState?.items.map {
+            .record(["unseenCount": .int(Int($0.unseenCount)), "hasLiveItems": .bool($0.hasLiveItems)])
+        } ?? [])
         let compact = row.shouldHideContent
         let colors = theme.colors
         var date = ""
@@ -1108,7 +1120,8 @@ enum ChatListLoomRows {
         }
         var text: NSAttributedString
         if group.items.count == 1 {
-            text = chatListText(account: context.account, for: group.topMessage?._asMessage(), messagesCount: 1, folder: true)
+            let topMessage = group.topMessage?._asMessage()
+            text = ChatListLockdownPreview.text(chatListText(account: context.account, for: topMessage, messagesCount: 1, folder: true), message: topMessage)
         } else {
             let string = NSMutableAttributedString(string: "")
             var isFirst = true
@@ -1135,15 +1148,11 @@ enum ChatListLoomRows {
         let archiveHeight: Double = (!row.isCollapsed && !compact && regramLayout.compact)
             ? regramLayout.rowHeight(titleHeight: 17, authorHeight: 0, bodyHeight: regramLayout.messageLines == 1 ? 18 : 32, tagsHeight: 0)
             : Double(row.height)
-        let badge = group.unreadCount > 0 ? "\(group.unreadCount)" : ""
         let swipes = ChatListChromeLoomLibrary.swipeOptions(row)
-        let title = L.chatList.archivedChats
-        var label = title
-        if !badge.isEmpty { label += ", \(badge)" }
         return .record(LoomRecord(shape: archiveRecordShape, values: [
             .bool(row.animateArchive),
+            .bool(hideStatus.isHidden),
             .string(hideStatus.isHidden ? ChatListLoomLibrary.archiveHiddenAvatar : ChatListLoomLibrary.archiveAvatar),
-            .string(badge),
             .bool(true),
             .bool(false),
             .bool(row.isCollapsed),
@@ -1154,23 +1163,20 @@ enum ChatListLoomRows {
             .bool(hideContent),
             .string(key),
             .string("archive"),
-            .string(label),
             .bool(false),
             .double(0),
-            .string(archiveLottiePrefix + (hideStatus.isHidden ? "0" : "1")),
             .string(""),
             .bool(false),
             .string(""),
-            .string(ring),
             .bool(false),
             .bool(false),
-            .bool(!ring.isEmpty && !compact),
+            .list(stories),
             swipes.leading,
             swipes.trailing,
             spans(preview, base: colors.grayText),
             .string(""),
-            .string(title),
             .string(""),
+            .int(Int(group.unreadCount)),
         ]))
     }
 
@@ -1209,7 +1215,7 @@ enum ChatListLoomRows {
         return ""
     }
 
-    private static func activityRecord(_ activities: [PeerListState.InputActivities.Activity], peerId: PeerId, colors: ColorPalette) -> Value {
+    static func activityRecord(_ activities: [PeerListState.InputActivities.Activity], peerId: PeerId, colors: ColorPalette) -> Value {
         guard !activities.isEmpty,
               let display = ChatActivityPresentation.resolve((peerId, activities.map { ($0.peer.peer, $0.activity) })) else { return .null }
         let size = ChatActivityIndicatorLayer.size(for: display.animation)

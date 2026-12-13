@@ -10,17 +10,17 @@ import LoomCore
 import LoomTelegram
 import LockdownMode
 import LoomUI
-import MessageTextUtils
 import Postbox
 import RangeSet
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramMedia
-import TelegramMediaUtils
+import TelegramMediaImages
+import MediaFetchPolicy
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
+import InstantPageRendering
 
 public final class InstantPageArticle {
     public enum Direction {
@@ -54,10 +54,12 @@ public final class InstantPageArticle {
     }
 
     public var defaultBarTitle: String {
-        if case let .Loaded(content) = webPage.content, let websiteName = content.websiteName {
-            return websiteName
-        }
-        return ""
+        websiteName ?? ""
+    }
+
+    var websiteName: String? {
+        guard case let .Loaded(content) = webPage.content else { return nil }
+        return content.websiteName
     }
 
     public var isScrolled: Bool {
@@ -122,6 +124,16 @@ public final class InstantPageArticle {
 }
 
 enum InstantPageLoomLibrary {
+    static let findProjection = LoomTextFindProjection(localize: { key, args in
+        translate(key: key, args.map { value -> CVarArg in
+            if let number = value.asInt { return number }
+            return value.text
+        })
+    }, evaluate: { name, args in
+        guard name == "instantPage.containsRTL" else { return nil }
+        return .bool(InstantPageDocumentBuilder.containsRTL(args.first?.asString ?? ""))
+    })
+
     struct Built {
         let state: [String: Value]
         let libraries: LoomLibraries
@@ -156,6 +168,10 @@ enum InstantPageLoomLibrary {
         }
 
         libraries.linkValue = { [weak session] in session?.linkUrls[$0] }
+
+        libraries.implement("instantPage.containsRTL") { args in
+            .bool(InstantPageDocumentBuilder.containsRTL(args.first?.asString ?? ""))
+        }
 
         libraries.implement("instantPage.parseLink") { args in
             Self.parseLink(args.first?.asString ?? "")
@@ -392,7 +408,7 @@ final class InstantPageSession {
     let message: String?
     weak var article: InstantPageArticle?
     weak var screen: LoomScreenController?
-    private weak var loomView: LoomView?
+    private(set) weak var loomView: LoomView?
     private var scrollObserverId: Int?
 
     private(set) var webPage: TelegramMediaWebpage {
@@ -1486,38 +1502,21 @@ final class InstantPageDocumentBuilder {
                     coverImage = LoomMediaImages.name(coverKey)
                     hasCover = true
                 }
-                let subtext: String
-                if article.author != nil || article.date != nil {
-                    if let author = article.author {
-                        if let date = article.date {
-                            subtext = L.instantPage.relatedArticleAuthorAndDateTitle(author, formatDate(date))
-                        } else {
-                            subtext = author
-                        }
-                    } else if let date = article.date {
-                        subtext = formatDate(date)
-                    } else {
-                        subtext = ""
-                    }
-                } else {
-                    subtext = article.description ?? ""
-                }
-                let titleText = article.title ?? ""
-                let rowRTL = pageRTL || Self.containsRTL(titleText) || Self.containsRTL(subtext)
+                let description = article.author == nil && article.date == nil ? article.description : nil
                 recordBlock([
                     "id": .string(rowId),
                     "kind": .string("relatedArticle"),
                     "articleIndex": .int(articleIdx),
-                    "title": .string(titleText),
+                    "title": .string(article.title ?? ""),
                     "titleFontSize": .double(Double(titleAttrs.font.size)),
-                    "description": .string(subtext),
-                    "hasDescription": .bool(!subtext.isEmpty),
+                    "author": article.author.map(Value.string) ?? .null,
+                    "dateText": article.date.map { .string(formatDate($0)) } ?? .null,
+                    "description": .string(description ?? ""),
                     "descFontSize": .double(Double(descAttrs.font.size)),
                     "hasCover": .bool(hasCover),
                     "coverImage": .string(coverImage),
                     "url": .string(article.url),
                     "webpageId": .string(InstantPageLoomLibrary.encodeMediaId(article.webpageId)),
-                    "rtl": .bool(rowRTL),
                     "isLast": .bool(idx == articles.count - 1),
                     "topSpacing": .double(0),
                     "bottomSpacing": .double(idx == articles.count - 1 ? Double(bottomSpacing) : 0),
@@ -1726,7 +1725,7 @@ final class InstantPageDocumentBuilder {
                 size = CGSize(width: availWidth, height: 44)
             }
             let key = nextItemKey("embed_\(embedIndex)")
-            var blockedText: String?
+            var blocked = false
             var tile: Value = .record([:])
             if let rawUrl = url, let coverId, let image = mediaMap[coverId] as? TelegramMediaImage {
                 var effectiveUrl = rawUrl
@@ -1737,12 +1736,12 @@ final class InstantPageDocumentBuilder {
                 let coverPage = TelegramMediaWebpage(webpageId: MediaId(namespace: Namespaces.Media.LocalWebpage, id: -1), content: .Loaded(loadedContent))
                 tile = drawnTile(key: key, media: InstantPageDrawnMedia(role: .cover, image: image, webpage: coverPage), size: size, radius: 0, kind: "video", mediaIndex: -1, event: .record(["kind": .string("externalUrl"), "url": .string(effectiveUrl)]))
             } else if LockdownMode.effectiveRule(for: .webEmbeds, scope: .extended) == .never {
-                blockedText = L.lockdown.blockedWebEmbeds
+                blocked = true
             } else {
                 hostedEmbeds[key] = InstantPageHostedEmbed(embedIndex: embedIndex, url: url, html: html, enableScrolling: allowScrolling, size: size)
                 tile = nativeTile(key: key, size: size)
             }
-            appendMediaBlock(itemKey: key, size: size, caption: caption, isCover: isCover, topSpacing: topSpacing, bottomSpacing: bottomSpacing, captionInset: leadingInset, detailsPath: detailsPath, embedDepth: embedDepth, embedBarX: embedBarX, blockedText: blockedText, extra: ["tile": tile])
+            appendMediaBlock(itemKey: key, size: size, caption: caption, isCover: isCover, topSpacing: topSpacing, bottomSpacing: bottomSpacing, captionInset: leadingInset, detailsPath: detailsPath, embedDepth: embedDepth, embedBarX: embedBarX, blocked: blocked, extra: ["tile": tile])
             return true
 
         case let .audio(audioId, caption):
@@ -2007,7 +2006,7 @@ final class InstantPageDocumentBuilder {
         detailsPath: [(index: Int, initial: Bool)],
         embedDepth: Int,
         embedBarX: CGFloat,
-        blockedText: String? = nil,
+        blocked: Bool = false,
         kind: String = "media",
         extra: [String: Value] = [:]
     ) {
@@ -2016,8 +2015,7 @@ final class InstantPageDocumentBuilder {
             "id": .string(id),
             "kind": .string(kind),
             "itemKey": .string(itemKey),
-            "blocked": .bool(blockedText != nil),
-            "blockedText": .string(blockedText ?? ""),
+            "blocked": .bool(blocked),
             "mediaWidth": .double(Double(size.width)),
             "mediaHeight": .double(Double(size.height)),
             "isCover": .bool(isCover),
@@ -2269,8 +2267,8 @@ final class InstantPageDocumentBuilder {
                     walk(inner, style: style)
                 }
             case let .image(id, _):
-                if let formula = mediaMap[id] as? InstantPageFormulaMedia {
-                    walk(.plain(formula.latex), style: style)
+                if let latex = instantPageFormulaLatex(in: mediaMap[id]) {
+                    walk(.plain(latex), style: style)
                 }
             case let .formula(latex):
                 walk(.plain(latex), style: style)
@@ -2450,7 +2448,7 @@ final class InstantPageDocumentBuilder {
         return ([.record(["text": .string(code), "mono": .bool(true)])], highlight)
     }
 
-    private static func containsRTL(_ string: String) -> Bool {
+    fileprivate static func containsRTL(_ string: String) -> Bool {
         for scalar in string.unicodeScalars {
             let v = scalar.value
             if (v >= 0x0590 && v <= 0x08FF) || (v >= 0xFB1D && v <= 0xFDFF) || (v >= 0xFE70 && v <= 0xFEFF) {

@@ -13,7 +13,7 @@ import LoomTelegram
 import LoomUI
 import ShortPeerRow
 import AvatarUI
-import RegramCore
+import RezaCore
 
 struct ChatListSearchInput: Equatable {
     let revision: Int

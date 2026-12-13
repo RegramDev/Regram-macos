@@ -3,6 +3,7 @@ import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 import LoomTelegram
+import LoomUI
 
 final class CommunityListFlowTests: XCTestCase {
     static let legacyBehaviour = [
@@ -23,14 +24,14 @@ final class CommunityListFlowTests: XCTestCase {
         let flow = try Flow(data: Self.data(ready: false, admin: false, addAllowed: false, pending: 0))
         XCTAssertNil(flow.element("pending"))
         XCTAssertNil(flow.element("add"))
-        flow.event("rightButton")
+        try flow.tap("community-more")
         XCTAssertEqual(flow.menuIDs, ["one"])
 
         flow.update(Self.data(title: "Community on the server", admin: true, addAllowed: true, pending: 5))
         XCTAssertEqual(flow.runtime.value(of: "title"), "Community on the server")
         try flow.tap("pending")
         XCTAssertEqual(flow.calls.last?.name, "communityList.requests")
-        flow.event("rightButton")
+        try flow.tap("community-more")
         XCTAssertEqual(flow.menuIDs, ["edit", "add", "one"])
         flow.event("communityMenu", ["edit"])
         XCTAssertEqual(flow.calls.last?.name, "community.openViewEdit")
@@ -149,7 +150,7 @@ final class CommunityListFlowTests: XCTestCase {
 
     func testSearchFocusQueryPagingNavigationAndReset() throws {
         let flow = try Flow(data: Self.data(addAllowed: true))
-        try flow.tap("search")
+        flow.event("searchFocus", [true])
         XCTAssertEqual(flow.runtime.value(of: "searching"), true)
         XCTAssertNil(flow.element("add"))
         XCTAssertEqual(flow.searchArguments.last, [true, "", "", false, 0, "chats", "all"])
@@ -157,29 +158,30 @@ final class CommunityListFlowTests: XCTestCase {
         XCTAssertEqual(flow.searchArguments.last, [true, "news", "", false, 0, "chats", "all"])
         flow.event("scrollEnd")
         XCTAssertEqual(flow.searchArguments.last, [true, "news", "", false, 1, "chats", "all"])
-        try flow.tap("message-1")
+        try flow.tap("message-chat-0-12")
         XCTAssertEqual(flow.calls.last, .init("communityList.openChat", ["chat", 12, 0, "7"]))
         XCTAssertEqual(flow.runtime.value(of: "searching"), true)
         try flow.tap("message-source")
         XCTAssertEqual(flow.menuIDs, ["all", "private", "groups", "channels"])
         flow.event("searchSource", ["channels"])
         XCTAssertEqual(flow.searchArguments.last, [true, "news", "", false, 0, "chats", "channels"])
-        try flow.openMenu("peer-1")
+        try flow.openMenu("peer-chat")
         XCTAssertEqual(flow.calls.last, .init("communityList.searchMenu", ["chat"]))
-        try flow.tap("peer-1")
-        XCTAssertEqual(Array(flow.calls.suffix(2)), [
+        try flow.tap("peer-chat")
+        XCTAssertEqual(Array(flow.calls.suffix(3)), [
             .init("communityList.rememberSearchPeer", ["chat"]), .init("communityList.openChat", ["chat", .null, .null, .null]),
+            .init("ui.unfocus"),
         ])
         XCTAssertEqual(flow.runtime.value(of: "searching"), false)
         XCTAssertEqual(flow.runtime.value(of: "query"), "")
         XCTAssertEqual(flow.runtime.value(of: "page"), 0)
         XCTAssertNotNil(flow.element("add"))
 
-        try flow.tap("search")
+        flow.event("searchFocus", [true])
         flow.event("search", ["news"])
         try flow.tap("filter-photos")
         XCTAssertEqual(flow.searchArguments.last, [true, "news", "", false, 0, "photos", "all"])
-        try flow.tap("message-1")
+        try flow.tap("message-chat-0-12")
         XCTAssertEqual(flow.runtime.value(of: "searching"), true)
 
         flow.event("globalSearch", ["#news", "channel", true])
@@ -199,6 +201,10 @@ final class CommunityListFlowTests: XCTestCase {
         XCTAssertEqual(flow.searchArguments.last, [false, "", "", false, 0, "chats", "all"])
         flow.event("key", ["search"])
         XCTAssertEqual(flow.runtime.value(of: "searching"), true)
+        XCTAssertEqual(flow.calls.last, .init("ui.focus", ["search"]))
+        flow.event("key", ["escape"])
+        XCTAssertEqual(flow.runtime.value(of: "searching"), false)
+        XCTAssertEqual(flow.calls.last, .init("ui.unfocus"))
     }
 
     private static func field(_ value: Value, _ key: String) -> Value? {
@@ -212,7 +218,7 @@ final class CommunityListFlowTests: XCTestCase {
             fields["unread"] = .int(unread)
             fields["badgeMuted"] = .bool(muted)
             fields["markedUnread"] = .bool(marked)
-            fields["hidden"] = .bool(hidden)
+            fields["linkVisible"] = .bool(!hidden)
             return .record(fields)
         }
         let flow = try Flow(data: Self.data(admin: true, pending: 23, items: [
@@ -235,15 +241,62 @@ final class CommunityListFlowTests: XCTestCase {
         XCTAssertTrue(flow.images("plus.circle.fill").isEmpty)
     }
 
+    func testPreviewChatRendersRichCustomEmojiSpansAndActivityStatus() throws {
+        guard case var .record(emojiRow) = Self.chat("emojiChat", joined: true, hasPreview: true) else {
+            return XCTFail("Expected record")
+        }
+        emojiRow["text"] = .string("Hi ⭐")
+        var run = LoomRun(location: 3, length: 1)
+        run.emoji = "5368324170671202286"
+        emojiRow["spans"] = .spans(LoomParsedSpans(LoomRichText(string: "Hi ⭐", runs: [LoomRun(location: 0, length: 3), run])))
+
+        guard case var .record(typingRow) = Self.chat("typingChat", joined: true, hasPreview: true) else {
+            return XCTFail("Expected record")
+        }
+        typingRow["text"] = .string("Earlier message")
+        typingRow["typing"] = .string("abc123")
+        typingRow["activity"] = .record([
+            "text": .string("Alice is typing"),
+            "color": .string("#007aff"),
+            "selectedColor": .string("#ffffff"),
+            "kind": .int(1),
+            "width": .double(26),
+            "height": .double(20),
+            "top": .double(-4),
+        ])
+
+        let flow = try Flow(data: Self.data(items: [.record(emojiRow), .record(typingRow)]))
+
+        let emojiElement = try XCTUnwrap(flow.element("emojiChat"))
+        var foundEmojiRun = false
+        emojiElement.forEachDescendant { el in
+            if case let .spans(parsed) = el.style.spans, parsed.rich.runs.contains(where: { $0.emoji == "5368324170671202286" }) {
+                foundEmojiRun = true
+            }
+        }
+        XCTAssertTrue(foundEmojiRun)
+
+        let typingElement = try XCTUnwrap(flow.element("typingChat"))
+        var foundActivityMedia = false
+        var foundActivityText = false
+        typingElement.forEachDescendant { el in
+            if el.style.image == "chatlist-activity:typingChat#abc123:0" { foundActivityMedia = true }
+            if el.style.text == "Alice is typing" { foundActivityText = true }
+        }
+        XCTAssertTrue(foundActivityMedia)
+        XCTAssertTrue(foundActivityText)
+    }
+
     private static func data(title: String = "", ready: Bool = true, admin: Bool = false, addAllowed: Bool = false, pending: Int = 0, collapsed: Bool = false, frozen: Bool = false, items: [Value] = []) -> Value {
-        .record(["title": .string(title), "ready": .bool(ready), "admin": .bool(admin), "addAllowed": .bool(addAllowed),
+        .record(["title": .string(title), "ready": .bool(ready), "hasAdminRights": .bool(admin),
+                 "linkedCount": .int(items.count), "linkedLimit": .int(addAllowed ? items.count + 1 : items.count),
                  "pending": .int(pending), "collapsed": .bool(collapsed), "frozen": .bool(frozen), "items": .list(items)])
     }
 
     private static func chat(_ id: String, joined: Bool = false, readable: Bool = false, bot: Bool = false, hasPreview: Bool = false, forum: Bool = false, canUnhide: Bool = false, timestamp: Int = 0) -> Value {
-        .record(["id": .string(id), "avatar": "", "title": .string(id), "text": "", "date": "", "joined": .bool(joined),
-                 "readable": .bool(readable), "bot": .bool(bot), "hasPreview": .bool(hasPreview), "forum": .bool(forum),
-                 "canUnhide": .bool(canUnhide), "timestamp": .int(timestamp), "members": 0, "unread": 0])
+        .record(["id": .string(id), "avatar": "", "title": .string(id), "text": "", "date": "", "member": .bool(joined),
+                 "canViewHistory": .bool(readable), "bot": .bool(bot), "previewCount": .int(hasPreview ? 1 : 0),
+                 "isForum": .bool(forum), "canUnhide": .bool(canUnhide), "timestamp": .int(timestamp), "members": 0, "unread": 0])
     }
 
     private struct Call: Equatable {
@@ -277,7 +330,8 @@ final class CommunityListFlowTests: XCTestCase {
             self.recorder = recorder
             var root = URL(fileURLWithPath: #filePath)
             for _ in 0..<4 { root.deleteLastPathComponent() }
-            let source = try String(contentsOf: root.appendingPathComponent("ChatListUI/Sources/ChatListUI/Loom/chatlist.community.loom"), encoding: .utf8)
+            let directory = root.appendingPathComponent("ChatListUI/Sources/ChatListUI/Loom")
+            let source = try String(contentsOf: directory.appendingPathComponent("chatlist.community.loom"), encoding: .utf8)
             let libraries = LoomTelegramLibraries.registry()
             libraries.implementSource("communityList.state") { [recorder] _, _, update in
                 recorder.update = update
@@ -286,25 +340,28 @@ final class CommunityListFlowTests: XCTestCase {
             }
             libraries.implementSource("communityList.search") { args, _, update in
                 recorder.searchArguments.append(args)
-                var items: [Value] = []
+                var peers: [Value] = []
+                var messages: [Value] = []
                 if args[0].isTruthy && args[5].text == "chats" {
-                    items.append(.record(["id": "peer-1", "peer": "chat", "title": "Peer match", "avatar": ""]))
+                    peers.append(.record(["id": "chat", "title": "Peer match", "avatar": ""]))
                 }
                 if args[0].isTruthy && args[1].text != "" {
-                    items.append(.record(["id": "message-1", "peer": "chat", "message": 12, "namespace": 0, "thread": "7",
-                                          "title": "Result", "avatar": "", "text": "A match", "date": "Today"]))
+                    messages.append(.record(["id": "chat", "message": 12, "namespace": 0, "threadId": "7", "isForum": true,
+                                             "title": "Result", "avatar": "", "text": "A match", "date": "Today"]))
                 }
-                update(.record(["items": .list(items), "loading": false, "hasMore": .bool(args[1].text != "" && args[4].asInt == 0)]))
+                update(.record(["peers": .list(peers), "messages": .list(messages), "loading": false,
+                                "completed": .bool(args[1].text == "" || args[4].asInt != 0)]))
                 return {}
             }
             for function in LoomTelegramLibraries.communityList.functions where function.kind == .action {
                 let name = function.name
                 libraries.implementAction(name) { args, _ in recorder.calls.append(.init(name, args)) }
             }
-            for name in ["community.openViewEdit", "community.pickViewChat", "community.openViewAddChat", "community.setViewCollapsed", "community.changeViewLink", "ui.menu", "ui.confirm", "ui.info", "ui.toast", "ui.done", "ui.pass"] {
+            for name in ["community.openViewEdit", "community.pickViewChat", "community.openViewAddChat", "community.setViewCollapsed", "community.changeViewLink", "ui.menu", "ui.confirm", "ui.info", "ui.toast", "ui.done", "ui.focus", "ui.unfocus", "ui.pass"] {
                 libraries.implementAction(name) { args, _ in recorder.calls.append(.init(name, args)) }
             }
-            let document = try LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app)
+            let document = try LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app,
+                                                    modules: LoomModules.fileResolver(root: directory))
             runtime = LoomRuntime(document: try Document(data: document.encoded()), libraries: libraries, trust: .app)
             runtime.activateSources()
             settle()

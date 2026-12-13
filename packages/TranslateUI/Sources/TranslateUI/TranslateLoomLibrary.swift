@@ -1,12 +1,10 @@
-import AlertsUI
 import AppAnalytics
 import ChatHistoryModel
-import ChatUI
 import Cocoa
 import InAppSettings
 import InlineStickerLayer
+import FeatureNavigation
 import InputDataUI
-import InstantPageUI
 import InputView
 import Localization
 import LoomCore
@@ -14,14 +12,13 @@ import LoomTelegram
 import LoomUI
 import ObjcUtils
 import Postbox
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import RichTextEditorCore
 import SwiftSignalKit
 import TGUIKit
 import TelegramContext
 import TelegramCore
-import TelegramMedia
 import TelegramTheme
 import TelegramUtils
 import Translate
@@ -34,7 +31,7 @@ enum TranslateTabMode: String, Equatable {
 
 struct TranslationStyleItem: Equatable {
     let id: String
-    let title: String
+    let title: String?
     let fileId: Int64
     let reference: TelegramComposeAIMessageMode.CloudStyle.Reference?
     let isAuthor: Bool
@@ -42,7 +39,7 @@ struct TranslationStyleItem: Equatable {
     let authorId: EnginePeer.Id?
     let cloudStyle: TelegramComposeAIMessageMode.CloudStyle?
 
-    init(id: String, title: String, fileId: Int64, reference: TelegramComposeAIMessageMode.CloudStyle.Reference? = nil, isAuthor: Bool = false, slug: String? = nil, authorId: EnginePeer.Id? = nil, cloudStyle: TelegramComposeAIMessageMode.CloudStyle? = nil) {
+    init(id: String, title: String? = nil, fileId: Int64, reference: TelegramComposeAIMessageMode.CloudStyle.Reference? = nil, isAuthor: Bool = false, slug: String? = nil, authorId: EnginePeer.Id? = nil, cloudStyle: TelegramComposeAIMessageMode.CloudStyle? = nil) {
         self.id = id
         self.title = title
         self.fileId = fileId
@@ -109,16 +106,16 @@ struct TranslateLegacyState: Equatable {
         return restoredTranslationTone ?? (toneId == "neutral" ? nil : .standard(toneId))
     }
 
-    var alwaysUseSettings: ChatAIEditorSettings? {
+    var alwaysUseSettings: TranslateAIEditorSettings? {
         switch mode {
         case .translate:
             guard !to.isEmpty else { return nil }
-            return ChatAIEditorSettings(kind: .translate, language: to, emojify: emojify, style: translationStyle)
+            return TranslateAIEditorSettings(kind: .translate, language: to, emojify: emojify, style: translationStyle)
         case .style:
             guard styleId != "prompt", selectedStyle != nil || emojify else { return nil }
-            return ChatAIEditorSettings(kind: .style, emojify: emojify, style: selectedStyle)
+            return TranslateAIEditorSettings(kind: .style, emojify: emojify, style: selectedStyle)
         case .fix:
-            return ChatAIEditorSettings(kind: .fix)
+            return TranslateAIEditorSettings(kind: .fix)
         }
     }
 
@@ -141,20 +138,16 @@ struct TranslateLegacyState: Equatable {
 
     func translatedAttr(context: any AccountContextProtocol) -> NSAttributedString? {
         if let translated {
-            return ChatMessageEntities.applyMessageEntities(with: [TextEntitiesMessageAttribute(entities: translatedEntities)], for: translated, message: nil, context: context, fontSize: 13, openInfo: { _, _, _, _ in }, isDark: false, bubbled: false)
+            return TranslateHooks.shared.applyMessageEntities([TextEntitiesMessageAttribute(entities: translatedEntities)], translated, context, 13, false, false)
         }
         return nil
     }
 }
 
 private let lastInputTranslateToLangKey = "translate_input_last_to_lang"
-private var defaultTranslationStyles: [TranslationStyleItem] { [
-    .init(id: "formal", title: L.translate.styleFormal, fileId: 0, reference: .standard("formal")),
-    .init(id: "short", title: L.translate.styleShort, fileId: 0, reference: .standard("short")),
-    .init(id: "savage", title: L.translate.styleSavage, fileId: 0, reference: .standard("savage")),
-    .init(id: "biblical", title: L.translate.styleBiblical, fileId: 0, reference: .standard("biblical")),
-    .init(id: "posh", title: L.translate.stylePosh, fileId: 0, reference: .standard("posh"))
-] }
+private let defaultTranslationStyles = ["formal", "short", "savage", "biblical", "posh"].map { id in
+    TranslationStyleItem(id: id, fileId: 0, reference: .standard(id))
+}
 
 private let translateLangToCountry: [String: String] = [
     "af": "ZA", "sq": "AL", "am": "ET", "ar": "SA", "hy": "AM", "az": "AZ",
@@ -267,23 +260,19 @@ private func translateModalText(context: any AccountContextProtocol, text: Strin
 private final class TranslateStandaloneOriginalText {
     struct Layout {
         let fitsCollapsed: Bool
-        let headerSpans: Value?
         let bodySpans: Value?
         let moreSpans: Value?
         let bodyWidth: CGFloat
-        let headerHeight: CGFloat
         let moreHeight: CGFloat
     }
 
     private struct Key: Equatable {
         let theme: TelegramPresentationTheme
-        let fromLabel: String
-        let fromName: String
         let moreLabel: String
         let revealed: Bool
     }
 
-    let registry = LoomHostText(limit: 3, keepsTextForRegistration: true)
+    let registry = LoomHostText(limit: 2, keepsTextForRegistration: true)
     private let text: String
     private var cached: (key: Key, layout: Layout)?
 
@@ -291,9 +280,8 @@ private final class TranslateStandaloneOriginalText {
         self.text = text
     }
 
-    func layout(fromName: String, revealed: Bool, presentation: TelegramPresentationTheme) -> Layout {
-        let key = Key(theme: presentation, fromLabel: L.translate.from, fromName: fromName,
-                      moreLabel: L.translate.showMore, revealed: revealed)
+    func layout(revealed: Bool, presentation: TelegramPresentationTheme) -> Layout {
+        let key = Key(theme: presentation, moreLabel: L.translate.showMore, revealed: revealed)
         if let cached, cached.key == key {
             return cached.layout
         }
@@ -301,28 +289,21 @@ private final class TranslateStandaloneOriginalText {
         let regular = presentation.fonts.normal(FontSize.text)
         let medium = presentation.fonts.medium(FontSize.text)
         let colors = presentation.colors
-        let header = NSMutableAttributedString(string: key.fromLabel, attributes: [.font: regular, .foregroundColor: colors.listGrayText])
-        header.append(NSAttributedString(string: " " + key.fromName, attributes: [.font: medium, .foregroundColor: colors.accent]))
         let rawBody = NSAttributedString(string: text, attributes: [.font: regular, .foregroundColor: colors.text])
         let body = revealed ? rawBody : rawBody.trimNewLinesToSpace
         let fits = revealed || !TextSystem.shapeAttributedParagraph(body, width: width, lineLimit: 2).truncated
         let more = NSAttributedString(string: key.moreLabel, attributes: [.font: medium, .foregroundColor: colors.accent])
-        let headerLayout = TextSystem.shapeAttributedText(header, maxWidth: width, alignment: .natural, lineLimit: 1)
         let bodyLayout = TextSystem.shapeAttributedText(body, maxWidth: width, alignment: .natural, lineLimit: revealed ? nil : 2)
         let moreLayout = fits ? nil : TextSystem.shapeAttributedText(more, maxWidth: .greatestFiniteMagnitude, alignment: .natural)
-        registry.unregister("fromHeader")
         registry.unregister("fromMore")
         registry.unregister("fromBody")
-        let headerSpans = register("fromHeader", text: header.string, layout: headerLayout)
         let moreSpans = register("fromMore", text: more.string, layout: moreLayout)
         let bodySpans: Value? = body.length == 0 ? .list([]) : register("fromBody", text: body.string, layout: bodyLayout)
         let layout = Layout(
             fitsCollapsed: fits,
-            headerSpans: headerSpans,
             bodySpans: bodySpans,
             moreSpans: moreSpans,
             bodyWidth: bodyLayout?.size.width ?? width,
-            headerHeight: max(16, headerLayout?.size.height ?? 0),
             moreHeight: moreLayout.map { $0.size.height + 2 } ?? 18
         )
         cached = (key, layout)
@@ -386,7 +367,7 @@ enum TranslateLoomLibrary {
         private var subscribers: [Int: (Value) -> Void] = [:]
         private var nextSubscriberId = 0
         private var started = false
-        private var richLayoutCache: [String: (width: CGFloat, theme: ObjectIdentifier, layout: InstantPageV2Layout, pageTheme: InstantPageTheme, fullHeight: CGFloat, collapsedHeight: CGFloat)] = [:]
+        private var richLayoutCache: [String: (width: CGFloat, theme: ObjectIdentifier, layout: any TranslateRichLayout)] = [:]
         weak var activeView: LoomView?
 
         init(context: any AccountContextProtocol, from: String?, toLang: String, text: String, entities: [MessageTextEntity], draft: ChatTextInputState?, canBreak: Bool, configState: AppConfigTranslateState, messageId: MessageId?, isRichMessage: Bool, richMessagePage: InstantPage?, onUse: ((NSAttributedString) -> Void)?, onSend: ((NSAttributedString) -> Void)?, richBlocks: [Block]?, onUseRich: (([Block]) -> Void)?, dismissOnly: Bool, onToneChanged: ((TranslationTone) -> Void)?, translateEntireChat: (() -> Void)?, source: ChatHistoryTranslationSource? = nil, alwaysUsePeerId: PeerId?, analyticsContext: AnalyticsContext?, useTextSystemForOriginalCollapse: Bool) {
@@ -396,7 +377,7 @@ enum TranslateLoomLibrary {
             self.configState = configState
             self.messageId = messageId
             self.isRichMessage = isRichMessage
-            let page = richMessagePage ?? richBlocks.flatMap { richTextInstantPage(from: outgoingBlocks(fromSelection: $0), media: [:]) }
+            let page = richMessagePage ?? richBlocks.flatMap { TranslateHooks.shared.richTextInstantPageFromBlocks($0) }
             self.richPage = page
             self.standaloneOriginal = useTextSystemForOriginalCollapse && entities.isEmpty && page == nil
                 ? TranslateStandaloneOriginalText(text: text) : nil
@@ -497,13 +478,13 @@ enum TranslateLoomLibrary {
         }
 
         private func currentRecord() -> Value {
-            let fromName = TranslateLoomLibrary.originalLanguageName(state.from)
-            let original = standaloneOriginal?.layout(fromName: fromName, revealed: state.fromIsRevealed, presentation: theme)
+            let fromLanguageKey = state.from.flatMap { Translate.find(RegramChatLanguagePolicy.targetCode($0)) }?.localizationKey
+            let original = standaloneOriginal?.layout(revealed: state.fromIsRevealed, presentation: theme)
             let fromFits = original?.fitsCollapsed ?? fromFitsCollapsed(width: 292)
             return TranslateLoomLibrary.record(
                 state,
                 context: context,
-                fromName: fromName,
+                fromLanguageKey: fromLanguageKey,
                 standaloneOriginal: original,
                 isInputMode: isInputMode,
                 dismissOnly: dismissOnly,
@@ -517,11 +498,10 @@ enum TranslateLoomLibrary {
         }
 
         private func fromFitsCollapsed(width: CGFloat) -> Bool {
-            if let page = richPage {
-                let measured = layoutRich(key: "original", page: page, width: width)
+            if let page = richPage, let measured = layoutRich(key: "original", page: page, width: width) {
                 return measured.fullHeight <= TranslateLoomLibrary.collapsedRichHeight
             }
-            let attr = ChatMessageEntities.applyMessageEntities(with: [TextEntitiesMessageAttribute(entities: state.textEntities)], for: state.text, message: nil, context: context, fontSize: FontSize.text, openInfo: { _, _, _, _ in }, isDark: theme.colors.isDark, bubbled: true).mutableCopy() as! NSMutableAttributedString
+            let attr = TranslateHooks.shared.applyMessageEntities([TextEntitiesMessageAttribute(entities: state.textEntities)], state.text, context, FontSize.text, theme.colors.isDark, true).mutableCopy() as! NSMutableAttributedString
             InlineStickerItem.apply(to: attr, associatedMedia: [:], entities: state.textEntities, isPremium: context.isPremium)
             let collapsed = attr.trimNewLinesToSpace
             var blocks: [TextSystem.AttributedParagraphBlock] = []
@@ -548,7 +528,7 @@ enum TranslateLoomLibrary {
             if let alwaysUsePeerId, let wasEnabled = previous.alwaysUse, let enabled = state.alwaysUse {
                 let settings = enabled ? state.alwaysUseSettings : nil
                 if (enabled && settings != nil && (!wasEnabled || previous.alwaysUseSettings != settings)) || (wasEnabled && !enabled) {
-                    let req = context.engine.messages.setAiComposeChatStyle(peerId: alwaysUsePeerId, style: settings?.cloudStyle)
+                    let req = context.engine.messages.setAiComposeChatStyle(peerId: alwaysUsePeerId, style: settings.flatMap { TranslateHooks.shared.aiEditorCloudStyle($0) })
                     _ = (req |> deliverOnMainQueue).startStandalone(error: { [weak self] _ in
                         guard let self else { return }
                         guard self.state.alwaysUse == enabled, !enabled || self.state.alwaysUseSettings == settings else { return }
@@ -557,7 +537,7 @@ enum TranslateLoomLibrary {
                         _ = self.activeView?.handle("alwaysUseFailed")
                     }, completed: { [weak self] in
                         guard let self else { return }
-                        ChatAIEditorSettings.save(nil, postbox: self.context.account.postbox, peerId: alwaysUsePeerId)
+                        TranslateHooks.shared.clearAIEditorSettings(self.context.account.postbox, alwaysUsePeerId)
                     })
                 }
             }
@@ -574,18 +554,20 @@ enum TranslateLoomLibrary {
             defer { presentation.end() }
 
             if let messageId {
+                let accountId = context.peerId.toInt64()
                 let copyRestriction = context.account.postbox.transaction { transaction -> String? in
                     var isProtected = true
                     if let message = transaction.getMessage(messageId) {
-                        isProtected = message.containsSecretMedia || message.isCopyProtected()
-                        if !isProtected, let cachedData = transaction.getPeerCachedData(peerId: messageId.peerId) as? CachedUserData {
-                            isProtected = cachedData.flags.contains(.copyProtectionEnabled) || cachedData.flags.contains(.myCopyProtectionEnabled)
-                        }
+                        let cachedData = transaction.getPeerCachedData(peerId: messageId.peerId)
+                        let peer = transaction.getPeer(messageId.peerId)
+                        isProtected = !regramCanCopyMessageText(message, accountId: accountId, cachedData: cachedData, peer: peer)
                     }
                     if !isProtected {
                         return nil
                     }
-                    return transaction.getPeer(messageId.peerId).map(protectedCopyText) ?? L.copyRestricted.chat
+                    guard let peer = transaction.getPeer(messageId.peerId) else { return "chat" }
+                    if peer.isGroup || peer.isSupergroup { return "group" }
+                    return peer is TelegramUser ? "chat" : "channel"
                 }
                 actionsDisposable.add((copyRestriction |> deliverOnMainQueue).start(next: { [weak self] copyRestriction in
                     self?.updateState { current in
@@ -645,7 +627,7 @@ enum TranslateLoomLibrary {
             }))
 
             if let alwaysUsePeerId {
-                actionsDisposable.add((ChatAIEditorSettings.observe(engine: context.engine, peerId: alwaysUsePeerId)
+                actionsDisposable.add((TranslateHooks.shared.observeAIEditorSettings(context.engine, alwaysUsePeerId)
                     |> take(1)
                     |> deliverOnMainQueue).start(next: { [weak self] saved in
                         guard let self else { return }
@@ -777,7 +759,7 @@ enum TranslateLoomLibrary {
                 requestDisposable.set(capture().preservingPresentation(richSignal).start(next: { [weak self] page in
                     self?.updateState { s in
                         if let page {
-                            let (previewText, previewEntities) = richTextPlainPreview(from: page)
+                            let (previewText, previewEntities) = TranslateHooks.shared.richTextPlainPreview(page)
                             s.translated = previewText
                             s.translatedEntities = previewEntities
                             s.translatedRich = page
@@ -823,7 +805,7 @@ enum TranslateLoomLibrary {
                 let richSignal = context.engine.messages.composeRichMessageWithAI(instantPage: richPage, proofread: proofread, translateToLang: translateToLang, changeStyle: changeStyle, customPrompt: customPrompt, emojify: emojify)
                 |> deliverOnMainQueue
                 requestDisposable.set(capture().preservingPresentation(richSignal).start(next: { [weak self] page in
-                    let (previewText, previewEntities) = richTextPlainPreview(from: page)
+                    let (previewText, previewEntities) = TranslateHooks.shared.richTextPlainPreview(page)
                     self?.updateState { s in
                         s.translated = previewText.isEmpty ? s.text : previewText
                         s.translatedEntities = previewEntities
@@ -1067,8 +1049,7 @@ enum TranslateLoomLibrary {
             }
             if let onUseRich {
                 if let rich = state.translatedRich {
-                    let (blocks, _) = richTextOutgoing(from: rich)
-                    onUseRich(coreBlocks(fromOutgoing: blocks))
+                    onUseRich(TranslateHooks.shared.richTextCoreBlocks(rich))
                 }
                 return
             }
@@ -1174,42 +1155,17 @@ enum TranslateLoomLibrary {
             return nil
         }
 
-        func layoutRich(key: String, page: InstantPage, width: CGFloat) -> (layout: InstantPageV2Layout, theme: InstantPageTheme, fullHeight: CGFloat, collapsedHeight: CGFloat) {
+        func layoutRich(key: String, page: InstantPage, width: CGFloat) -> (any TranslateRichLayout)? {
             let available = max(40, width)
             let themeKey = ObjectIdentifier(theme)
             if let cached = richLayoutCache[key], cached.width == available, cached.theme == themeKey {
-                return (cached.layout, cached.pageTheme, cached.fullHeight, cached.collapsedHeight)
+                return cached.layout
             }
-            let webpage = TelegramMediaWebpage(
-                webpageId: MediaId(namespace: 0, id: 0),
-                content: .Loaded(TelegramMediaWebpageLoadedContent(
-                    url: "", displayUrl: "", hash: 0, type: nil,
-                    websiteName: nil, title: nil, text: nil,
-                    embedUrl: nil, embedType: nil, embedSize: nil, duration: nil,
-                    author: nil, isMediaLargeByDefault: nil, imageIsVideoCover: false,
-                    image: nil, file: nil, story: nil, attributes: [],
-                    instantPage: page
-                ))
-            )
-            let ipTheme = ChatInstantPageTheme.buildInstantPageTheme(for: theme, isIncoming: true, isBubbled: false)
-            let layout = layoutInstantPageV2(webpage: webpage, instantPage: page, boundingWidth: available, horizontalInset: 0, theme: ipTheme)
-            let fullHeight = layout.items.map { $0.frame.maxY }.max() ?? layout.contentSize.height
-            var snapped: CGFloat = 0
-            for item in layout.items {
-                if case let .text(textValue) = item {
-                    for line in textValue.textItem.lines {
-                        let bottom = textValue.frame.minY + line.frame.maxY
-                        if bottom <= TranslateLoomLibrary.collapsedRichHeight {
-                            snapped = max(snapped, bottom)
-                        }
-                    }
-                } else if item.frame.maxY <= TranslateLoomLibrary.collapsedRichHeight {
-                    snapped = max(snapped, item.frame.maxY)
-                }
+            guard let layout = TranslateHooks.shared.layoutRichPage(page, available, TranslateLoomLibrary.collapsedRichHeight, theme) else {
+                return nil
             }
-            let collapsed = snapped > 0 ? snapped + 2 : TranslateLoomLibrary.collapsedRichHeight
-            richLayoutCache[key] = (available, themeKey, layout, ipTheme, fullHeight, collapsed)
-            return (layout, ipTheme, fullHeight, collapsed)
+            richLayoutCache[key] = (available, themeKey, layout)
+            return layout
         }
     }
 
@@ -1242,7 +1198,8 @@ enum TranslateLoomLibrary {
         var cuts: Set<Int> = [0, ns.length]
         var marks: [(range: Range<Int>, attrs: [(String, Value)])] = []
         for entity in entities {
-            let range = max(0, entity.range.lowerBound) ..< min(ns.length, entity.range.upperBound)
+            let lowerBound = min(max(0, entity.range.lowerBound), ns.length)
+            let range = lowerBound ..< max(lowerBound, min(ns.length, entity.range.upperBound))
             guard !range.isEmpty else { continue }
             var attrs: [(String, Value)] = []
             switch entity.type {
@@ -1287,35 +1244,22 @@ enum TranslateLoomLibrary {
         return .list(Array(out.prefix(LoomSpans.maxSpans)))
     }
 
-    private static func originalLanguageName(_ language: String?) -> String {
-        if let language, let value = Translate.find(RegramChatLanguagePolicy.targetCode(language)) {
-            return _NSLocalizedString(value.localizationKey)
-        }
-        return L.translate.languageAuto
-    }
-
-    private static func record(_ state: TranslateLegacyState, context: any AccountContextProtocol, fromName: String, standaloneOriginal: TranslateStandaloneOriginalText.Layout?, isInputMode: Bool, dismissOnly: Bool, hasSend: Bool, hasTranslateEntireChat: Bool, isRich: Bool, hasAlwaysUse: Bool, fromFitsCollapsed: Bool, translatedRichRevision: Int) -> Value {
-        let toName: String
-        if let value = Translate.find(RegramChatLanguagePolicy.targetCode(state.to)) {
-            toName = _NSLocalizedString(value.localizationKey)
-        } else {
-            toName = L.translate.languageAuto
-        }
-
-        let tones = state.tones
-        let toneName: String
+    private static func record(_ state: TranslateLegacyState, context: any AccountContextProtocol, fromLanguageKey: String?, standaloneOriginal: TranslateStandaloneOriginalText.Layout?, isInputMode: Bool, dismissOnly: Bool, hasSend: Bool, hasTranslateEntireChat: Bool, isRich: Bool, hasAlwaysUse: Bool, fromFitsCollapsed: Bool, translatedRichRevision: Int) -> Value {
+        let savedTone: Value
         switch state.translationStyle {
         case let .custom(id, _):
-            toneName = state.styles.first(where: { $0.id == "custom_\(id)" })?.title ?? L.translate.modalControllerSavedStyle
+            let style = state.styles.first { $0.id == "custom_\(id)" }
+            savedTone = .record(["title": style?.title.map(Value.string) ?? .null])
         case let .slug(slug):
-            toneName = state.styles.first(where: { $0.slug == slug })?.title ?? L.translate.modalControllerSavedStyle
+            let style = state.styles.first { $0.slug == slug }
+            savedTone = .record(["title": style?.title.map(Value.string) ?? .null])
         case .standard, nil:
-            toneName = tones.first(where: { $0.id == state.toneId })?.title ?? tones.first?.title ?? "Neutral"
+            savedTone = .null
         }
 
         var activeStyles: [TranslationStyleItem] = !state.styles.isEmpty ? state.styles : translateConfigStyles(from: context)
         if isRich {
-            activeStyles.insert(TranslationStyleItem(id: "prompt", title: L.translateModal.promptStyle, fileId: 0), at: 0)
+            activeStyles.insert(TranslationStyleItem(id: "prompt", fileId: 0), at: 0)
         }
 
         let selectedAuthor: String
@@ -1337,7 +1281,7 @@ enum TranslateLoomLibrary {
             let author = style.authorId.flatMap { state.authorNames[$0] } ?? ""
             return .record([
                 "id": .string(style.id),
-                "title": .string(style.title),
+                "title": style.title.map(Value.string) ?? .null,
                 "fileId": .string(style.fileId == 0 ? "" : String(style.fileId)),
                 "isCustom": .bool(style.isCustom),
                 "isAuthor": .bool(style.isAuthor),
@@ -1346,18 +1290,16 @@ enum TranslateLoomLibrary {
             ])
         }
 
-        let toneValues: [Value] = tones.map { tone in
+        let toneValues: [Value] = state.tones.map { tone in
             .record([
                 "id": .string(tone.id),
-                "title": .string(tone.title),
+                "title": tone.title.map(Value.string) ?? .null,
             ])
         }
 
-        let fromHeaderSpans: Value = standaloneOriginal?.headerSpans ?? .null
         let fromBodySpans: Value = standaloneOriginal?.bodySpans ?? .null
         let fromMoreSpans: Value = standaloneOriginal?.moreSpans ?? .null
         let fromBodyWidth: Value = standaloneOriginal.map { original -> Value in .double(Double(original.bodyWidth)) } ?? .null
-        let fromHeaderHeight: Double = Double(standaloneOriginal?.headerHeight ?? 16)
         let fromMoreHeight: Double = Double(standaloneOriginal?.moreHeight ?? 18)
         let fromSpans: Value = spans(state.text, entities: state.textEntities, trimNewlines: !state.fromIsRevealed)
         let translatedSpans: Value = spans(state.translated ?? "", entities: state.translatedEntities, trimNewlines: !state.toIsRevealed)
@@ -1371,25 +1313,23 @@ enum TranslateLoomLibrary {
             "hasTranslateEntireChat": .bool(hasTranslateEntireChat),
             "isRich": .bool(isRich),
             "mode": .string(state.mode.rawValue),
-            "copyRestriction": .string(state.copyRestriction ?? ""),
+            "copyRestrictionKind": .string(state.copyRestriction ?? ""),
             "canCopy": .bool(state.canCopy),
             "fromCode": .string(state.from ?? ""),
-            "fromName": .string(fromName),
-            "fromHeaderSpans": fromHeaderSpans,
+            "fromLanguageKey": fromLanguageKey.map(Value.string) ?? .null,
             "fromBodySpans": fromBodySpans,
             "fromMoreSpans": fromMoreSpans,
             "fromBodyWidth": fromBodyWidth,
-            "fromHeaderHeight": .double(fromHeaderHeight),
             "fromMoreHeight": .double(fromMoreHeight),
             "fromSpans": fromSpans,
             "fromRichKey": .string(isRich ? "original" : ""),
             "fromRevealed": .bool(state.fromIsRevealed),
             "fromCanReveal": .bool(!state.fromIsRevealed && !fromFitsCollapsed),
             "toCode": .string(state.to),
-            "toName": .string(toName),
+            "toLanguageKey": Translate.find(RegramChatLanguagePolicy.targetCode(state.to)).map { .string($0.localizationKey) } ?? .null,
             "toneId": .string(state.toneId),
             "isDefaultTone": .bool(state.translationStyle == nil),
-            "toneName": .string(toneName),
+            "savedTone": savedTone,
             "tones": .list(toneValues),
             "styles": .list(styleValues),
             "styleId": .string(state.styleId),
@@ -1569,8 +1509,8 @@ enum TranslateLoomLibrary {
                 return TranslateRichPreviewControl(session: session, key: key)
             },
             mediaMeasure: { element, width in
-                guard let key = richKey(element), let info = session.richPage(for: key) else { return nil }
-                let measured = session.layoutRich(key: key, page: info.page, width: width)
+                guard let key = richKey(element), let info = session.richPage(for: key),
+                      let measured = session.layoutRich(key: key, page: info.page, width: width) else { return nil }
                 let height = info.revealed ? measured.fullHeight : min(measured.fullHeight, measured.collapsedHeight)
                 return CGSize(width: width, height: ceil(height))
             },
@@ -1604,17 +1544,18 @@ private final class TranslateRichPreviewControl: LoomNativeControl {
 private final class TranslateRichPreviewView: View {
     private let session: TranslateLoomLibrary.Session
     private let key: String
-    private let rich = InstantPageV2View(frame: .zero)
+    private let surface: (any TranslateRichPreviewSurface)?
     private var applied: (width: CGFloat, theme: ObjectIdentifier)?
 
     init(session: TranslateLoomLibrary.Session, key: String) {
         self.session = session
         self.key = key
+        self.surface = TranslateHooks.shared.makeRichPreviewSurface(session.context)
         super.init(frame: .zero)
         layer?.masksToBounds = true
-        rich.layer?.masksToBounds = true
-        rich.context = session.context
-        addSubview(rich)
+        if let surface {
+            addSubview(surface.view)
+        }
     }
 
     required init(frame frameRect: NSRect) {
@@ -1627,15 +1568,15 @@ private final class TranslateRichPreviewView: View {
 
     override func layout() {
         super.layout()
-        guard frame.width > 0, let info = session.richPage(for: key) else { return }
-        let measured = session.layoutRich(key: key, page: info.page, width: frame.width)
+        guard frame.width > 0, let surface, let info = session.richPage(for: key),
+              let measured = session.layoutRich(key: key, page: info.page, width: frame.width) else { return }
         let currentKey = (width: frame.width, theme: ObjectIdentifier(theme))
-        rich.canCopy = info.canCopy
+        surface.canCopy = info.canCopy
         if applied?.width != currentKey.width || applied?.theme != currentKey.theme {
             applied = currentKey
-            rich.update(layout: measured.layout, theme: measured.theme)
+            surface.update(layout: measured)
         }
         let displayHeight = info.revealed ? measured.fullHeight : min(measured.fullHeight, measured.collapsedHeight)
-        rich.frame = NSMakeRect(0, 0, max(40, frame.width), displayHeight)
+        surface.view.frame = NSMakeRect(0, 0, max(40, frame.width), displayHeight)
     }
 }

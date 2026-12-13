@@ -1,5 +1,5 @@
 import Foundation
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 
 private let suite = "RegramComposerBindingChecks." + UUID().uuidString

@@ -6,10 +6,9 @@ import SwiftSignalKit
 import TelegramContext
 import TelegramTheme
 import TelegramUtils
-import HiddenChats
+import HiddenChatHooks
 import InputDataUI
-import ShortPeerRow
-import SceneEffects
+import LoomPeerImages
 import LoomCore
 import LoomTelegram
 import LoomUI
@@ -20,28 +19,27 @@ public enum AffiliateLoomLibrary {
         var suggested: [String: [AffiliateProgram]] = [:]
 
         func link(id: String) -> AffiliateProgram? {
-            connected.first { Self.linkId($0) == id }
+            connected.first { Self.linkId($0.connected?.url) == id }
         }
 
         func contains(peerId: PeerId) -> Bool {
             connected.contains { $0.peer.id == peerId } || suggested.values.contains { rows in rows.contains { $0.peer.id == peerId } }
         }
 
-        func update(_ update: (Value) -> Void, avatars: LoomPeerAvatars?, visibility: HiddenChatsVisibility? = nil) {
+        func update(_ update: (Value) -> Void, avatars: LoomPeerAvatars?, visibility: FeatureHiddenChatsVisibility? = nil) {
             let visible = connected.filter { visibility?.allowsActivity(from: $0.peer.id) ?? true }
             avatars?.update((visible + suggested.values.flatMap { $0 }).map { $0.peer._asPeer() })
-            let linkIds = Dictionary(connected.map { ($0.peer.id, Self.linkId($0)) }, uniquingKeysWith: { first, _ in first })
+            let connectedURLs = Dictionary(connected.map { ($0.peer.id, $0.connected?.url) }, uniquingKeysWith: { first, _ in first })
             update(.record([
-                "connected": .list(visible.map { record($0, linkId: Self.linkId($0)) }),
+                "connected": .list(visible.map { record($0, linkURL: $0.connected?.url) }),
                 "suggested": .record(suggested.mapValues { list in
-                    .list(list.map { record($0, linkId: linkIds[$0.peer.id] ?? "") })
+                    .list(list.map { record($0, linkURL: connectedURLs[$0.peer.id] ?? nil) })
                 }),
-                "hasSuggestions": .bool(!suggested.isEmpty),
             ]))
         }
 
-        private static func linkId(_ program: AffiliateProgram) -> String {
-            program.connected.map { "connected:\($0.url)" } ?? ""
+        static func linkId(_ url: String?) -> String {
+            url.map { "connected:\($0)" } ?? ""
         }
     }
 
@@ -56,7 +54,7 @@ public enum AffiliateLoomLibrary {
         let connectedItems = connected.map { $0.state |> map { $0.items } } ?? .single([])
         let libraries = LoomLibraries([LoomTelegramLibraries.affiliate])
         libraries.implementSource("affiliate.programs") { _, _, update in
-            let disposable = (combineLatest(connectedItems, date.state, profitability.state, revenue.state, HiddenChatsContext.context(for: context.account).visibility)
+            let disposable = (combineLatest(connectedItems, date.state, profitability.state, revenue.state, FeatureHiddenChatsHooks.context(for: context.account).visibility)
                 |> deliverOnMainQueue).start(next: { connectedItems, date, profitability, revenue, visibility in
                     programs.connected = connectedItems.map { item in
                         AffiliateProgram(peer: item.peer, commission: item.commissionPermille, commission2: 0, duration: item.durationMonths ?? .max, date: context.timestamp, revenue: .zero, connected: .init(url: item.url, revenue: item.revenue, participants: item.participants))
@@ -98,17 +96,17 @@ public enum AffiliateLoomLibrary {
         return (libraries, avatars)
     }
 
-    private static func record(_ program: AffiliateProgram, linkId: String) -> Value {
+    private static func record(_ program: AffiliateProgram, linkURL: String?) -> Value {
         let peerId = String(program.peer.id.toInt64())
         return .record([
-            "id": .string(program.connected == nil ? peerId : linkId),
+            "id": .string(program.connected == nil ? peerId : Programs.linkId(linkURL)),
             "peerId": .string(peerId),
             "title": .string(program.peer._asPeer().displayTitle),
             "avatar": .string(LoomPeerAvatars.name(program.peer.id)),
             "commission": .int(Int(program.commission)),
             "bonus": .int(Int(program.commission2)),
-            "months": program.duration == .max ? .null : .int(Int(program.duration)),
-            "linkId": .string(linkId),
+            "months": .int(Int(program.duration)),
+            "linkURL": linkURL.map(Value.string) ?? .null,
         ])
     }
 
@@ -156,9 +154,23 @@ public enum AffiliateLoomLibrary {
     #endif
 }
 
+public struct AffiliateCoinSceneHost {
+    public let view: NSView
+    public let playAgain: () -> Void
+
+    public init(view: NSView, playAgain: @escaping () -> Void) {
+        self.view = view
+        self.playAgain = playAgain
+    }
+}
+
+public enum AffiliateUIHooks {
+    public static var makeCoinScene: (CGSize) -> AffiliateCoinSceneHost? = { _ in nil }
+}
+
 private final class AffiliateCoinMedia: LoomNativeControl {
     let view = NSView(frame: .zero)
-    private var scene: PremiumCoinSceneView?
+    private var scene: AffiliateCoinSceneHost?
     private var replay: SwiftSignalKit.Timer?
 
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {
@@ -167,15 +179,13 @@ private final class AffiliateCoinMedia: LoomNativeControl {
     func frame(for rect: CGRect) -> CGRect {
         let frame = CGRect(x: rect.minX, y: rect.minY - 30, width: rect.width, height: 150)
         if let scene {
-            scene.setFrameOrigin(NSPoint(x: round((frame.width - scene.frame.width) / 2), y: 0))
-        } else if frame.width > 0 {
-            let scene = PremiumCoinSceneView(frame: CGRect(origin: .zero, size: frame.size))
-            scene.mode = .affiliate
-            scene.updateLayout(size: frame.size, transition: .immediate)
-            view.addSubview(scene)
+            scene.view.setFrameOrigin(NSPoint(x: round((frame.width - scene.view.frame.width) / 2), y: 0))
+        } else if frame.width > 0, let scene = AffiliateUIHooks.makeCoinScene(frame.size) {
+            view.addSubview(scene.view)
             self.scene = scene
-            let replay = SwiftSignalKit.Timer(timeout: 5, repeat: true, completion: { [weak scene] in
-                scene?.playAgain()
+            let playAgain = scene.playAgain
+            let replay = SwiftSignalKit.Timer(timeout: 5, repeat: true, completion: {
+                playAgain()
             }, queue: .mainQueue())
             self.replay = replay
             replay.start()

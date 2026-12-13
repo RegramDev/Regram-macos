@@ -1,6 +1,5 @@
 import Cocoa
 import TelegramCore
-import TGCurrencyFormatter
 import Postbox
 import LoomNative
 import SwiftSignalKit
@@ -10,10 +9,8 @@ import InputView
 import Localization
 import TelegramTheme
 import TelegramUtils
-import TelegramMediaUtils
 import MessageUtils
 import TelegramContext
-import SecureIdUtils
 import InlineStickerLayer
 
 public func showSlowModeTimeoutTooltip(_ slowMode: SlowMode, for view: NSView, rect: NSRect? = nil, updateBody: ((NSView?, NSAttributedString, CGFloat) -> NSView?)? = nil) {

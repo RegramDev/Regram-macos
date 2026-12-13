@@ -1,7 +1,6 @@
 import AppKit
 import CallVideoLayer
 import ColorPalette
-import Localization
 import TGUIKit
 import SwiftSignalKit
 import Postbox
@@ -187,10 +186,23 @@ struct PeerCallSurfaceAppearance: Equatable {
     }
 }
 
+public struct PeerCallCaption: Equatable {
+    public let id: Int64
+    public let speaker: UInt32
+    public let name: String
+    public let text: String
+
+    public init(id: Int64, speaker: UInt32, name: String, text: String) {
+        self.id = id
+        self.speaker = speaker
+        self.name = name
+        self.text = text
+    }
+}
+
 final class PeerCallChromeLoomLibrary {
     private let state = ValuePromise<Value>(ignoreRepeated: true)
-    private let captions = ValuePromise<String>("", ignoreRepeated: true)
-    private let captionLayout = CallCaptionPresentation()
+    private let captions = ValuePromise<[PeerCallCaption]>([], ignoreRepeated: true)
     private let images: PeerCallChromeImages
     private var actions: [String: () -> Void] = [:]
     private var attractionStarts: [String: Double] = [:]
@@ -216,9 +228,9 @@ final class PeerCallChromeLoomLibrary {
         if let cachedAssets {
             return cachedAssets
         }
-        let settings = NSImage(resource: .icSettings)
-        let invite = NSImage(resource: .icAddPeople)
-        let assets = Assets(settings: settings.precomposed(.white), invite: invite.precomposed(.white), micro: NSImage(resource: .icMicrophoneoff).precomposed(.white), settingsSize: settings.size, inviteSize: invite.size)
+        let settings = PeerCallImageResource.icSettings.image
+        let invite = PeerCallImageResource.icAddPeople.image
+        let assets = Assets(settings: settings.precomposed(.white), invite: invite.precomposed(.white), micro: PeerCallImageResource.icMicrophoneoff.image.precomposed(.white), settingsSize: settings.size, inviteSize: invite.size)
         cachedAssets = assets
         return assets
     }
@@ -256,22 +268,27 @@ final class PeerCallChromeLoomLibrary {
         }
         libraries.implementSource("peerCallChrome.captions") { [weak self] _, _, update in
             guard let self else { return {} }
-            let disposable = self.captions.get().start(next: { update(.string($0)) })
+            let disposable = self.captions.get().start(next: { lines in
+                update(.list(lines.map { line in
+                    .record([
+                        "id": .string("\(line.id)"),
+                        "own": .bool(line.speaker == 0),
+                        "name": .string(line.name),
+                        "text": .string(line.text)
+                    ])
+                }))
+            })
             return { disposable.dispose() }
         }
-        libraries.implement("peerCallChrome.captionLayout") { [weak self] args in
-            guard let text = args.first?.asString, args.count == 3,
-                  let width = args[1].asDouble, let height = args[2].asDouble else { return .null }
-            return self?.captionLayout.value(text, width: width, height: height) ?? .null
+        libraries.implement("peerCallChrome.participantTextSize") { args in
+            let size = Self.textSize(args[0].text, font: .medium(.text))
+            return .record(["width": .double(Double(size.width)), "height": .double(Double(size.height))])
         }
         libraries.implementSource("peerCallChrome.elapsed") { args, _, update in
             guard let referenceTime = args.first?.asDouble, referenceTime.isFinite else { return {} }
             let source = PeerCallElapsedSource(referenceTime: referenceTime, update: update)
             source.start()
             return { source.invalidate() }
-        }
-        libraries.implement("peerCallChrome.duration") { args in
-            .string(String.durationTransformed(elapsed: Int(args.first?.asDouble ?? 0)))
         }
         libraries.implementAction("peerCallChrome.action") { [weak self] args, _ in
             self?.actions[args.first?.text ?? ""]?()
@@ -288,11 +305,8 @@ final class PeerCallChromeLoomLibrary {
         }
     }
 
-    func setCaptionText(_ text: String) {
-        if text.isEmpty {
-            captionLayout.clear()
-        }
-        captions.set(text)
+    func setCaptions(_ lines: [PeerCallCaption]) {
+        captions.set(lines)
     }
 
     func update(_ state: PeerCallState, arguments: Arguments, size: NSSize, hideOutside: Bool, largeVideo: Bool, keyAnimationDuration: Double, appearance: PeerCallSurfaceAppearance, loomView: LoomView? = nil) {
@@ -378,7 +392,7 @@ final class PeerCallChromeLoomLibrary {
         let hadParticipants = previousPresentation?["participants"]?.isTruthy == true
         let insertsParticipants = animateChrome && hasParticipants && !hadParticipants
         let retiresParticipants = animateChrome && hadParticipants && !hasParticipants
-        let insertsAvatar = animateChrome && record["avatarVisible"]?.isTruthy == true && previousPresentation?["avatarVisible"]?.isTruthy != true
+        let insertsAvatar = animateChrome && record["largeVideo"] == .bool(false) && previousPresentation?["largeVideo"] != .bool(false)
         let drawsShadow = supportsShadow && record["largeVideo"]?.isTruthy == true
         let retiresShadow = animated && supportsShadow && !drawsShadow && previousPresentation?["largeVideo"]?.isTruthy == true
         if tooltips.isEmpty, previousTooltips.isEmpty, !retiresShadow, !insertsActions, !retiresActions,
@@ -491,9 +505,9 @@ final class PeerCallChromeLoomLibrary {
         var statusKind = "text"
         var statusText = ""
         var timerStart: Double = 0
-        var timerRowX: CGFloat = 0
+        var timerTextWidth: CGFloat = 0
         var timerTextHeight: CGFloat = 0
-        var reception: Int32 = 4
+        var reception: Int32?
         switch state.status {
         case let .text(text, _):
             statusText = text
@@ -503,10 +517,9 @@ final class PeerCallChromeLoomLibrary {
             let elapsed = timerStart.isFinite ? max(0, CFAbsoluteTimeGetCurrent() - referenceTime) : 0
             let duration = String.durationTransformed(elapsed: elapsed)
             let durationSize = textSize(duration, font: .roundTimer(.text))
-            let timerRowWidth = 24 + 4 + durationSize.width
-            timerRowX = CGFloat(roundf(Float((300 - timerRowWidth) / 2)))
+            timerTextWidth = durationSize.width
             timerTextHeight = durationSize.height
-            reception = value ?? 4
+            reception = value
         }
         actions.removeAll()
         var items: [Value] = []
@@ -522,11 +535,11 @@ final class PeerCallChromeLoomLibrary {
             let titleWidth = textSize(action.text, font: .roundTimer(12), width: 100, maximumNumberOfLines: 1).width
             items.append(.record([
                 "id": .string(id),
-                "key": .string(actionImageKey(action)),
                 "title": .string(action.text ?? ""),
                 "titleWidth": .double(Double(titleWidth)),
                 "active": .bool(action.active),
-                "interactive": .bool(action.interactive && action.activeImage != nil),
+                "interactive": .bool(action.interactive),
+                "hasActiveImage": .bool(action.activeImage != nil),
                 "enabled": .bool(action.enabled),
                 "loading": .bool(action.loading),
                 "attract": .bool(action.attract),
@@ -538,11 +551,9 @@ final class PeerCallChromeLoomLibrary {
         let tooltips: [Value] = peerCallMicroTooltips(state).map { tooltip in
             let text = tooltip.text
             let size = textSize(text, font: tooltipFont, alignment: .center)
-            return .record(["id": .int(tooltip.index), "text": .string(text), "textWidth": .double(Double(size.width)), "textHeight": .double(Double(size.height))])
+            return .record(["id": .int(tooltip.index), "textWidth": .double(Double(size.width)), "textHeight": .double(Double(size.height))])
         }
         let statusTooltipSize = textSize(state.statusTooltip, font: tooltipFont, alignment: .center)
-        let secretKey = state.secretKey ?? ""
-        let secretKeyRevealed = !secretKey.isEmpty && state.secretKeyViewState == .revealed
         return [
             "width": .double(Double(size.width)),
             "height": .double(Double(size.height)),
@@ -553,32 +564,29 @@ final class PeerCallChromeLoomLibrary {
             "statusText": .string(statusText),
             "statusTextHeight": .double(Double(textSize(statusText, font: .roundTimer(.header)).height)),
             "timerStart": .double(timerStart),
-            "timerRowX": .double(Double(timerRowX)),
+            "timerTextWidth": .double(Double(timerTextWidth)),
             "timerTextHeight": .double(Double(timerTextHeight)),
-            "reception": .int(Int(reception)),
+            "reception": reception.map { .int(Int($0)) } ?? .null,
             "statusTooltip": .string(state.statusTooltip ?? ""),
             "statusTooltipWidth": .double(Double(statusTooltipSize.width)),
             "statusTooltipHeight": .double(Double(statusTooltipSize.height)),
             "participants": participantsRecord(state.externalState.participants, avatars: participantAvatars),
             "tooltips": .list(tooltips),
             "actions": .list(items),
-            "declines": .bool(state.actions.contains(where: { $0.stableId == .accept })),
-            "settingsVisible": .bool(state.externalState.conferenceReference == nil),
-            "inviteVisible": .bool(state.externalState.conferenceReference == nil && state.externalState.supportsConferenceCalls),
-            "controlsEnabled": .bool(state.isActive),
+            "isConference": .bool(state.externalState.conferenceReference != nil),
+            "supportsConferenceCalls": .bool(state.externalState.supportsConferenceCalls),
+            "isActive": .bool(state.isActive),
             "hideOutside": .bool(hideOutside),
-            "secretKey": .string(secretKey),
-            "secretKeyRevealed": .bool(secretKeyRevealed),
+            "secretKey": .string(state.secretKey ?? ""),
+            "keyRevealed": .bool(state.secretKeyViewState == .revealed),
             "largeVideo": .bool(largeVideo),
-            "avatarVisible": .bool(!largeVideo),
             "insertingAvatar": .bool(false),
             "metal": .bool(appearance.metal),
             "backgroundColors": .list(appearance.colors.map { .string($0.hexString) }),
-            "blobColor": .string(appearance.colors[0].hexString),
             "avatar": .string(appearance.avatar),
             "keyAnimationDuration": .double(keyAnimationDuration),
-            "secretKeyInfo": .list(secretKeyRevealed ? secretKeyInfo(state.compactTitle) : []),
-            "secretKeyOKColor": .string(secretKeyRevealed ? darkPalette.grayIcon.hexString : "clear"),
+            "compactTitle": .string(state.compactTitle),
+            "secretKeyOKColor": .string(darkPalette.grayIcon.hexString),
         ]
     }
 
@@ -592,12 +600,8 @@ final class PeerCallChromeLoomLibrary {
                 "image": .string(avatars?.imageName(peer.id, clipped: index > 0) ?? ""),
             ])
         }
-        let title = L.chat.groupCallMembers(participants.count)
-        let size = textSize(title, font: .medium(.text))
         return .record([
-            "title": .string(title),
-            "textWidth": .double(Double(size.width)),
-            "textHeight": .double(Double(size.height)),
+            "count": .int(participants.count),
             "avatars": .list(images),
         ])
     }
@@ -607,20 +611,4 @@ final class PeerCallChromeLoomLibrary {
         let attributed = NSAttributedString.initialize(string: text, color: .white, font: font)
         return TextSystem.shapeAttributedText(attributed, maxWidth: width, alignment: alignment, lineLimit: maximumNumberOfLines)?.size ?? .zero
     }
-
-    private static func secretKeyInfo(_ title: String) -> [Value] {
-        let medium = NSFont.medium(.text)
-        let text = NSAttributedString.initialize(string: L.peerCall.screenE2EInfo(title, "100%"), font: .normal(.text)).detectBold(with: medium)
-        let string = text.string as NSString
-        var spans: [Value] = []
-        text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { font, range, _ in
-            var span: [String: Value] = ["text": .string(string.substring(with: range))]
-            if font as? NSFont == medium {
-                span["weight"] = .string("medium")
-            }
-            spans.append(.record(span))
-        }
-        return spans
-    }
 }
-

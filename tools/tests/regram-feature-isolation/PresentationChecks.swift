@@ -1,5 +1,5 @@
 import Foundation
-import RegramCore
+import RezaCore
 
 enum TranslationTone: String { case neutral, formal }
 protocol MessageAttribute {}
@@ -104,7 +104,7 @@ struct PresentationChecks {
             "perBatchP95Ms": perBatch[23],
             "checksum": checksum,
             "liveFPSMeasured": false,
-            "boundary": "Production translation presentation code and RegramCore configuration encoding; fixture message/attribute access only"
+            "boundary": "Production translation presentation code and RezaCore configuration encoding; fixture message/attribute access only"
         ]
         print(String(data: try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]), encoding: .utf8)!)
     }

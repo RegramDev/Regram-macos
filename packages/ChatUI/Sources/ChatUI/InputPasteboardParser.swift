@@ -1,4 +1,5 @@
 import Cocoa
+import ChatPermissions
 import ImageDecodeXPC
 import DocumentXPC
 import TelegramCore
@@ -11,9 +12,10 @@ import TelegramMedia
 import TelegramMediaUtils
 import ChatHistoryModel
 import AlertsUI
-import PremiumUI
-import RegramCore
-import RegramServices
+import FeatureNavigation
+import InputDataUI
+import RezaCore
+import RezaServices
 
 private func regramPastedPhotoPath(_ path: String) -> String {
     let source = URL(fileURLWithPath: path)
@@ -58,7 +60,7 @@ public class InputPasteboardParser: NSObject {
     public class func getPasteboardUrls(_ pasteboard: NSPasteboard, context: any AccountContextProtocol) -> Signal<[URL], NoError> {
         let originalImages = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["clipboardOriginalImages"].bool
         if let original = RegramClipboardImages.snapshot(from: pasteboard), original.containsImage {
-            let valid = original.urls.filter { fileSize($0.path).map { fileSizeLimitExceed(context: context, fileSize: $0) } ?? false }
+            let valid = original.urls.filter { fileSize($0.path).map { AppActions.perform(.featureFileSizeLimitExceed, context, $0) ?? true } ?? false }
             let snapshot = valid.count == original.urls.count ? original : RegramClipboardImages.snapshot(urls: valid)
             return .single((try? RegramClipboardImages.preparingPhotos(snapshot, originalQuality: originalImages))?.urls ?? [])
         }
@@ -79,7 +81,7 @@ public class InputPasteboardParser: NSObject {
             
             files = files.filter { path -> Bool in
                 if let size = fileSize(path.path) {
-                    let exceed = fileSizeLimitExceed(context: context, fileSize: size)
+                    let exceed = AppActions.perform(.featureFileSizeLimitExceed, context, size) ?? true
                     return exceed
                 }
                 return false
@@ -94,7 +96,7 @@ public class InputPasteboardParser: NSObject {
                         alert(for: bestWindow(context, nil), info: L.unscoped.unknownError)
                         return []
                     }
-                    return [URL(fileURLWithPath: regramPastedPhotoPath(path))]
+                    return [URL(fileURLWithPath: originalImages ? regramPastedPhotoPath(path) : path)]
                 }
             }
             
@@ -128,7 +130,7 @@ public class InputPasteboardParser: NSObject {
             
             files = files.filter { path -> Bool in
                 if let size = fileSize(path.path) {
-                    let exceed = fileSizeLimitExceed(context: context, fileSize: size)
+                    let exceed = AppActions.perform(.featureFileSizeLimitExceed, context, size) ?? true
                     return exceed
                 }
                 return false
@@ -158,8 +160,8 @@ public class InputPasteboardParser: NSObject {
         defer { analyticsPresentation.end() }
         let originalImages = RegramPreferences.shared.settings(accountId: chatInteraction.interactionContext.peerId.toInt64())["clipboardOriginalImages"].bool
         if let original = RegramClipboardImages.snapshot(from: pasteboard), original.containsImage {
-            let valid = original.urls.filter { fileSize($0.path).map { fileSizeLimitExceed(context: chatInteraction.interactionContext, fileSize: $0) } ?? false }
-            guard !valid.isEmpty else { showFileLimit(context: chatInteraction.interactionContext, fileSize: nil); return false }
+            let valid = original.urls.filter { fileSize($0.path).map { AppActions.perform(.featureFileSizeLimitExceed, chatInteraction.interactionContext, $0) ?? true } ?? false }
+            guard !valid.isEmpty else { AppActions.perform(.featureShowFileLimit, chatInteraction.interactionContext, nil as Int64?); return false }
             if let peer = chatInteraction.presentation.peer, let text = permissionText(from: peer, for: .banSendMedia) { alert(for: window, info: text); return false }
             let snapshot = valid.count == original.urls.count ? original : RegramClipboardImages.snapshot(urls: valid)
             guard let photos = try? RegramClipboardImages.preparingPhotos(snapshot, originalQuality: originalImages) else { alert(for: window, info: L.unscoped.unknownError); return false }
@@ -211,7 +213,7 @@ public class InputPasteboardParser: NSObject {
             
             files = files.filter { path -> Bool in
                 if let size = fileSize(path.path) {
-                    let exceed = fileSizeLimitExceed(context: chatInteraction.interactionContext, fileSize: size)
+                    let exceed = AppActions.perform(.featureFileSizeLimitExceed, chatInteraction.interactionContext, size) ?? true
                     if !exceed { rejectedForSize = true }
                     if exceed {
                         exceedSize = size
@@ -228,7 +230,7 @@ public class InputPasteboardParser: NSObject {
                     chatInteraction.rejectMediaReplacement(entry: .clipboard, mode: .media, context: analyticsContext, reason: rejectedForSize ? .sizeLimit : .fileUnavailable)
                 }
                 journey?.fail(rejectedForSize ? .sizeLimit : .fileUnavailable)
-                showFileLimit(context: chatInteraction.interactionContext, fileSize: exceedSize)
+                AppActions.perform(.featureShowFileLimit, chatInteraction.interactionContext, exceedSize)
                 return false
             }
             if afterSizeCheck < previous {
@@ -252,6 +254,7 @@ public class InputPasteboardParser: NSObject {
                 })
                 return false
             } else if let imageData = imageData, let editState = chatInteraction.presentation.interfaceState.editState, editState.canEditMedia {
+                let originalImages = RegramPreferences.shared.settings(accountId: chatInteraction.interactionContext.peerId.toInt64())["clipboardOriginalImages"].bool
                 let replacement = chatInteraction.beginMediaReplacement(entry: .clipboard, mode: .media, context: analyticsContext)
                 _ = analyticsContext.preservingPresentation(importImage(imageData: imageData, typeIdentifier: imageType) |> mapToSignal { path -> Signal<(Media, String), NoError> in
                     guard let path else {
@@ -259,7 +262,7 @@ public class InputPasteboardParser: NSObject {
                         alert(for: window, info: L.unscoped.unknownError)
                         return .complete()
                     }
-                    return Sender.generateMedia(for: MediaSenderContainer(path: regramPastedPhotoPath(path), isFile: false), account: chatInteraction.interactionContext.account, isSecretRelated: chatInteraction.peerId.namespace == Namespaces.Peer.SecretChat)
+                    return Sender.generateMedia(for: MediaSenderContainer(path: originalImages ? regramPastedPhotoPath(path) : path, isFile: false), account: chatInteraction.interactionContext.account, isSecretRelated: chatInteraction.peerId.namespace == Namespaces.Peer.SecretChat)
                 } |> deliverOnMainQueue).start(next: { [weak chatInteraction] media, _ in
                     chatInteraction?.applyMediaReplacement(media, request: replacement)
                 })
@@ -270,6 +273,7 @@ public class InputPasteboardParser: NSObject {
                 chatInteraction.showPreviewSender(files, true, nil, analyticsContext: analyticsContext, journey: journey)
                 return false
             } else if let imageData = imageData {
+                let originalImages = RegramPreferences.shared.settings(accountId: chatInteraction.interactionContext.peerId.toInt64())["clipboardOriginalImages"].bool
                 journey?.preparing()
                 _ = importImage(imageData: imageData, compress: false, typeIdentifier: imageType).start(next: { [weak chatInteraction] path in
                     guard let path else {
@@ -277,7 +281,7 @@ public class InputPasteboardParser: NSObject {
                         alert(for: window, info: L.unscoped.unknownError)
                         return
                     }
-                    chatInteraction?.showPreviewSender([URL(fileURLWithPath: regramPastedPhotoPath(path))], true, nil, analyticsContext: analyticsContext, journey: journey)
+                    chatInteraction?.showPreviewSender([URL(fileURLWithPath: originalImages ? regramPastedPhotoPath(path) : path)], true, nil, analyticsContext: analyticsContext, journey: journey)
                 })
                 return false
             }

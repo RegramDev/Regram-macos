@@ -1,5 +1,5 @@
 import ChatHistoryModel
-import RegramCore
+import RezaCore
 import Foundation
 import SwiftSignalKit
 import TelegramCore

@@ -16,7 +16,8 @@ import TelegramTheme
 import TelegramUtils
 import HostedRows
 import TGUIKit
-import RegramCore
+import RezaCore
+import Quartz.ImageKit
 
 final class ChatCompactCardItem: HostedRowItem, ChatHistoryMessageRow, ChatCompactListRow, ChatReactionsRow, ChatCompactVerifiedRow {
     var compactVerification: Peer? { chrome.header?.verification }
@@ -46,6 +47,7 @@ final class ChatCompactCardItem: HostedRowItem, ChatHistoryMessageRow, ChatCompa
     let date: ChatHostSelectableText?
     let fullDate: String?
     var isSharable: Bool { listChrome?.share ?? chrome.channel?.share ?? false }
+    var hasSource: Bool { chrome.source != nil }
     var hasBubble: Bool { isBubbled }
     let compactReply: ChatCompactReply?
     let listChrome: ChatCompactChrome.List?
@@ -176,7 +178,8 @@ final class ChatCompactCardItem: HostedRowItem, ChatHistoryMessageRow, ChatCompa
         var list = bubbled ? nil : ChatCompactChrome.List(message, itemType: itemType, interaction: interaction, presentation: presentation,
                                                          incoming: isIncoming, read: isRead, allowBot: ChatCompactInvoiceCard.handles(message),
                                                          storyAvatar: entry.additionalData.authorStoryStats != nil,
-                                                         delivery: ChatCompactChrome.Delivery.state([message], updating: entry.additionalData.updatingMedia != nil))
+                                                         delivery: ChatCompactChrome.Delivery.state([message], updating: entry.additionalData.updatingMedia != nil),
+                                                         quickTranslate: canQuickTranslate)
         let baseChrome = list.map { list in
             ChatCompactChrome.Layout(chat: list.chat, peer: list.peer, header: nil, avatarInset: 0)
         } ?? ChatCompactChrome.layout(message, itemType: itemType, interaction: interaction, presentation: presentation, isIncoming: isIncoming, status: true)
@@ -204,7 +207,7 @@ final class ChatCompactCardItem: HostedRowItem, ChatHistoryMessageRow, ChatCompa
         case let .Full(_, _, header):
             mergedAbove = header == .short
         }
-        let neighbors = ChatHistoryMetrics.bubbleNeighbors(mergedAbove: mergedAbove, mergedBelow: mergedBelow || message.isHasInlineKeyboard,
+        let neighbors = ChatCompactChrome.neighbors(message, interaction: interaction, mergedAbove: mergedAbove, mergedBelow: mergedBelow || message.isHasInlineKeyboard,
                                                     side: message.isHasInlineKeyboard)
         let blockWidth = list?.blockWidth(size.width) ?? ChatCompactCardGeometry.blockWidth(rowWidth: size.width, chrome: chrome.insets)
         let card: Card
@@ -567,14 +570,22 @@ final class ChatCompactCardItem: HostedRowItem, ChatHistoryMessageRow, ChatCompa
     }
 
     private func share(_ geometry: ChatCompactCardGeometry) -> ChatLoomDrawnRowChrome.Button? {
-        guard isSharable else { return nil }
+        guard isSharable || chrome.source != nil else { return nil }
         return ChatCompactChrome.shareButton(bubble: geometry.bubbleFrame, stamp: geometry.stampFrame, presentation: presentation,
-                                             scale: presentation.scaleFactor)
+                                             scale: presentation.scaleFactor, source: chrome.source != nil, isLeftAligned: isLeftAligned)
     }
 
     func perform(_ region: ChatLoomTextBubble.Region) -> Bool {
         switch region {
         case .share:
+            if let source = chrome.source, let message = firstMessage {
+                if message.id.peerId == repliesPeerId, let thread = message.replyAttribute?.threadMessageId {
+                    chatInteraction.openReplyThread(thread, false, true, .comments(origin: source))
+                } else {
+                    chatInteraction.openInfo(source.peerId, true, source, nil)
+                }
+                return true
+            }
             guard isSharable, let message = firstMessage else { return false }
             ChatHistoryRowActions.share(message, interaction: chatInteraction)
             return true

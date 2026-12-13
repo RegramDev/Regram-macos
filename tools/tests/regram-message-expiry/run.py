@@ -41,7 +41,7 @@ selector = next(line.strip() for line in timers.read_text().splitlines() if "let
 opacity = row.read_text().split("            let showsRevokedMarker =", 1)[1].split("            let dateFormatter =", 1)[0]
 opacity = "let showsRevokedMarker =" + opacity.replace("self.regramRevokedOpacity =", "return")
 source = args.output / "ExpiryBindings.swift"
-source.write_text("import Cocoa\nimport Postbox\nimport TelegramCore\nimport RegramCore\n" + helper + "\nfunc ignoresExpiry(_ message: Message, isRemove: Bool, settings: RegramAccountSettings) -> Bool {\n" + selector + "\nreturn settings[retentionKey].bool\n}\nfunc revokedOpacity(_ message: Message, regramSettings: RegramAccountSettings) -> CGFloat {\n" + opacity + "\n}\n")
+source.write_text("import Cocoa\nimport Postbox\nimport TelegramCore\nimport RezaCore\n" + helper + "\nfunc ignoresExpiry(_ message: Message, isRemove: Bool, settings: RegramAccountSettings) -> Bool {\n" + selector + "\nreturn settings[retentionKey].bool\n}\nfunc revokedOpacity(_ message: Message, regramSettings: RegramAccountSettings) -> CGFloat {\n" + opacity + "\n}\n")
 command.extend([str(source), str(HERE / "MessageExpiryChecks.swift")])
 (args.output / "manifest.json").write_text(json.dumps({"productionSources": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in [retention, timers, row]}, "adaptation": "Extract the unchanged expiry mutation and timer/opacity expressions; record Postbox updates with a transaction fixture. Use real TelegramCore message and timeout attributes."}, indent=2))
 with (args.output / "compile.log").open("w") as log:

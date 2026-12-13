@@ -2,6 +2,7 @@ import ChatModeTypes
 import InputDataUI
 import Localization
 import LoomCore
+import LoomUI
 import Postbox
 import SwiftSignalKit
 import TGUIKit
@@ -26,6 +27,33 @@ public extension AppAction where Input == Void, Output == Int32 {
 
 public extension AppAction where Input == (Peer, ChannelBoostStatus, MyBoostStatus, Int32), Output == Void {
     static var monetizationShowAdBoosts: Self { .init("monetization.showAdBoosts") }
+}
+
+public enum MonetizationChartKind: Equatable {
+    case hourlyStep
+    case currency(String)
+}
+
+public protocol MonetizationChartBuilder: AnyObject {
+    func setSkeleton(_ id: String, seriesCount: Int) -> Value
+    func clear(_ id: String)
+    func update(_ id: String, graph: StatsGraph?, kind: MonetizationChartKind, seriesCount: Int, rate: Double, loadDetails: ((StatsGraph, Int64) -> Signal<StatsGraph?, NoError>)?) -> Value
+}
+
+public extension AppAction where Input == Void, Output == any MonetizationChartBuilder {
+    static var monetizationMakeChartBuilder: Self { .init("monetization.makeChartBuilder") }
+}
+
+public extension AppAction where Input == (PeerId, EnginePeer?, StarsContext.State.Transaction), Output == ModalViewController? {
+    static var monetizationMakeStarTransactionModal: Self { .init("monetization.makeStarTransactionModal") }
+}
+
+public extension AppAction where Input == TelegramMediaFile, Output == any LoomHostedLayer {
+    static var monetizationMakeGiftStickerLayer: Self { .init("monetization.makeGiftStickerLayer") }
+}
+
+public extension AppAction where Input == StarsContext.State.Transaction, Output == (title: String, date: String, detail: String?) {
+    static var monetizationTransactionRowPresentation: Self { .init("monetization.transactionRowPresentation") }
 }
 
 public enum MonetizationLoomScreens {

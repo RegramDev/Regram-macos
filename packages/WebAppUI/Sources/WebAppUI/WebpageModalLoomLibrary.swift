@@ -1,16 +1,14 @@
-import AlertsUI
+import ModalAlerts
+import LockdownDialogs
 import AppAnalytics
 import Cocoa
 import ColorPalette
-import FilePanels
 import Foundation
 import FoundationUtils
-import HiddenChats
 import ImageDecodeXPC
 import InAppSettings
 import InputDataUI
 import KeyboardKey
-import LocalAnimations
 import LocalAuthentication
 import Localization
 import LockdownMode
@@ -19,17 +17,11 @@ import LoomTelegram
 import LoomUI
 import ObjcUtils
 import Postbox
-import PremiumStatusUI
-import SelectPeersUI
 import Svg
 import SwiftSignalKit
-import SystemPermissions
 import TelegramContext
 import TelegramCore
 import TelegramIconsTheme
-import TelegramLinks
-import TelegramMedia
-import TelegramMediaUtils
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
@@ -45,6 +37,25 @@ private func webAppOrigin(securityOrigin: WKSecurityOrigin) -> String? {
 
 private func webAppJsStringLiteral(_ value: String) -> String {
     WebAppBridgeSecurity.javaScriptString(value)
+}
+
+private func webAppBiometricTypeString(_ context: LAContext) -> String {
+    if #available(macOS 10.13.2, *) {
+        switch context.biometryType {
+        case .faceID:
+            return "face"
+        case .touchID:
+            return "finger"
+        case .opticID:
+            return "unknown"
+        case .none:
+            return "unknown"
+        @unknown default:
+            return "unknown"
+        }
+    } else {
+        return "finger"
+    }
 }
 
 private func webAppSecuredEventProxySource(trustedOrigin: String) -> String {
@@ -239,22 +250,21 @@ final class WebpageModalImages: LoomImageSource {
 
 private final class WebpageBackCaption {
     let registry = LoomHostText(limit: 1, keepsTextForRegistration: true)
-    private var measured: (text: NSAttributedString, size: CGSize, spans: Value)?
+    private var measured: (text: NSAttributedString, size: CGSize, generation: Int)?
 
-    func measure(_ title: String, color: NSColor) -> (size: CGSize, spans: Value) {
+    func measure(_ title: String, color: NSColor) -> (size: CGSize, generation: Int) {
         let attributed = NSAttributedString.initialize(string: title, color: color, font: .normal(.title))
         if let measured, attributed.isEqual(to: measured.text), title.utf16.elementsEqual(measured.text.string.utf16) {
-            return (measured.size, measured.spans)
+            return (measured.size, measured.generation)
         }
         guard let layout = TextSystem.shapeAttributedText(attributed, maxWidth: .greatestFiniteMagnitude, alignment: .center, lineLimit: 1) else {
             registry.unregister("back")
             measured = nil
-            return (.zero, .list([]))
+            return (.zero, 0)
         }
-        let generation = registry.register("back", layout.withFixedColors())
-        let spans: Value = .list([.record(["text": .string(title), "host": .string("back"), "gen": .int(Int(generation))])])
-        measured = (attributed, layout.size, spans)
-        return (layout.size, spans)
+        let generation = Int(registry.register("back", layout.withFixedColors()))
+        measured = (attributed, layout.size, generation)
+        return (layout.size, generation)
     }
 }
 
@@ -336,7 +346,6 @@ enum WebpageModalLoomLibrary {
     fileprivate static func stateRecord(
         standalone: Bool,
         title: String,
-        subtitle: String,
         state: WebpageModalState,
         inProgress: Bool,
         placeholderKind: String,
@@ -383,7 +392,7 @@ enum WebpageModalLoomLibrary {
 
         let backTitle = L.navigation.back
         let backForeground = headerLight ? NSColor(0x000000) : NSColor(0xffffff)
-        let caption = state.isBackButton ? backCaption.measure(backTitle, color: backForeground) : (size: CGSize.zero, spans: Value.list([]))
+        let caption = state.isBackButton ? backCaption.measure(backTitle, color: backForeground) : (size: CGSize.zero, generation: 0)
         let backButtonWidth = backTitle.isEmpty ? backSize.width :
             (caption.size.width > 0 ? backSize.width + 6 + caption.size.width : 0)
         let backButtonHeight = caption.size.height > 0 ? caption.size.height : backSize.height
@@ -430,7 +439,6 @@ enum WebpageModalLoomLibrary {
         return .record([
             "standalone": .bool(standalone),
             "title": .string(title),
-            "subtitle": .string(subtitle),
             "backgroundColor": .string(backgroundToken),
             "headerBackground": .string(headerBackgroundToken),
             "headerTextColor": .string(headerTextColor),
@@ -442,7 +450,7 @@ enum WebpageModalLoomLibrary {
             "backButtonAnchor": backButtonAnchor,
             "backLabelWidth": .double(caption.size.width),
             "backLabelHeight": .double(caption.size.height),
-            "backTitleSpans": caption.spans,
+            "backCaptionGeneration": .int(caption.generation),
             "hasVerification": .bool(verification != nil),
             "verificationMedia": .string(verification?.media ?? ""),
             "verificationWidth": .double(verificationWidth),
@@ -542,6 +550,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
     private var webViewControl: WebpageWebViewControl?
     private var webViewHost: WebpageWebViewHostView?
     private var webView: NoScrollWebView?
+    var findWebView: WKWebView? { webView }
 
     private var needCloseConfirmation = false {
         didSet {
@@ -718,8 +727,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
                 }
             }
         }
-        let hiddenChats = HiddenChatsContext.context(for: context.account).current
-        if hiddenChats.isPrivate || self.bot.map({ hiddenChats.hiddenPeerIds.contains($0.id) }) == true {
+        if BrowserHooks.shared.usesNonPersistentWebStorage(context.account, self.bot?.id) {
             configuration.websiteDataStore = .nonPersistent()
         }
         LockdownMode.applyWebLockdown(to: configuration)
@@ -943,8 +951,8 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
             return (nil, nil)
         }
         let id = String(peer.id.toInt64())
-        let verification = PremiumStatusControl.controlSize(peer, false, left: true).map { WebpageBadgeMark(media: "peerStatus:\(id):left", size: $0) }
-        let status = PremiumStatusControl.controlSize(peer, false, left: false).map { WebpageBadgeMark(media: "peerStatus:\(id)", size: $0) }
+        let verification = BrowserHooks.shared.premiumStatusControlSize(peer, false, true).map { WebpageBadgeMark(media: "peerStatus:\(id):left", size: $0) }
+        let status = BrowserHooks.shared.premiumStatusControlSize(peer, false, false).map { WebpageBadgeMark(media: "peerStatus:\(id)", size: $0) }
         return (verification, status)
     }
 
@@ -972,7 +980,6 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
         let record = WebpageModalLoomLibrary.stateRecord(
             standalone: browser == nil,
             title: title,
-            subtitle: L.presence.miniapp,
             state: state,
             inProgress: inProgress,
             placeholderKind: placeholderKind,
@@ -1066,7 +1073,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
             completionHandler(nil)
             return
         }
-        filePanel(with: nil, allowMultiple: parameters.allowsMultipleSelection, canChooseDirectories: allowDirectories, for: window, completion: { files in
+        BrowserHooks.shared.openFilePanel(parameters.allowsMultipleSelection, allowDirectories, window, { files in
             completionHandler(files?.map { URL(fileURLWithPath: $0) })
         })
     }
@@ -1139,7 +1146,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
                 }
                 switch type {
                 case .camera:
-                    _ = requestMediaPermission(.video).start(next: { value in
+                    _ = BrowserHooks.shared.requestMediaPermission(.video).start(next: { value in
                         if value {
                             runConfirm()
                         } else {
@@ -1147,7 +1154,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
                         }
                     })
                 case .microphone:
-                    _ = requestMediaPermission(.audio).start(next: { value in
+                    _ = BrowserHooks.shared.requestMediaPermission(.audio).start(next: { value in
                         if value {
                             runConfirm()
                         } else {
@@ -1155,7 +1162,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
                         }
                     })
                 case .cameraAndMicrophone:
-                    _ = combineLatest(requestMediaPermission(.video), requestMediaPermission(.audio)).start(next: { audio, video in
+                    _ = combineLatest(BrowserHooks.shared.requestMediaPermission(.video), BrowserHooks.shared.requestMediaPermission(.audio)).start(next: { audio, video in
                         if audio && video {
                             runConfirm()
                         } else {
@@ -1459,7 +1466,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
         case "web_app_biometry_request_access":
             guard let botPeer = requestData?.bot, var biometryState = self.biometryState else { return }
             var string: String
-            if laContext.biometricTypeString == "finger" {
+            if webAppBiometricTypeString(laContext) == "finger" {
                 string = L.webApp.biometryConfirmTouchId(botPeer.displayTitle)
             } else {
                 string = L.webApp.biometryConfirmFaceId(botPeer.displayTitle)
@@ -2014,7 +2021,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
                     if rule == .ask {
                         do {
                             try data.write(to: url, options: .atomic)
-                            FileQuarantine.mark(tempFile.path)
+                            BrowserHooks.shared.markFileQuarantine(tempFile.path)
                             showModalText(for: window, text: L.webpage.modalControllerDownloadedToTemporaryFolder, button: L.webpage.modalControllerShowInFinder, callback: { _ in
                                 NSWorkspace.shared.activateFileViewerSelecting([url])
                             })
@@ -2033,7 +2040,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
                         self.sendEvent(name: "file_download_requested", data: "{status: \"cancelled\"}")
                         return
                     }
-                    savePanel(file: tempFile.path, named: fileName, for: window, completion: { [weak window] path in
+                    BrowserHooks.shared.saveFilePanel(tempFile.path, fileName, window, { [weak window] path in
                         TempBox.shared.dispose(tempFile)
                         if let window {
                             let attributedText = parseMarkdownIntoAttributedString(downloadedText, attributes: MarkdownAttributes(body: MarkdownAttributeSet(font: .bold(15), textColor: .white), bold: MarkdownAttributeSet(font: .bold(15), textColor: .white), link: MarkdownAttributeSet(font: .bold(15), textColor: .link), linkAttribute: { contents in
@@ -2218,7 +2225,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
     }
 
     private func sendBiometricInfo(biometryState: TelegramBotBiometricsState) {
-        let type: String = laContext.biometricTypeString
+        let type: String = webAppBiometricTypeString(laContext)
         let error: NSErrorPointer = .none
         let available = laContext.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: error)
         let access_requested = biometryState.accessRequested
@@ -2276,10 +2283,12 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
         let buttons = json["buttons"] as? [[String: Any]] ?? []
         for button in buttons {
             let kind = (button["type"] as? String) ?? "default"
+            var fields: [String: Value] = ["type": .string(kind)]
             let title: String
             switch kind {
             case "default", "destructive":
                 title = button["text"] as? String ?? ""
+                fields["title"] = .string(title)
             case "ok":
                 title = L.alert.ok
             case "close":
@@ -2290,10 +2299,6 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
                 continue
             }
             widest = max(widest, ceil((title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width))
-            var fields: [String: Value] = [
-                "title": .string(title),
-                "destructive": .bool(kind == "destructive"),
-            ]
             if let id = button["id"] as? String {
                 fields["id"] = .string(id)
             }
@@ -2379,7 +2384,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
 
     func inviteToBot() {
         guard let bot = self.bot as? TelegramUser, canInviteUsersToBot(bot), let window = self.window else { return }
-        presentBotInvitePicker(context: context, window: window, bot: bot)
+        BrowserHooks.shared.presentBotInvitePicker(context, window, bot)
     }
 
     func installBot() {
@@ -2403,37 +2408,37 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
             let inFullscreen = window?.isFullScreen == true
             items.append(.init(!inFullscreen ? L.webApp.fullscreen : L.webApp.exitFullscreen, handler: { [weak self] in
                 self?.window?.toggleFullScreen(nil)
-            }, itemImage: self.window?.isFullScreen == false ? MenuAnimation.menu_expand.value : MenuAnimation.menu_collapse.value))
+            }, itemImage: self.window?.isFullScreen == false ? BrowserHooks.shared.menuIcon(.expand) : BrowserHooks.shared.menuIcon(.collapse)))
             items.append(.init(L.webApp.reload, handler: { [weak self] in
                 self?.reloadPage()
-            }, itemImage: MenuAnimation.menu_reload.value))
+            }, itemImage: BrowserHooks.shared.menuIcon(.reload)))
             if self.hasSettings {
                 items.append(.init(L.webApp.settings, handler: { [weak self] in
                     self?.settingsPressed()
-                }, itemImage: MenuAnimation.menu_gear.value))
+                }, itemImage: BrowserHooks.shared.menuIcon(.gear)))
             }
             if let bot = self.bot as? TelegramUser, canInviteUsersToBot(bot) {
                 items.append(.init(L.webpage.modalControllerInviteToBot, handler: { [weak self] in
                     self?.inviteToBot()
-                }, itemImage: MenuAnimation.menu_plus.value))
+                }, itemImage: BrowserHooks.shared.menuIcon(.plus)))
             }
             if let data = self.data, let bot = data.bot as? TelegramUser, let botInfo = bot.botInfo, botInfo.flags.contains(.canBeAddedToAttachMenu) {
                 if installedBots.contains(where: { $0 == bot.id }) {
                     items.append(ContextSeparatorItem())
                     items.append(.init(L.webApp.removeBot, handler: { [weak self] in
                         self?.removeBotFromAttachMenu(bot: bot)
-                    }, itemMode: .destruct, itemImage: MenuAnimation.menu_delete.value))
+                    }, itemMode: .destruct, itemImage: BrowserHooks.shared.menuIcon(.delete)))
                 } else {
                     items.append(.init(L.webApp.installBot, handler: { [weak self] in
                         self?.addBotToAttachMenu(bot: bot)
-                    }, itemImage: MenuAnimation.menu_plus.value))
+                    }, itemImage: BrowserHooks.shared.menuIcon(.plus)))
                 }
             }
         }
         if self.isBackButton, browser == nil {
             items.append(.init(L.webApp.close, handler: { [weak self] in
                 self?.close()
-            }, itemImage: MenuAnimation.menu_clear_history.value))
+            }, itemImage: BrowserHooks.shared.menuIcon(.clearHistory)))
         }
         let menu = ContextMenu()
         for item in items {

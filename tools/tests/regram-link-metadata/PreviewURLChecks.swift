@@ -1,5 +1,5 @@
 import Foundation
-import RegramCore
+import RezaCore
 
 private let suite = "RegramLinkMetadataChecks." + UUID().uuidString
 private let fixtureDefaults = UserDefaults(suiteName: suite)!

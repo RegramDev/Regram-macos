@@ -15,7 +15,7 @@ Press ⌘⌥L to edit the front screen or pick a bundled document by id. **Live*
 | Main split `main.split` | The split reads the new side and animates the existing sidebar; its panes stay attached. |
 | Chat history list and drawn bubble templates | The active list reloads, keeps the visible row where possible, and rebinds drawn row resources and height hints. Swift-hosted bubble views keep their media factory. |
 | `ui.menu`, peer identity | Direct hosts follow checkout and editor overrides; open menus remeasure. |
-| Telegram prelude and override `components.loom` | Edits to `prelude.loom` recompile registered documents. Relative Loom modules in a document's folder invalidate the documents that import them. |
+| Telegram prelude and override `components.loom` | Edits to `prelude.loom` recompile registered documents. Relative Loom modules in a document's folder invalidate the documents that import them. A `components.loom` in the override folder recompiles every screen that isn't locked or sensitive in the background ([user prelude](../screens/files-and-overrides.md#user-prelude)); while it exists, a checkout edit of a screen shows once the recompile with it finishes. |
 | Loom theme and localization | Open views refresh changed values (see Shared inputs). |
 | Loom2D and Loom3D content | The host reload replaces the document and reattaches its plugins. |
 | Widget sandbox and attachments | They keep their own delivery and trust rules. |
@@ -25,7 +25,8 @@ To check that checkout watching is active, change a visible string in an open sc
 ## Shared inputs
 
 - Edit `packages/LoomTelegram/Sources/LoomTelegram/Resources/prelude.loom` (plain Loom source; `{{barFadeColors}}` and `{{barFadeStops}}` are filled in by `LoomPrelude.expand`). Command-line tools such as `loomc` and Debug builds read it from the checkout, so editing it needs no Swift rebuild. The current compiled build still supplies the Swift-generated bar gradient values.
-- Edit the active language's `Telegram-Mac/<language>.lproj/Localizable.strings` to test Loom localization. Keys changed from the bundled copy overlay the active language. Swift host data produced through generated localization accessors follows the app's normal localization pipeline.
+- Edit the active language's `Telegram-Mac/<language>.lproj/Localizable.strings` to test Loom localization. Keys changed from the bundled copy overlay the active language.
+- Strings reload live in Debug. A save to `Telegram-Mac/en.lproj/Localizable.strings` reloads the app's English table from the checkout (`reloadEnglishCatalog(from:)` in Localization) and refreshes open Loom views within about a second, with no rebuild or relaunch. New keys resolve in `l10n()` right away. Generated Swift `L.*` accessors return changed values of existing keys the next time they are read; a new accessor still needs a build. Edited English keys win over a downloaded English language pack, and fill missing keys in other languages.
 - Create `Telegram-Mac/LoomTheme.local.json` for temporary Loom token edits, for example `{"colors":{"accent":"#d86539"},"fonts":{"row":{"size":15,"weight":"medium"}}}`. Colors accept six-digit RGB or eight-digit RGBA. Remove the file to restore the app palette. Swift palette and image registry implementation changes need a rebuild.
 
 ## Timing and limits

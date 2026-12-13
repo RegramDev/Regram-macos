@@ -5,14 +5,14 @@ import ChatModeTypes
 import Localization
 import MessageUtils
 import Postbox
-import PremiumUI
-import StarsUI
+import FeatureNavigation
+import InputDataUI
 import TelegramContext
 import Reactions
 import TelegramCore
 import TelegramTheme
 import TGUIKit
-import RegramCore
+import RezaCore
 
 protocol ChatReactionsRow: AnyObject {
     var reactionsLayout: ChatReactionsLayout? { get }
@@ -54,13 +54,13 @@ enum ChatCompactReactions {
                 let origin = Analytics.shared.captureContext(engine: context.engine, peerId: message.id.peerId, inherited: origin)
                 let presentation = origin.beginPresentation()
                 defer { presentation.end() }
-                prem(with: PremiumBoardingController(context: context, source: .saved_tags, openFeatures: true, analyticsContext: origin), for: context.window)
+                AppActions.perform(.featureShowPremiumBoarding, context, (context.window, .savedTags, true, nil, origin))
             } else {
                 chatInteraction?.setLocationTag(.customTag(ReactionsMessageAttribute.messageTag(reaction: reaction), nil))
             }
         }, starReact: {
             reactionMessageAction { current in
-                if let controller = Star_ReactionsController(context: context, source: .message(.init(current))) {
+                if let controller = AppActions.perform(.featureMakeStarReactionsModal, context, current) ?? nil {
                     showModal(with: controller, for: context.window)
                 }
             }

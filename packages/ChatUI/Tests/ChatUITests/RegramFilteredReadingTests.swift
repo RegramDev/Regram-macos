@@ -3,7 +3,7 @@ import XCTest
 import Postbox
 import TelegramCore
 import ChatHistoryModel
-import RegramCore
+import RezaCore
 
 final class RegramFilteredReadingTests: XCTestCase {
     private let peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: ._internalFromInt64Value(10))

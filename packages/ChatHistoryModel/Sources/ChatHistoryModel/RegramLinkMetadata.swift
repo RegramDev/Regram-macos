@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 import Foundation
 import SwiftSignalKit
 import TelegramCore
@@ -38,7 +38,40 @@ public final class RegramLinkMetadata {
     private let lock = NSLock()
     private var pagePreviewDomains: [RegramMetadataPageDomain]
     private var inlineRules: [RegramMetadataInlineRule]
+    private var regexCache: [String: NSRegularExpression] = [:]
     private var refreshDisposable: MetaDisposable?
+
+    private static let regexTimeBudget: TimeInterval = 0.005
+
+    private func cachedRegex(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression? {
+        let key = "\(options.rawValue):\(pattern)"
+        lock.lock()
+        if let existing = regexCache[key] {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+        guard let compiled = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
+        lock.lock()
+        if regexCache.count >= 256 { regexCache.removeAll(keepingCapacity: true) }
+        regexCache[key] = compiled
+        lock.unlock()
+        return compiled
+    }
+
+    private func boundedFirstMatch(_ expression: NSRegularExpression, in text: String) -> NSTextCheckingResult? {
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.regexTimeBudget
+        var found: NSTextCheckingResult?
+        expression.enumerateMatches(in: text, options: [.reportProgress], range: NSRange(text.startIndex..., in: text)) { match, flags, stop in
+            if let match {
+                found = match
+                stop.pointee = true
+            } else if flags.contains(.progress), ProcessInfo.processInfo.systemUptime >= deadline {
+                stop.pointee = true
+            }
+        }
+        return found
+    }
 
     private init() {
         let cached = Self.decodeMessages(regramSharedDefaults().stringArray(forKey: Self.cacheKey) ?? [])
@@ -61,6 +94,7 @@ public final class RegramLinkMetadata {
             return value
         }
         components.scheme = "https"
+        components.host = host
         self.lock.lock()
         let domains = self.pagePreviewDomains
         self.lock.unlock()
@@ -69,17 +103,22 @@ public final class RegramLinkMetadata {
         }) else {
             return RGLinkPreviewRules.repair(value, enabled: true, xHost: settings["linkPreviewXHost"].string, instagramHost: settings["linkPreviewInstagramHost"].string)
         }
-        components.query = nil
+        let keepsQuery = domain.rules.contains(where: { $0.regex.contains("\\?") || $0.regex.contains("?") })
+        if !keepsQuery { components.query = nil }
         if !domain.rules.contains(where: { $0.regex.contains("#") }) { components.fragment = nil }
         guard let sanitizedValue = components.string else {
             return value
         }
         var result = sanitizedValue
         for rule in domain.rules {
-            guard let expression = try? NSRegularExpression(pattern: rule.regex),
-                  let match = expression.firstMatch(in: result, range: NSRange(result.startIndex..., in: result)) else { continue }
+            guard let expression = cachedRegex(rule.regex, options: [.caseInsensitive]),
+                  let match = boundedFirstMatch(expression, in: result) else { continue }
             let replacement = expression.replacementString(for: match, in: result, offset: 0, template: rule.replace)
             result = (result as NSString).replacingCharacters(in: match.range, with: replacement)
+        }
+        if keepsQuery, var cleaned = URLComponents(string: result) {
+            cleaned.query = nil
+            if let withoutQuery = cleaned.string { result = withoutQuery }
         }
         guard result != sanitizedValue, let resultComponents = URLComponents(string: result), resultComponents.scheme?.lowercased() == "https", resultComponents.host != nil, resultComponents.user == nil, resultComponents.password == nil else {
             return value
@@ -97,7 +136,7 @@ public final class RegramLinkMetadata {
     public func inlineBot(for text: String) -> RegramMetadataInlineRule? {
         for item in self.currentInlineBotRules() {
             for pattern in item.rules {
-                if let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]), expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil {
+                if let expression = cachedRegex(pattern, options: [.caseInsensitive]), boundedFirstMatch(expression, in: text) != nil {
                     return item
                 }
             }

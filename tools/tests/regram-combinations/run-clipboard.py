@@ -28,7 +28,7 @@ parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--parser-source", type=Path, default=ROOT / "packages/ChatUI/Sources/ChatUI/InputPasteboardParser.swift")
 options = parser.parse_args()
 options.output.mkdir(parents=True, exist_ok=True)
-clipboard_path = ROOT / "packages/RegramServices/Sources/RegramServices/RegramClipboardImages.swift"
+clipboard_path = ROOT / "packages/RezaServices/Sources/RezaServices/RegramClipboardImages.swift"
 preview_path = ROOT / "packages/PreviewSenderUI/Sources/PreviewSenderUI/PreviewSenderController.swift"
 sender_path = ROOT / "packages/ChatHistoryModel/Sources/ChatHistoryModel/SenderController.swift"
 production = options.parser_source.read_text().replace("public ", "").replace("any AccountContextProtocol", "ClipboardFixtureContext")
@@ -44,7 +44,7 @@ production = production.replace("NSTemporaryDirectory()", "fixtureTemporaryDirec
 generated.write_text(clipboard + "\n" + production)
 preview = declaration(preview_path.read_text(), "    private func cachedSenderOptions(")
 classifier = options.output / "ProductionClipboardClassifier.swift"
-classifier.write_text("import Cocoa\nimport Darwin\nimport RegramCore\nimport TelegramTheme\nfinal class ClipboardPreviewClassifier {\n var senderOptionsCache: (key: [String], value: [PreviewOptions])?\n" + preview.replace("private func", "func", 1) + "\n}\n")
+classifier.write_text("import Cocoa\nimport Darwin\nimport RezaCore\nimport TelegramTheme\nfinal class ClipboardPreviewClassifier {\n var senderOptionsCache: (key: [String], value: [PreviewOptions])?\n" + preview.replace("private func", "func", 1) + "\n}\n")
 webp_guard = re.search(r'else if (mimeType.hasPrefix\("image/webp"\) && .+) \{', sender_path.read_text())[1]
 with classifier.open("a") as source:
     source.write("func clipboardWebPUsesDocumentBranch(mimeType: String, path: String) -> Bool { " + webp_guard + " }\n")
@@ -57,7 +57,7 @@ bundle = options.output / "ClipboardRoutingChecks.app/Contents"
 resources = bundle / "Resources"
 resources.mkdir(exist_ok=True)
 (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "local.regram.ClipboardRoutingChecks", "CFBundleExecutable": "clipboard-checks", "CFBundlePackageType": "APPL", "LSUIElement": True}))
-shutil.copytree(Path("/Applications/Regram.app/Contents/Resources/RegramCore_RegramCore.bundle"), resources / "RegramCore_RegramCore.bundle", dirs_exist_ok=True)
+shutil.copytree(Path("/Applications/Regram.app/Contents/Resources/RezaCore_RezaCore.bundle"), resources / "RezaCore_RezaCore.bundle", dirs_exist_ok=True)
 executable = bundle / "MacOS/clipboard-checks"
 command[command.index("-o") + 1] = str(executable)
 header = options.output / "ClipboardWebPFixture.h"

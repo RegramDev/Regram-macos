@@ -3,7 +3,7 @@ import TelegramCore
 import Postbox
 import TelegramContext
 import SwiftSignalKit
-import RegramCore
+import RezaCore
 import Localization
 
 public func regramLocalGiftsEnabled(context: any AccountContextProtocol) -> Bool {

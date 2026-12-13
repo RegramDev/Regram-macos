@@ -1079,9 +1079,9 @@ final class WalletSettingsFlowTests: XCTestCase {
         XCTAssertEqual(doc.meta["ready"]?.asString, "info")
         XCTAssertEqual(doc.meta["analytics"]?.asString, "wallet.settings")
         func drain() { drainMainQueue() }
-        let previous: Value = .list([.record(["id": .string("w1"), "address": .string("UQBx Kd3p"), "spoken": .string("UQBx Kd3p"), "balance": .string("1 TON"), "when": .string("today"), "date": .string("")])])
+        let previous: Value = .list([.record(["id": .string("w1"), "address": .string("UQBxKd3p"), "groups": .list([.string("UQBx"), .string("Kd3p")]), "amount": .string("1"), "lastUsedAt": .int(0), "date": .null])])
         func info(_ fields: [String: Value]) -> Value {
-            var record: [String: Value] = ["ready": .bool(true), "phase": .string("wallet"), "reveal": .bool(false), "enter": .bool(false), "canEnableBackup": .bool(false), "backupEnabled": .bool(false), "previous": .list([])]
+            var record: [String: Value] = ["ready": .bool(true), "phase": .string("wallet"), "canSign": .bool(false), "canExportPhrase": .bool(false), "canEnableBackup": .bool(false), "backupEnabled": .bool(false), "todayStart": .int(0), "previous": .list([])]
             for (k, v) in fields { record[k] = v }
             return .record(record)
         }
@@ -1100,7 +1100,7 @@ final class WalletSettingsFlowTests: XCTestCase {
             runtime.perform(action: try XCTUnwrap(row.style.onTap), on: row)
         }
 
-        current = info(["reveal": .bool(true), "canEnableBackup": .bool(true), "backupEnabled": .bool(true), "previous": previous])
+        current = info(["canExportPhrase": .bool(true), "canEnableBackup": .bool(true), "backupEnabled": .bool(true), "previous": previous])
         var full: LoomRuntime? = LoomRuntime(document: doc, initialState: [:], libraries: libraries, trust: .app)
         full!.activateSources()
         _ = full!.flush()
@@ -1116,7 +1116,7 @@ final class WalletSettingsFlowTests: XCTestCase {
         drain()
         XCTAssertEqual(calls.last, "wallet.delete")
 
-        push?(info(["enter": .bool(true)]))
+        push?(info([:]))
         _ = full!.flush()
         XCTAssertTrue(ids(full!).contains("enter_phrase"))
         XCTAssertFalse(ids(full!).contains("show_phrase"))
@@ -1166,7 +1166,7 @@ final class WalletPasswordFlowTests: XCTestCase {
         _ = runtime.flush()
         XCTAssertEqual(calls, ["shake password", "authorize 1"])
         XCTAssertTrue(runtime.handle("primary"))
-        reply?("invalid")
+        reply?("invalidPassword")
         drain()
         XCTAssertEqual(runtime.value(of: "invalid"), .bool(true))
         XCTAssertTrue(runtime.handle("input", [.string("password"), .int(7)]))
@@ -1302,9 +1302,11 @@ final class WalletInfoFlowTests: XCTestCase {
     private func document(_ name: String, _ libraries: LoomLibraries) throws -> Document {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { root.deleteLastPathComponent() }
-        let source = try String(contentsOf: root.appendingPathComponent("WalletUI/Sources/WalletUI/Loom/\(name).loom"), encoding: .utf8)
-        XCTAssertThrowsError(try LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .user), "wallet functions need app trust")
-        return try Document(data: LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app).encoded())
+        let file = root.appendingPathComponent("WalletUI/Sources/WalletUI/Loom/\(name).loom").resolvingSymlinksInPath()
+        let source = try String(contentsOf: file, encoding: .utf8)
+        let modules = LoomScreenBuild.moduleFiles(root: file.deletingLastPathComponent())
+        XCTAssertThrowsError(try LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .user, modules: modules, sourceID: file.path), "wallet functions need app trust")
+        return try Document(data: LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app, modules: modules, sourceID: file.path).encoded())
     }
 
     private func elements(_ root: Element, _ kind: NodeKind) -> [Element] {
@@ -1317,9 +1319,10 @@ final class WalletInfoFlowTests: XCTestCase {
     func testInfoModesTermsAndInlineIcons() throws {
         let libraries = LoomTelegramLibraries.registry()
         var calls: [String] = []
-        var rate = ""
+        var unitsPerGram: Value = .null
+        var formattedAmount = ""
         libraries.implementSource("wallet.infoFacts") { _, _, update in
-            update(.record(["rate": .string(rate), "freeTransfers": .int(5)]))
+            update(.record(["unitsPerGram": unitsPerGram, "formattedAmount": .string(formattedAmount), "currencySymbol": .string("$"), "freeTransfers": .int(5)]))
             return {}
         }
         libraries.implementAction("ui.done") { args, _ in calls.append("done \(args.first?.isTruthy == true)") }
@@ -1344,7 +1347,8 @@ final class WalletInfoFlowTests: XCTestCase {
         XCTAssertTrue(wallet.handle("primary"))
         XCTAssertEqual(calls, ["open https://telegram.org/tos", "done true"])
 
-        rate = "$2.5"
+        unitsPerGram = .double(2.5)
+        formattedAmount = "2.5"
         let gram = LoomRuntime(document: doc, environment: strings, initialState: ["mode": .string("gram")], libraries: libraries, trust: .app)
         gram.activateSources()
         gram.handle("appear")
@@ -1553,7 +1557,7 @@ final class ArchiveFlowTests: XCTestCase {
         for _ in 0..<4 { root.deleteLastPathComponent() }
         let source = try String(contentsOf: root.appendingPathComponent("SettingsUI/Sources/SettingsUI/Loom/settings.archive.loom"), encoding: .utf8)
         let libraries = LoomTelegramLibraries.registry()
-        var settings: [String: Value] = ["unmuted": .bool(false), "folders": .bool(true), "newChats": .bool(false)]
+        var settings: [String: Value] = ["keepArchivedUnmuted": .bool(false), "keepArchivedFolders": .bool(true), "automaticallyArchiveAndMuteNonContacts": .bool(false)]
         var push: ((Value) -> Void)?
         var premium = false
         var calls: [String] = []
@@ -1566,7 +1570,8 @@ final class ArchiveFlowTests: XCTestCase {
         libraries.implementSource("account.isPremium") { _, _, update in update(.bool(premium)); return {} }
         libraries.implementAction("archive.set") { args, _ in
             calls.append("set \(args[0].text) \(args[1].isTruthy)")
-            settings[args[0].text] = .bool(args[1].isTruthy)
+            let fields = ["unmuted": "keepArchivedUnmuted", "folders": "keepArchivedFolders", "newChats": "automaticallyArchiveAndMuteNonContacts"]
+            if let field = fields[args[0].text] { settings[field] = .bool(args[1].isTruthy) }
             push?(.record(settings))
         }
         libraries.implementAction("ui.alert") { args, call in
@@ -1590,7 +1595,7 @@ final class ArchiveFlowTests: XCTestCase {
         }
         try tap("unmuted")
         try tap("folders")
-        XCTAssertEqual(runtime.value(of: "settings"), .record(["unmuted": .bool(true), "folders": .bool(false), "newChats": .bool(false)]))
+        XCTAssertEqual(runtime.value(of: "settings"), .record(["keepArchivedUnmuted": .bool(true), "keepArchivedFolders": .bool(false), "automaticallyArchiveAndMuteNonContacts": .bool(false)]))
         try tap("newChats")
         drainMainQueue()
         XCTAssertEqual(calls, ["set unmuted true", "set folders false", "alert", "premium"])
@@ -1644,9 +1649,10 @@ final class AIAgentEditFlowTests: XCTestCase {
         libraries.implementAction("ui.info") { args, _ in calls.append("info:" + args[0].text) }
         libraries.implementAction("ui.done") { args, _ in results.append(args.first ?? .null) }
         libraries.implementAction("ai.saveAgent") { args, call in saves.append(args); reply = call }
-        let doc = try Document(data: LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app).encoded())
+        let doc = try Document(data: LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app, modules: aiAssistantLoomModules).encoded())
+        let environment = DefaultEnvironment(strings: ["AIAssistant.ChatContents.AnswerInterrupted": "The answer was interrupted."])
         let initial: Value = .record(["emoji": .string("🦊"), "palette": .int(2), "shape": .int(1)])
-        let runtime = LoomRuntime(document: doc, initialState: ["agentId": .int(7), "name": .string(""), "instructions": .string(""), "emoji": .string("🦊"), "palette": .int(2), "shape": .int(1), "initial": initial, "choices": .list([.string("🦊"), .string("🐼")])], libraries: libraries, trust: .app)
+        let runtime = LoomRuntime(document: doc, environment: environment, initialState: ["agentId": .int(7), "name": .string(""), "instructions": .string(""), "emoji": .string("🦊"), "palette": .int(2), "shape": .int(1), "initial": initial, "choices": .list([.string("🦊"), .string("🐼")])], libraries: libraries, trust: .app)
 
         XCTAssertTrue(runtime.handle("open", [.string("save")]))
         XCTAssertEqual(calls, ["shake:name"])
@@ -1664,10 +1670,10 @@ final class AIAgentEditFlowTests: XCTestCase {
         XCTAssertTrue(runtime.handle("open", [.string("save")]))
         XCTAssertEqual(saves.count, 1, "a second tap while saving does nothing")
 
-        reply?.send("saved", [.string("No connection"), .null])
+        reply?.send("saved", [.record(["kind": "agent", "message": "connection to the agent failed"]), .null])
         drainMainQueue()
         XCTAssertEqual(runtime.value(of: "saving"), .bool(false))
-        XCTAssertEqual(calls.last, "info:No connection")
+        XCTAssertEqual(calls.last, "info:The answer was interrupted.")
         XCTAssertTrue(results.isEmpty)
 
         var cells: [Element] = []
@@ -1745,13 +1751,13 @@ final class ProxyFlowTests: XCTestCase {
         }
         var cancelled = 0
         libraries.implementSource("proxy.settings") { _, _, update in
-            update(.record(["enabled": .bool(true), "active": .bool(true), "hasServers": .bool(true), "calls": .bool(false), "callsAllowed": .bool(true)]))
+            update(.record(["enabled": .bool(true), "selectedKind": .string("socks5"), "serverCount": .int(2), "calls": .bool(false)]))
             return { cancelled += 1 }
         }
         libraries.implementSource("proxy.servers") { _, _, update in
             update(.list([
-                .record(["id": .string("a"), "kind": .string("socks5"), "host": .string("1.2.3.4"), "port": .string("1080"), "address": .string(""), "current": .bool(true), "waiting": .bool(false), "connection": .string("online"), "availability": .string("available"), "ping": .int(42)]),
-                .record(["id": .string("b"), "kind": .string("mtp"), "host": .string("5.6.7.8"), "port": .string("443"), "address": .string(""), "current": .bool(false), "waiting": .bool(false), "connection": .string(""), "availability": .string("unavailable"), "ping": .int(0)]),
+                .record(["id": .string("a"), "kind": .string("socks5"), "host": .string("1.2.3.4"), "port": .int(1080), "address": .string(""), "selected": .bool(true), "active": .bool(true), "network": .string("online"), "availability": .string("available"), "seconds": .double(0.042)]),
+                .record(["id": .string("b"), "kind": .string("mtp"), "host": .string("5.6.7.8"), "port": .int(443), "address": .string(""), "selected": .bool(false), "active": .bool(false), "network": .null, "availability": .string("unavailable"), "seconds": .null]),
             ]))
             return { cancelled += 1 }
         }
@@ -1795,16 +1801,16 @@ final class ProxyFlowTests: XCTestCase {
         var secretText = ""
         libraries.implementSource("proxy.preview") { args, _, update in
             let shown = args[1].text != "" && args[2].text != ""
-            update(.record(["shown": .bool(shown), "qr": .string(shown ? "proxyqr:test" : "")]))
+            update(.record(["qr": .string(shown ? "proxyqr:test" : "")]))
             return {}
         }
         libraries.implementAction("proxy.check") { args, call in
-            var fails: [Value] = []
-            if args[2].text.isEmpty { fails.append(.string("host")) }
-            if args[3].text.isEmpty && args[1].text != "web" { fails.append(.string("port")) }
-            if args[1].text != "socks5" && secretText.isEmpty { fails.append(.string("secret")) }
-            let problem = args[1].text == "mtp" && secretText == "zz" ? "ProxySettings.IncorrectSecret" : ""
-            call.send(args[0].text, [.record(["invalid": .list(fails), "problem": .string(problem), "changed": .bool(true)])])
+            call.send(args[0].text, [.record([
+                "kind": args[1], "host": args[2], "port": .int(args[1].text == "web" ? 443 : Int(args[3].text) ?? 0),
+                "secretEmpty": .bool(secretText.isEmpty), "secretParsed": .bool(!secretText.isEmpty),
+                "addressParsed": .bool(!args[2].text.isEmpty), "convertedAddressValid": .bool(true),
+                "convertedSecretValid": .bool(secretText != "zz"), "changed": .bool(true),
+            ])])
         }
         libraries.implementAction("proxy.clearSecrets") { _, _ in calls.append("clearSecrets"); secretText = "" }
         libraries.implementAction("proxy.save") { args, call in calls.append("save:" + joined(args)); call.send("saved", []) }
@@ -1874,9 +1880,9 @@ final class ProxyFlowTests: XCTestCase {
             let port = args[2].text
             let hasSecret = (args[5].asInt ?? 0) > 0
             if host.isEmpty || (kind != "web" && port.isEmpty) || (kind != "socks5" && !hasSecret) {
-                update(.record(["shown": .bool(false), "qr": .string("")]))
+                update(.record(["qr": .string("")]))
             } else {
-                update(.record(["shown": .bool(true), "qr": .string("proxyqr:draft:\(kind):\(host):\(kind == "web" ? "443" : port)")]))
+                update(.record(["qr": .string("proxyqr:draft:\(kind):\(host):\(kind == "web" ? "443" : port)")]))
             }
             return {}
         }
@@ -1926,7 +1932,7 @@ final class ProxyFlowTests: XCTestCase {
             return found
         }
 
-        let newSocks = make(["canChangeKind": .bool(true), "kind": .string("socks5")])
+        let newSocks = make(["kind": .string("socks5")])
         XCTAssertEqual(ids(newSocks), ["mtp", "socks5", "web", "host", "port", "username", "password"])
         XCTAssertEqual(texts(newSocks), [
             "PROXYSETTINGS.TYPE",
@@ -1944,7 +1950,7 @@ final class ProxyFlowTests: XCTestCase {
         XCTAssertEqual(newFields.map(\.secure), [false, false, false, true])
         XCTAssertNil(qrImage(newSocks))
 
-        let socks = make(["canChangeKind": .bool(true), "kind": .string("socks5"), "host": .string("185.12.40.7"), "port": .string("1080"), "username": .string("alice"), "hasPassword": .bool(true), "edits": .int(1)])
+        let socks = make(["kind": .string("socks5"), "host": .string("185.12.40.7"), "port": .string("1080"), "username": .string("alice"), "hasPassword": .bool(true), "edits": .int(1)])
         XCTAssertEqual(ids(socks), ["mtp", "socks5", "web", "host", "port", "username", "password", "copy"])
         XCTAssertEqual(texts(socks), [
             "PROXYSETTINGS.TYPE",
@@ -1963,7 +1969,7 @@ final class ProxyFlowTests: XCTestCase {
         XCTAssertEqual(qr.style.accessibilityLabel, "VoiceOver.Common.QRCode")
         XCTAssertEqual(qr.style.accessibilityRole, "image")
 
-        let mtp = make(["canChangeKind": .bool(true), "kind": .string("mtp"), "host": .string("proxy.example.org"), "port": .string("443"), "edits": .int(1)])
+        let mtp = make(["kind": .string("mtp"), "host": .string("proxy.example.org"), "port": .string("443"), "edits": .int(1)])
         XCTAssertEqual(ids(mtp), ["mtp", "socks5", "web", "host", "port", "secret", "copy"])
         XCTAssertEqual(checkedKind(mtp), ["mtp"])
         XCTAssertEqual(texts(mtp), [
@@ -1982,7 +1988,7 @@ final class ProxyFlowTests: XCTestCase {
         XCTAssertEqual(mtpFields.map(\.limit), [400, 10, 255])
         XCTAssertEqual(mtpFields.map(\.secure), [false, false, false])
 
-        let web = make(["canChangeKind": .bool(true), "kind": .string("web"), "host": .string("web.example.net/tg"), "edits": .int(1)])
+        let web = make(["kind": .string("web"), "host": .string("web.example.net/tg"), "edits": .int(1)])
         XCTAssertEqual(ids(web), ["mtp", "socks5", "web", "host", "secret", "copy"])
         XCTAssertEqual(checkedKind(web), ["web"])
         XCTAssertEqual(texts(web), [
@@ -2001,7 +2007,7 @@ final class ProxyFlowTests: XCTestCase {
         XCTAssertEqual(webFields.map(\.limit), [400, 255])
         XCTAssertEqual(webFields.map(\.secure), [false, true])
 
-        let edit = make(["canChangeKind": .bool(false), "kind": .string("socks5"), "host": .string("10.0.0.2"), "port": .string("9050"), "username": .string("bob")])
+        let edit = make(["savedKind": .string("socks5"), "kind": .string("socks5"), "host": .string("10.0.0.2"), "port": .string("9050"), "username": .string("bob")])
         XCTAssertEqual(ids(edit), ["host", "port", "username", "password", "copy"])
         XCTAssertEqual(texts(edit), [
             "PROXYSETTINGS.CONNECTIONHEADER",
@@ -2137,12 +2143,14 @@ final class ReactionNotificationsFlowTests: XCTestCase {
     func testReactionNotificationsRunThroughTheNotificationsLibrary() throws {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { root.deleteLastPathComponent() }
-        let source = try String(contentsOf: root.appendingPathComponent("SettingsUI/Sources/SettingsUI/Loom/settings.reactionnotifications.loom"), encoding: .utf8)
+        let url = root.appendingPathComponent("SettingsUI/Sources/SettingsUI/Loom/settings.reactionnotifications.loom")
+        let source = try String(contentsOf: url, encoding: .utf8)
+        let modules = LoomScreenBuild.moduleFiles(root: url.deletingLastPathComponent())
         let libraries = LoomTelegramLibraries.registry()
         var calls: [String] = []
         var messages = "contacts"
         libraries.implementSource("notifications.reactions") { _, _, update in
-            update(.record(["loaded": .bool(true), "messages": .string(messages), "showSender": .bool(true), "sound": .string("Note")]))
+            update(.record(["loaded": true, "messages": .string(messages), "hideSender": "show", "sound": "modern.0"]))
             return {}
         }
         libraries.implementAction("notifications.setReactions") { args, _ in calls.append("set:" + args[0].text) }
@@ -2157,11 +2165,11 @@ final class ReactionNotificationsFlowTests: XCTestCase {
             calls.append("menu:" + items.joined(separator: ","))
             call.send(args[0].text, [.string("everyone")])
         }
-        let doc = try Document(data: LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app).encoded())
+        let doc = try Document(data: LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app, modules: modules).encoded())
         XCTAssertEqual(doc.title, "NotificationSettings.Reactions")
         XCTAssertEqual(doc.meta["backKeyPassThrough"], .bool(true))
         XCTAssertEqual(doc.meta["swipeBackUsesDistanceThreshold"], .bool(true))
-        XCTAssertThrowsError(try LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .user), "notification settings need app trust")
+        XCTAssertThrowsError(try LoomCompiler.compile(source, prelude: LoomPrelude.telegram, libraries: libraries, trust: .user, modules: modules), "notification settings need app trust")
         func run(_ state: [String: Value] = [:]) -> LoomRuntime {
             let runtime = LoomRuntime(document: doc, initialState: state, libraries: libraries, trust: .app)
             runtime.activateSources()
@@ -2201,8 +2209,8 @@ final class AIProfileFlowTests: XCTestCase {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { root.deleteLastPathComponent() }
         let text = try String(contentsOf: root.appendingPathComponent("AIAssistantUI/Sources/AIAssistantUI/Loom/\(id).loom"), encoding: .utf8)
-        XCTAssertThrowsError(try LoomCompiler.compile(text, prelude: LoomPrelude.telegram, libraries: libraries, trust: .user), "aiProfile functions need app trust")
-        return try Document(data: LoomCompiler.compile(text, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app).encoded())
+        XCTAssertThrowsError(try LoomCompiler.compile(text, prelude: LoomPrelude.telegram, libraries: libraries, trust: .user, modules: aiAssistantLoomModules), "aiProfile functions need app trust")
+        return try Document(data: LoomCompiler.compile(text, prelude: LoomPrelude.telegram, libraries: libraries, trust: .app, modules: aiAssistantLoomModules).encoded())
     }
 
     private func find(_ id: String, in root: Element) -> Element? {

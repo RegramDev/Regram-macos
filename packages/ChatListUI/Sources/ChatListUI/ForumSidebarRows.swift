@@ -1,18 +1,19 @@
+import ChatHistoryModel
 import Cocoa
 import TGUIKit
 import TelegramCore
 import TelegramContext
-import ChatUI
-import ChatHistoryModel
 import Postbox
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import SwiftSignalKit
 import TelegramTheme
 import TelegramUtils
-import TelegramMediaUtils
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import InputDataUI
-import PremiumStatusUI
+import PremiumStatusViews
 import ShortPeerRow
 import LoomCore
 import LoomUI
@@ -252,7 +253,7 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
             mediaDraftContentType: nil
         )
         let rootEntry: UIChatListEntry = .chat(rootItem, [], nil, filter: .allChats, generalStatus: nil, selectedForum: nil, appearMode: .normal, hideContent: false, folders: nil, communityCategories: [:], canPreviewChat: false, assistantReply: false)
-        if let record = ChatListLoomRows.record(rootEntry, key: Self.rootKey, groupId: .root, savedMessages: false, context: context, width: rowWidth, dates: dateCache, topicsOverride: false) {
+        if let record = ChatListLoomRows.record(rootEntry, key: Self.rootKey, groupId: .root, savedMessages: false, context: context, width: rowWidth, dates: dateCache, topicsOverride: false, allowCompact: false) {
             let titleOverride = kind != .channelMessages ? localizedString("Chat.Sidebar.AllMessages") : nil
             built.append((Self.rootKey, Self.patchRow(record, titleOverride: titleOverride)))
             peers.append(contentsOf: ChatListLoomRows.avatarPeers(rootItem))
@@ -273,7 +274,7 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
             let rowKey = "t.\(threadId)"
             let space = PeerActivitySpace(peerId: parentPeer.peerId, category: .thread(threadId))
             let entry: UIChatListEntry = .chat(item, activities[space] ?? [], nil, filter: .allChats, generalStatus: nil, selectedForum: nil, appearMode: .normal, hideContent: false, folders: nil, communityCategories: [:], canPreviewChat: false, assistantReply: false)
-            guard let record = ChatListLoomRows.record(entry, key: rowKey, groupId: .root, savedMessages: kind == .savedMessages, context: context, width: rowWidth, dates: dateCache, topicsOverride: false) else {
+            guard let record = ChatListLoomRows.record(entry, key: rowKey, groupId: .root, savedMessages: kind == .savedMessages, context: context, width: rowWidth, dates: dateCache, topicsOverride: false, allowCompact: false) else {
                 continue
             }
             let titleOverride: String?
@@ -406,8 +407,9 @@ public final class ForumSidebarRows<Context: AccountContextProtocol>: ForumSideb
     private static func patchRow(_ record: Value, titleOverride: String?) -> Value {
         guard let titleOverride, case var .record(fields) = record else { return record }
         fields["title"] = .string(titleOverride)
-        let badge = fields["badge"]?.text ?? ""
-        fields["label"] = .string(badge != "" && badge != " " ? "\(titleOverride), \(badge)" : titleOverride)
+        fields["label"] = nil
+        fields["myNotes"] = nil
+        fields["peerless"] = nil
         return .record(fields)
     }
 

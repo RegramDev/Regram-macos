@@ -42,7 +42,7 @@ def main():
     cached = Path.home() / "Library/Caches/RegramReleaseDerivedData/Build/Products/Release"
     parser.add_argument("--products", type=Path, default=installed if installed.is_dir() else cached)
     parser.add_argument("--headers", type=Path, default=cached / "Sparkle.framework/Headers")
-    parser.add_argument("--signal-products", type=Path, default=ROOT / "packages/RegramCore/.build/debug")
+    parser.add_argument("--signal-products", type=Path, default=ROOT / "packages/RezaCore/.build/debug")
     args = parser.parse_args()
     framework = args.products / "Sparkle.framework/Sparkle"
     if not framework.is_file():
@@ -51,11 +51,11 @@ def main():
     if not header.is_file():
         raise FileNotFoundError("Pass --headers with the Sparkle Release headers folder")
     if not (args.signal_products / "SwiftSignalKit.o").is_file():
-        raise FileNotFoundError("Run swift test --package-path packages/RegramCore first")
+        raise FileNotFoundError("Run swift test --package-path packages/RezaCore first")
     with tempfile.TemporaryDirectory(prefix="regram-update-checks-") as directory:
         directory = Path(directory)
         (directory / "module.modulemap").write_text('module NativeSparkle {\nheader "' + str(header) + '"\nexport *\n}\n')
-        common = ["xcrun", "swiftc", "-target", platform.machine() + "-apple-macos12.0", "-I", str(directory), str(framework), "-Xlinker", "-rpath", "-Xlinker", str(args.products), str(ROOT / "packages/RegramCore/Sources/RegramCore/RegramUpdatePolicy.swift")]
+        common = ["xcrun", "swiftc", "-target", platform.machine() + "-apple-macos12.0", "-I", str(directory), str(framework), "-Xlinker", "-rpath", "-Xlinker", str(args.products), str(ROOT / "packages/RezaCore/Sources/RezaCore/RegramUpdatePolicy.swift")]
         binary = directory / "appcast-checks"
         subprocess.run(common + [str(Path(__file__).with_name("UpdateAppcastChecks.swift")), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)

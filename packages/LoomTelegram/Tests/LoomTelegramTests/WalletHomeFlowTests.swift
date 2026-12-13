@@ -20,8 +20,8 @@ final class WalletHomeFlowTests: XCTestCase {
     private final class Harness {
         var calls: [String] = []
         var push: ((Value) -> Void)?
-        var title: ((Value) -> Void)?
-        var subtitle: ((Value) -> Void)?
+        var pushStaking: ((Value) -> Void)?
+        var collapse: ((Value) -> Void)?
         var menuItems: Value = .null
         let libraries = LoomTelegramLibraries.registry()
 
@@ -31,27 +31,29 @@ final class WalletHomeFlowTests: XCTestCase {
                 if let home { update(home) }
                 return {}
             }
+            libraries.implementSource("walletStaking.state") { [unowned self] _, _, update in
+                self.pushStaking = update
+                update(.null)
+                return {}
+            }
             libraries.implementSource("walletHome.shimmer") { _, _, update in
                 update(.bool(false))
                 return {}
             }
-            libraries.implementSource("walletHome.headerTitle") { [unowned self] _, _, update in
-                self.title = update
-                update(.string(""))
-                return {}
-            }
-            libraries.implementSource("walletHome.headerSubtitle") { [unowned self] _, _, update in
-                self.subtitle = update
-                update(.string(""))
+            libraries.implementSource("walletHome.cardCollapsed") { [unowned self] _, _, update in
+                self.collapse = update
+                update(false)
                 return {}
             }
             libraries.implement("walletHome.menu") { _ in
-                .list([.record(["title": .string("Currency: USD"), "items": .list([.record(["title": .string("Euro (EUR)"), "id": .string("currency:EUR")])])]), .record(["title": .string("Passcode"), "id": .string("passcode")])])
+                let codes = ["USD", "EUR", "RUB", "CNY", "AED"]
+                return .record(["phase": "wallet", "selectedCurrency": "USD", "hasConnectedApps": true,
+                                "currencies": .list(codes.map { .record(["code": .string($0), "name": .string($0)]) })])
             }
             for name in ["receive", "send", "loadMore", "loadMoreIfNeeded", "showMoreTransactions", "openAccountProtection", "openPasscode", "openSettings", "openConnectedApps", "openInfo"] {
                 libraries.implementAction("walletHome." + name) { [unowned self] _, _ in self.calls.append(name) }
             }
-            for name in ["openTransaction", "selectTab", "openBanner", "setCurrency"] {
+            for name in ["openTransaction", "openStaking", "selectTab", "openBanner", "setCurrency"] {
                 libraries.implementAction("walletHome." + name) { [unowned self] args, _ in self.calls.append(([name] + args.map(\.text)).joined(separator: " ")) }
             }
             libraries.implementAction("wallet.openUrl") { [unowned self] args, _ in self.calls.append("url " + (args.first?.text ?? "")) }
@@ -62,15 +64,36 @@ final class WalletHomeFlowTests: XCTestCase {
         }
     }
 
-    private func source() throws -> String {
+    private func source() throws -> URL {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { root.deleteLastPathComponent() }
-        return try String(contentsOf: root.appendingPathComponent("WalletUI/Sources/WalletUI/Loom/wallet.home.loom"), encoding: .utf8)
+        return root.appendingPathComponent("WalletUI/Sources/WalletUI/Loom/wallet.home.loom")
+    }
+
+    private func compileScreen(libraries: LoomLibraries, trust: LoomTrust = .app) throws -> Document {
+        let file = try source().standardizedFileURL.resolvingSymlinksInPath()
+        return try LoomCompiler.compile(String(contentsOf: file, encoding: .utf8), prelude: LoomPrelude.telegram,
+                                        libraries: libraries, trust: trust, modules: LoomScreenBuild.moduleFiles(root: file.deletingLastPathComponent()),
+                                        sourceID: file.path)
     }
 
     private func runtime(_ h: Harness) throws -> LoomRuntime {
-        let doc = try Document(data: LoomCompiler.compile(try source(), prelude: LoomPrelude.telegram, libraries: h.libraries, trust: .app).encoded())
-        let runtime = LoomRuntime(document: doc, lazy: false, libraries: h.libraries, trust: .app)
+        let doc = try Document(data: compileScreen(libraries: h.libraries, trust: .app).encoded())
+        h.libraries.implement("walletStaking.formatAmount") { args in
+            guard let amount = args.first?.asInt else { return .string("") }
+            return .string(String(amount / 1_000_000_000))
+        }
+        let strings = DefaultEnvironment(strings: [
+            "Wallet.Staking.StakedAmount": "%@ staked",
+            "Wallet.Staking.StakedReward": "+%1$@ (+%2$@) per year",
+            "Wallet.Staking.UnlocksInBanner": "%1$@ unlocks in %2$@",
+            "Wallet.Controller.ZeroFeesInfo_other": "Up to %d free transfers a day",
+            "Wallet.Controller.SmallTransactionsHidden": "Transactions under %@ are hidden",
+            "TonAmountFormat.Grams": "%@ GRAM",
+            "Wallet.Staking.Withdrawal": "Staking Withdrawal",
+            "Wallet.Staking.ReturningIn": "Returning in %@",
+        ])
+        let runtime = LoomRuntime(document: doc, environment: strings, lazy: false, libraries: h.libraries, trust: .app)
         runtime.activateSources()
         _ = runtime.flush()
         return runtime
@@ -117,21 +140,26 @@ final class WalletHomeFlowTests: XCTestCase {
         ])
     }
 
-    private func home(banners: [Value] = [], actions: Bool = true, send: Bool = true, protect: Bool = false, settingUp: Bool = false, hasTabs: Bool = false, tab: String = "transactions", grid: Bool = false, gridLoading: Bool = false, giftFooter: Bool = false, transactions: [Value] = [], canLoadMore: Bool = false, loadingMore: Bool = false) -> Value {
+    private func home(hasBalances: Bool = false, hasAddress: Bool = true, resolving: Bool = false, twoStep: Bool? = nil, phase: String = "wallet", tab: String = "transactions", moreCollectibles: Bool = false, refreshing: Bool = false, grid: Bool = false, hasGift: Bool = false, transactions: [Value] = [], hasPendingEffects: Bool = false, canLoadMore: Bool = false, loadingMore: Bool = false) -> Value {
         .record([
-            "ready": .bool(true), "banners": .list(banners), "actionsEnabled": .bool(actions), "sendEnabled": .bool(send), "actionsInk": .string("#ffffff"), "protect": .bool(protect), "settingUp": .bool(settingUp),
-            "hasTabs": .bool(hasTabs), "tab": .string(tab), "collectiblesGrid": .bool(grid), "collectibles": .list(grid ? ["a", "b", "c", "d"].map { .record(["id": .string($0), "media": .string("wallet.collectible:" + $0)]) } : []), "collectiblesLoading": .bool(gridLoading), "giftFooter": .bool(giftFooter),
-            "transactions": .list(transactions), "canLoadMore": .bool(canLoadMore), "loadingMore": .bool(loadingMore), "hasPendingEffects": .bool(transactions.contains { if case let .record(r) = $0, r["fx"] != Value.null { return true } else { return false } }),
+            "ready": true, "phase": .string(phase), "balanceText": "12.5", "fiatText": "$40",
+            "waltHasBalance": .bool(hasBalances), "earnings": .int(hasBalances ? 12_500_000_000 : 0), "earningsText": "12.5",
+            "previousBalance": .int(hasBalances ? 3_000_000_000 : 0), "previousBalanceText": "3",
+            "hasAddress": .bool(hasAddress), "resolvingSigningAccess": .bool(resolving), "accentLightness": .double(0.5),
+            "hasTwoStepAuth": twoStep.map(Value.bool) ?? .null, "tab": .string(tab), "canLoadMoreCollectibles": .bool(moreCollectibles), "refreshingCollectibles": .bool(refreshing),
+            "collectibles": .list(grid ? ["a", "b", "c", "d"] : []), "hasCollectibles": .bool(grid), "hasGifts": .bool(hasGift),
+            "transactions": .list(transactions), "canLoadMore": .bool(canLoadMore), "loadingMore": .bool(loadingMore),
+            "hasPendingEffects": .bool(hasPendingEffects),
             "transferStars": .list([.record(["a": .double(3), "v": .double(300), "s": .double(4), "l": .double(1), "d": .double(0.05), "p": .double(1), "t": .int(0)])]),
             "transferSheen": .record(["times": .list([.double(0), .double(1)]), "x": .list([.double(-0.25), .double(-0.25)]), "o": .list([.double(0), .double(0)])]),
-            "smallFooter": .string("Transactions under 0.01 GRAM are hidden"), "zeroFees": .string("Up to 3 free transfers a day"), "terms": .string("By using it you agree to the [Terms](https://telegram.org/tos)"),
+            "minimumAmount": .string("0.01"), "freeTransfers": .int(3),
         ])
     }
 
     func testMetaAndNothingBeforeReady() throws {
         let h = Harness(nil)
-        let doc = try Document(data: LoomCompiler.compile(try source(), prelude: LoomPrelude.telegram, libraries: h.libraries, trust: .app).encoded())
-        XCTAssertThrowsError(try LoomCompiler.compile(try source(), prelude: LoomPrelude.telegram, libraries: h.libraries, trust: .user))
+        let doc = try Document(data: compileScreen(libraries: h.libraries, trust: .app).encoded())
+        XCTAssertThrowsError(try compileScreen(libraries: h.libraries, trust: .user))
         XCTAssertEqual(doc.title, "Wallet.Controller.Money")
         XCTAssertEqual(doc.meta["presentation"], .string("modal"))
         XCTAssertEqual(doc.meta["closeButton"], .bool(true))
@@ -150,15 +178,80 @@ final class WalletHomeFlowTests: XCTestCase {
         XCTAssertEqual(element(rt, "card")?.style.image, "wallet.card")
     }
 
+    func testStakingDeepLinkWaitsForHomeAndPoolAndOpensOnce() throws {
+        let h = Harness(home())
+        let rt = try runtime(h)
+        rt.set("opensStaking", true)
+        XCTAssertTrue(rt.handle("willAppear"))
+        XCTAssertTrue(h.calls.isEmpty)
+        let pool: Value = .record(["balance": .int(40_000_000_000), "depositReserve": .int(1_000_000_000), "separator": ".",
+            "info": .record(["staked": .int(100_000_000_000), "apr": .double(0.042), "halted": false, "depositsClosed": false,
+                             "pending": .int(12_000_000_000), "closesAt": .int(1_800_000_000)]),
+            "historyAt": .int(1_799_999_900)])
+        h.pushStaking?(pool)
+        _ = rt.flush()
+        XCTAssertEqual(h.calls, ["openStaking position"])
+        XCTAssertNotNil(element(rt, "staking"))
+        XCTAssertTrue(rt.handle("willAppear"))
+        XCTAssertEqual(h.calls.count, 1)
+        try tap(rt, "stakingPayout")
+        XCTAssertEqual(h.calls.last, "openStaking withdrawal 12000000000 1800000000 stakingPayout")
+    }
+
+    func testDisabledStakingDeepLinkDoesNotReopenWhenEnabled() throws {
+        let h = Harness(home())
+        let rt = try runtime(h)
+        rt.set("opensStaking", true)
+        XCTAssertTrue(rt.handle("willAppear"))
+        h.pushStaking?(["available": false])
+        _ = rt.flush()
+        XCTAssertEqual(rt.value(of: "opensStaking"), .bool(false))
+        h.pushStaking?(["available": true, "info": ["staked": 0, "halted": false, "depositsClosed": false]])
+        _ = rt.flush()
+        XCTAssertEqual(h.calls, [])
+    }
+
+    func testWaitingWithdrawalShowsAmountBadgeAndCountdown() throws {
+        guard case var .record(waiting) = tx("waiting") else { return XCTFail("Expected transaction fixture") }
+        waiting["stakingAction"] = .int(2)
+        waiting["rawAmount"] = .int(0)
+        let h = Harness(home(transactions: [.record(waiting), tx("ordinary")]))
+        let rt = try runtime(h)
+        rt.set("stakingNow", .int(1_800_000_000))
+        let close = 1_800_000_132
+        h.pushStaking?(.record(["separator": ".", "withdrawals": ["waiting": .record(["amount": .int(12_000_000_000), "closesAt": .int(close)])]]))
+        XCTAssertNotNil(element(rt, "tx_waiting_waitingBadge"))
+        XCTAssertNil(element(rt, "tx_ordinary_waitingBadge"))
+        XCTAssertTrue(texts(rt).contains("+12"))
+        XCTAssertTrue(texts(rt).contains("Returning in 2:12"))
+        XCTAssertEqual(element(rt, "tx_waiting")?.style.accessibilityValue.text, "Staking Withdrawal, +12 GRAM, Returning in 2:12")
+        let ordinary = try XCTUnwrap(element(rt, "tx_ordinary"))
+        rt.set("stakingNow", .int(1_800_000_001))
+        XCTAssertTrue(texts(rt).contains("Returning in 2:11"))
+        XCTAssertTrue(element(rt, "tx_ordinary") === ordinary)
+        try tap(rt, "tx_waiting")
+        XCTAssertEqual(h.calls.last, "openStaking withdrawal 12000000000 1800000132 tx_waiting")
+        rt.set("stakingNow", .int(close))
+        XCTAssertNil(element(rt, "tx_waiting_waitingBadge"))
+        XCTAssertFalse(texts(rt).contains("+12"))
+        XCTAssertFalse(texts(rt).contains("+0"))
+        XCTAssertEqual(element(rt, "tx_waiting")?.style.accessibilityValue.text, "Staking Withdrawal, 12:30")
+    }
+
     func testHeaderFollowsTheCollapsedBalance() throws {
         let h = Harness(home())
         let rt = try runtime(h)
         XCTAssertEqual(rt.value(of: "headerTitle"), .string(""))
-        h.title?(.string("12.5 GRAM"))
-        h.subtitle?(.string("$40"))
-        _ = rt.flush()
+        h.collapse?(true)
         XCTAssertEqual(rt.value(of: "headerTitle"), .string("12.5 GRAM"))
         XCTAssertEqual(rt.value(of: "headerSubtitle"), .string("$40"))
+        h.push?(home(phase: "restoring"))
+        XCTAssertEqual(rt.value(of: "headerTitle"), .string(""))
+        h.push?(home())
+        XCTAssertEqual(rt.value(of: "headerTitle"), .string("12.5 GRAM"))
+        h.collapse?(false)
+        XCTAssertEqual(rt.value(of: "headerTitle"), .string(""))
+        XCTAssertEqual(rt.value(of: "headerSubtitle"), .string(""))
     }
 
     func testMenuOpensEachScreenAndSetsTheCurrency() throws {
@@ -166,7 +259,7 @@ final class WalletHomeFlowTests: XCTestCase {
         let rt = try runtime(h)
         XCTAssertTrue(rt.handle("rightButton"))
         XCTAssertEqual(h.calls, ["menu menuPicked"])
-        XCTAssertEqual(LoomMenuItem.parse(h.menuItems).count, 2)
+        XCTAssertEqual(LoomMenuItem.parse(h.menuItems).count, 6)
         for id in ["currency:EUR", "passcode", "keys", "apps", "info"] {
             XCTAssertTrue(rt.handle("menuPicked", [.string(id)]))
         }
@@ -174,21 +267,8 @@ final class WalletHomeFlowTests: XCTestCase {
     }
 
     func testBannersActionsProtectAndSettingUp() throws {
-        let banners: [Value] = [
-            .record(["id": .string("walt"), "prefix": .string("You have funds in Wallet"), "amount": .string(""), "suffix": .string("")]),
-            .record(["id": .string("earnings"), "prefix": .string("Withdraw"), "amount": .string("12.5"), "suffix": .string("of earnings")]),
-            .record(["id": .string("previousWallets"), "prefix": .string("Previous wallets hold"), "amount": .string("3"), "suffix": .string("")]),
-        ]
-        let h = Harness(home(banners: banners, send: false, protect: true, settingUp: true))
+        let h = Harness(home(hasBalances: true, resolving: true, twoStep: false, phase: "creating", transactions: [tx("1")]))
         let rt = try runtime(h)
-        func actionState() -> LoomRecord {
-            _ = rt.flush()
-            guard case let .record(state)? = rt.value(of: "home") else {
-                XCTFail("Expected wallet home state")
-                return LoomRecord([:])
-            }
-            return state
-        }
         XCTAssertTrue(texts(rt).contains("12.5"))
         for id in ["walt", "earnings", "previousWallets"] { try tap(rt, "banner_" + id) }
         XCTAssertEqual(element(rt, "actions")?.style.image, "")
@@ -196,33 +276,32 @@ final class WalletHomeFlowTests: XCTestCase {
         XCTAssertEqual(element(rt, "actionSend")?.style.height, 44)
         XCTAssertEqual(element(rt, "actionReceive")?.style.disabled, false)
         XCTAssertEqual(element(rt, "actionSend")?.style.disabled, true)
-        XCTAssertEqual(actionState()["actionsEnabled"], .bool(true))
-        XCTAssertEqual(actionState()["sendEnabled"], .bool(false), "Send waits for signing access")
         try tap(rt, "protect")
         let protectIcon = try XCTUnwrap(elements(rt, { $0.kind == .image && $0.style.image == "walletHome:asset:Wallet_AccountProtection" }).first)
         XCTAssertEqual(protectIcon.style.width, 24)
         XCTAssertEqual(protectIcon.style.height, 24)
         XCTAssertTrue(texts(rt).contains("Wallet.Controller.ProtectAccount"))
         XCTAssertTrue(texts(rt).contains("Wallet.Controller.SettingUp"))
-        h.push?(home(actions: true, send: true))
-        XCTAssertEqual(actionState()["sendEnabled"], .bool(true))
+        h.push?(home())
+        XCTAssertEqual(element(rt, "actionSend")?.style.disabled, false)
         XCTAssertNil(element(rt, "protect"))
         XCTAssertFalse(texts(rt).contains("Wallet.Controller.SettingUp"))
-        h.push?(home(actions: false, send: false))
-        XCTAssertEqual(actionState()["actionsEnabled"], .bool(false), "no address, no actions")
+        h.push?(home(hasAddress: false))
+        XCTAssertEqual(element(rt, "actionReceive")?.style.disabled, true)
+        XCTAssertEqual(element(rt, "actionSend")?.style.disabled, true)
         XCTAssertEqual(h.calls, ["openBanner walt", "openBanner earnings", "openBanner previousWallets", "openAccountProtection"])
     }
 
     func testTabsCollectiblesAndLoadMore() throws {
-        let h = Harness(home(hasTabs: true, tab: "collectibles", grid: false, gridLoading: false))
+        let h = Harness(home(tab: "collectibles", moreCollectibles: true))
         let rt = try runtime(h)
         XCTAssertNotNil(element(rt, "tabs"))
         XCTAssertNil(element(rt, "collectibles"))
         try tap(rt, "loadMoreCollectibles")
         XCTAssertTrue(texts(rt).contains("Wallet.LoadMoreRowItem.ShowMore"))
-        h.push?(home(hasTabs: true, tab: "collectibles", grid: false, gridLoading: true))
+        h.push?(home(tab: "collectibles", moreCollectibles: true, refreshing: true))
         XCTAssertFalse(texts(rt).contains("Wallet.LoadMoreRowItem.ShowMore"), "loading shows the spinner")
-        h.push?(home(hasTabs: true, tab: "collectibles", grid: true, giftFooter: true))
+        h.push?(home(tab: "collectibles", grid: true, hasGift: true))
         XCTAssertEqual(element(rt, "collectible_a")?.style.image, "wallet.collectible:a")
         XCTAssertEqual(element(rt, "collectible_a")?.style.width, 113)
         XCTAssertEqual(element(rt, "collectible_a")?.style.height, 113)
@@ -272,8 +351,25 @@ final class WalletHomeFlowTests: XCTestCase {
         XCTAssertEqual(h.calls, ["receive", "send"])
     }
 
+    func testCompletedTransferRendersEveryStar() throws {
+        guard case var .record(transaction) = tx("1", animated: true),
+              case var .record(effect) = transaction["fx"] else {
+            return XCTFail("Expected an animated transfer fixture")
+        }
+        effect["phase"] = "finishing"
+        transaction["fx"] = .record(effect)
+        guard case var .record(state) = home(transactions: [.record(transaction)], hasPendingEffects: true),
+              let star = state["transferStars"]?.asList?.first else {
+            return XCTFail("Expected a wallet star fixture")
+        }
+        state["transferStars"] = .list(Array(repeating: star, count: 34))
+        let harness = Harness(.record(state))
+        let runtime = try runtime(harness)
+        XCTAssertEqual(elements(runtime, { $0.style.image.hasPrefix("wallet.star.") }).count, 34)
+    }
+
     func testPendingEffectAnimatesOnlyItsTransactionUntilCompletion() throws {
-        let h = Harness(home(transactions: [tx("1", animated: true), tx("1", occurrence: 1)]))
+        let h = Harness(home(transactions: [tx("1", animated: true), tx("1", occurrence: 1)], hasPendingEffects: true))
         let rt = try runtime(h)
         XCTAssertEqual(element(rt, "tx_1")?.style.height, 68)
         XCTAssertNotNil(element(rt, "tx_1")?.style.onTap)

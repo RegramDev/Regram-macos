@@ -6,14 +6,10 @@ let deps: [(String, String)] = [
     ("AppAnalytics", "../AppAnalytics"),
     ("SharedCore", "../SharedCore"),
     ("InputDataUI", "../InputDataUI"),
+    ("FilePanelHooks", "../FilePanelHooks"),
     ("TelegramContext", "../TelegramContext"),
-    ("DiceCache", "../DiceCache"),
     ("TelegramTheme", "../TelegramTheme"),
-    ("TelegramMedia", "../TelegramMedia"),
-    ("TelegramMediaUtils", "../TelegramMediaUtils"),
-    ("LocalAnimations", "../LocalAnimations"),
-    ("FilePanels", "../FilePanels"),
-    ("UniqueGiftBackground", "../UniqueGiftBackground"),
+    ("LottiePlayer", "../LottiePlayer"),
     ("InlineStickerLayer", "../InlineStickerLayer"),
 ]
 

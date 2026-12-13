@@ -1,4 +1,5 @@
 import Cocoa
+import FeatureNavigation
 import TelegramCore
 import Postbox
 import HostedRows
@@ -8,7 +9,7 @@ import TelegramTheme
 import TelegramUtils
 import Localization
 import InputDataUI
-import RegramCore
+import RezaCore
 
 private enum RegramProfilePrivacyEntry: PeerInfoEntry {
     case separator(Int)
@@ -56,9 +57,21 @@ private enum RegramProfilePrivacyEntry: PeerInfoEntry {
                         return
                     }
                     guard key != "antiRevokePeerIds" || !settings["antiRevoke"].bool else { return }
-                    let id = String(peerId.toInt64())
+                    let target = peerId.toInt64()
+                    let id = String(target)
                     var ids = settings[key].strings
-                    if ids.contains(id) { ids.removeAll { $0 == id } } else { ids.append(id) }
+                    if key == "blockedPeerIds" {
+                        let exists = ids.contains { RegramPeerId.parseStoredBlockedId($0) == target }
+                        if exists {
+                            ids.removeAll { RegramPeerId.parseStoredBlockedId($0) == target }
+                        } else {
+                            ids.append(id)
+                        }
+                    } else if ids.contains(id) {
+                        ids.removeAll { $0 == id }
+                    } else {
+                        ids.append(id)
+                    }
                     settings[key] = .strings(ids)
                 }
             }, enabled: enabled)
@@ -79,8 +92,8 @@ func regramProfilePrivacyEntries<Context: AccountContextProtocol>(_ original: [P
     let accountId = arguments.context.peerId.toInt64()
     let settings = RegramPreferences.shared.settings(accountId: accountId)
     var entries = original
+    let localBlocked = settings["blockedPeerIds"].strings.contains { RegramPeerId.parseStoredBlockedId($0) == peer.id.toInt64() }
     if peer is TelegramUser {
-        let localBlocked = settings["blockedPeerIds"].strings.contains(String(peer.id.toInt64()))
         if let groupIndex = entries.firstIndex(where: { entry in
             guard let group = entry as? PeerInfoLoomRowsEntry else { return false }
             return group.rows.contains { ($0 as? UserInfoEntry<Context>).map { if case .block = $0 { return true }; return false } ?? false }
@@ -129,6 +142,7 @@ func regramProfilePrivacyEntries<Context: AccountContextProtocol>(_ original: [P
     let filtered = !settings["messageFilterDisabledPeerIds"].strings.contains(String(view.peerId.toInt64()))
     primaryCard.append(RegramProfilePrivacyEntry.toggle(5, "messageFilterDisabledPeerIds", "MessageFilter.PerChat.Title", filtered, view.peerId, viewType: hasRemark ? .innerItem : .singleItem))
     if hasRemark {
+        primaryCard.append(RegramProfilePrivacyEntry.toggle(14, "blockedPeerIds", "BlockUser.Block", localBlocked, peer.id, viewType: .innerItem))
         primaryCard.append(RegramProfilePrivacyEntry.toggle(12, "reSieveDisabledPeerIds", "ReSieve.Enable", settings.reSieveEnabled(for: peer.id.toInt64()), peer.id, viewType: .innerItem, enabled: settings["reSieveEnabled"].bool))
         primaryCard.append(RegramProfilePrivacyEntry.link(13, "AdSamples.PerChat.Records", "reSieveRecords/\(peer.id.toInt64())", viewType: .lastItem))
     }

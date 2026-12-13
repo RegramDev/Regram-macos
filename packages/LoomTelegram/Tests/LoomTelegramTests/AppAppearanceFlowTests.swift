@@ -26,6 +26,7 @@ final class AppAppearanceFlowTests: XCTestCase {
     private var calls: [String] = []
     private var record: [String: Value] = [:]
     private var autoNightAtClick = false
+    private var publish: ((Value) -> Void)?
     private var confirmPalette: (() -> Void)?
 
     private func makeRuntime(focus: String = "") throws -> LoomRuntime {
@@ -34,7 +35,8 @@ final class AppAppearanceFlowTests: XCTestCase {
         let source = try String(contentsOf: root.appendingPathComponent("SettingsUI/Sources/SettingsUI/Loom/settings.appearance.loom"), encoding: .utf8)
         let libraries = LoomTelegramLibraries.registry()
         let record = self.record
-        libraries.implementSource("appearance.state") { _, _, update in
+        libraries.implementSource("appearance.state") { [weak self] _, _, update in
+            self?.publish = update
             update(.record(record))
             return {}
         }
@@ -83,16 +85,25 @@ final class AppAppearanceFlowTests: XCTestCase {
     }
 
     private func base() -> [String: Value] {
-        [
-            "ready": .bool(true), "preview": .string("1"), "bubbled": .bool(false), "backdrop": .string("#ffffffff"), "previewBorder": .bool(true),
-            "themes": .list([.record(["id": .string("dayClassic"), "title": .string("Day Classic"), "image": .string("theme:dayClassic")]), .record(["id": .string("c7"), "title": .string("Cloud"), "image": .string("theme:c7"), "loading": .bool(true)])]),
-            "selectedTheme": .string("dayClassic"), "themeInfo": .record(["c7": .record(["creator": .bool(true)])]),
-            "accents": .list([.record(["id": .string("a0"), "color": .string("#3e88f7ff"), "inner": .list([]), "selected": .bool(true), "cloud": .bool(false), "label": .string("Blue")]), .record(["id": .string("a1"), "color": .string("#f83b4cff"), "inner": .list([.string("#ff7999ff"), .string("#f83b4cff")]), "selected": .bool(false), "cloud": .bool(true), "label": .string("Cloud")])]),
-            "currentAccent": .bool(false), "currentAccentLabel": .string(""), "ring": .string("#ffffffff"), "dark": .bool(false),
-            "nameColor": .string("appearance.nameColor:1"), "nameColorWidth": .int(24), "monochrome": .bool(false), "monochromeContent": .bool(false),
-            "sizes": .list([11, 12, 13, 14, 15, 16, 17, 18].map { .int($0) }), "sizeIndex": .int(2),
-            "fonts": .list([.record(["title": .string("System"), "id": .string("system"), "icon": .string("menu_check_selected")]), .record(["title": .string("Serif"), "id": .string("serif")])]), "font": .string("System"),
-            "autoNight": .string("disabled"), "autoNightActive": .bool(false), "dock": .list([]), "dockHeight": .int(0), "isSystem": .bool(false), "hasCloud": .bool(false), "canReset": .bool(true),
+        let blue: Value = .record(["hue": .int(215), "saturation": .double(0.75), "brightness": .double(0.97)])
+        return [
+            "ready": true, "preview": 1, "bubbled": false, "backdrop": .int(0xffffffff), "background": .record(["kind": "plain"]),
+            "localThemes": .record(["dayClassic": .record(["id": "dayClassic", "parent": "dayClassic"])]),
+            "cloudThemes": .list([
+                .record(["id": "c7", "title": "Cloud", "cached": false, "creator": true, "hasFile": true]),
+                .record(["id": "c8", "title": "Cloud", "hasSettings": true]),
+            ]),
+            "cloudSettings": .list([
+                .record(["id": "c8", "title": "Cloud", "settings": .list([
+                    .record(["base": .int(0), "color": .int(0xfff83b4c), "messages": .list([.int(0xffff7999), .int(0xfff83b4c)])]),
+                ])]),
+            ]),
+            "parent": "dayClassic", "paletteName": "dayClassic", "triedMonochrome": true,
+            "paletteAccents": .list([.record(["color": .int(0xff3e88f7), "messages": .list([]), "hsb": blue])]),
+            "currentAccent": .int(0xff3e88f7), "currentHSB": blue, "ring": .int(0xffffffff), "dark": false,
+            "nameColor": "appearance.nameColor:1", "nameColorWidth": 24, "saturation": 1,
+            "fontSize": 13, "families": .list(["system", "serif"]), "fontFamily": "system",
+            "dock": .list([]), "activeParent": "dayClassic", "customAccent": true,
         ]
     }
 
@@ -111,6 +122,38 @@ final class AppAppearanceFlowTests: XCTestCase {
         XCTAssertTrue(runtime.handle("select", [.string("theme_text_size"), .int(4)]))
         XCTAssertTrue(runtime.handle("rightButton", []))
         XCTAssertEqual(calls, ["menu:moreMenu:new,export,reset"])
+    }
+
+    func testMonochromeKeepsItsFirstPositionWhenTheBadgeDisappears() throws {
+        record = base()
+        record["ready"] = false
+        record["triedMonochrome"] = false
+        record["localThemes"] = .record([
+            "dayClassic": .record(["id": "dayClassic", "parent": "dayClassic"]),
+            "monochrome": .record(["id": "monochrome", "parent": "monochrome"]),
+        ])
+        let runtime = try makeRuntime()
+        let publish = try XCTUnwrap(publish)
+        record["ready"] = true
+        publish(.record(record))
+        _ = runtime.flush()
+        func themeOrder() -> [String] {
+            collect(runtime.root) { $0.style.id.hasPrefix("theme.") }.map { $0.style.id }
+        }
+        let expected = ["theme.monochrome", "theme.dayClassic", "theme.c7"]
+        XCTAssertEqual(themeOrder(), expected)
+        XCTAssertNotNil(collect(runtime.root) { $0.style.image == "icon.newBadge" }.first)
+        record["triedMonochrome"] = true
+        record["parent"] = "monochrome"
+        publish(.record(record))
+        _ = runtime.flush()
+        XCTAssertEqual(themeOrder(), expected)
+        XCTAssertNil(collect(runtime.root) { $0.style.image == "icon.newBadge" }.first)
+        XCTAssertEqual(find(runtime, "monochrome")?.style.accessibilityValue, .bool(true))
+
+        let reopened = try makeRuntime()
+        XCTAssertEqual(collect(reopened.root) { $0.style.id.hasPrefix("theme.") }.map { $0.style.id },
+                       ["theme.dayClassic", "theme.monochrome", "theme.c7"])
     }
 
     func testRowsAndSwitches() throws {
@@ -135,9 +178,8 @@ final class AppAppearanceFlowTests: XCTestCase {
     func testBubbledMonochromeAndDock() throws {
         record = base()
         record["bubbled"] = .bool(true)
-        record["monochrome"] = .bool(true)
-        record["dock"] = .list([.record(["id": .string("Default.icns"), "image": .string("appearance.dock:Default.icns"), "selected": .bool(true), "locked": .bool(false), "loading": .bool(false), "label": .string("Default"), "x": .int(20), "y": .int(20)])])
-        record["dockHeight"] = .int(140)
+        record["parent"] = "monochrome"
+        record["dock"] = .list([.record(["fileName": "Default.icns", "local": true])])
         let runtime = try makeRuntime()
         XCTAssertNotNil(find(runtime, "theme_wallpaper"))
         XCTAssertNotNil(find(runtime, "theme_monochrome_content"))
@@ -181,8 +223,7 @@ final class AppAppearanceFlowTests: XCTestCase {
         XCTAssertEqual(calls, ["toggleDark:false", "confirm:darkConfirmed", "toggleDark:true"])
 
         calls.removeAll()
-        record["autoNight"] = .string("system")
-        record["autoNightActive"] = .bool(true)
+        record["systemBased"] = true
         autoNightAtClick = false
         let renderedOn = try makeRuntime()
         XCTAssertTrue(renderedOn.handle("toggle", [.string("theme_night_mode")]))
@@ -230,13 +271,27 @@ final class AppAppearanceFlowTests: XCTestCase {
 
     func testAccentTapsAndMenus() throws {
         record = base()
-        record["currentAccent"] = .bool(true)
+        record["activeCloud"] = "c8"
+        record["accentBubbles"] = true
+        record["paletteAccents"] = .list([.record([
+            "color": .int(0xff3e88f7),
+            "messages": .list([.int(0x08010203)]),
+            "hsb": .record(["hue": .int(215), "saturation": .double(0.75), "brightness": .double(0.97)]),
+        ])])
         let runtime = try makeRuntime()
         let list = try XCTUnwrap(find(runtime, "theme_accent_list"))
         let custom = try XCTUnwrap(collect(list) { $0.style.accessibilityLabel == "VoiceOver.Common.CustomColor" && $0.style.onTap != nil }.first)
-        let plain = try XCTUnwrap(collect(list) { $0.style.accessibilityLabel == "Blue" && $0.style.onTap != nil }.first)
+        let plain = try XCTUnwrap(collect(list) { $0.style.accessibilityLabel == "VoiceOver.Common.Color, VoiceOver.Color.Blue" && $0.style.onTap != nil }.first)
         let cloud = try XCTUnwrap(collect(list) { $0.style.accessibilityLabel == "Cloud" && $0.style.onTap != nil }.first)
         XCTAssertEqual(collect(list) { $0.style.onTap != nil }.count, 3)
+        let gradients = collect(list) { $0.style.gradient != .null }.compactMap { element -> Value? in
+            guard case let .record(gradient) = element.style.gradient else { return nil }
+            return gradient["colors"]
+        }
+        XCTAssertEqual(gradients, [
+            .list(["#01020308", "#01020308"]),
+            .list(["#ff7999ff", "#f83b4cff"]),
+        ])
         runtime.perform(action: try XCTUnwrap(custom.style.onTap), on: custom)
         runtime.perform(action: try XCTUnwrap(plain.style.onTap), on: plain)
         runtime.perform(action: try XCTUnwrap(cloud.style.onTap), on: cloud)
@@ -250,34 +305,66 @@ final class AppAppearanceFlowTests: XCTestCase {
 
     func testDockIconTapsOnlyUnselected() throws {
         record = base()
+        record["dockSelection"] = "Default.icns"
         record["dock"] = .list([
-            .record(["id": .string("Default.icns"), "image": .string("appearance.dock:Default.icns"), "selected": .bool(true), "locked": .bool(false), "loading": .bool(false), "label": .string("Default"), "x": .int(20), "y": .int(20)]),
-            .record(["id": .string("Premium.icns"), "image": .string("appearance.dock:Premium.icns"), "selected": .bool(false), "locked": .bool(true), "loading": .bool(false), "label": .string("Premium"), "x": .int(80), "y": .int(20)]),
+            .record(["fileName": "Default.icns", "local": true]),
+            .record(["fileName": "Premium.icns", "local": true]),
+            .record(["local": true]),
+            .record(["fileName": "", "local": true]),
+            .record(["fileName": "Downloading.icns", "local": false]),
         ])
-        record["dockHeight"] = .int(140)
         let runtime = try makeRuntime()
         let dock = try XCTUnwrap(find(runtime, "dock_icon"))
         let selected = try XCTUnwrap(collect(dock) { $0.style.accessibilityLabel == "Default" && $0.style.onTap != nil }.first)
         let other = try XCTUnwrap(collect(dock) { $0.style.accessibilityLabel == "Premium" && $0.style.onTap != nil }.first)
+        let downloading = try XCTUnwrap(collect(dock) { $0.style.accessibilityLabel == "Downloading" && $0.style.onTap != nil }.first)
+        XCTAssertTrue(downloading.style.disabled)
+        let unnamed = collect(dock) { $0.style.accessibilityLabel == "AppearanceSettings.DockIcon" && $0.style.onTap != nil }
+        XCTAssertEqual(unnamed.count, 2)
         runtime.perform(action: try XCTUnwrap(selected.style.onTap), on: selected)
         runtime.perform(action: try XCTUnwrap(other.style.onTap), on: other)
-        XCTAssertEqual(calls, ["dockIcon:Premium.icns"])
+        for icon in unnamed {
+            runtime.perform(action: try XCTUnwrap(icon.style.onTap), on: icon)
+        }
+        XCTAssertEqual(calls, ["dockIcon:Premium.icns", "dockIcon:2", "dockIcon:"])
+    }
+
+    func testMoreButtonIsHiddenForTheSystemTheme() throws {
+        record = base()
+        record["activeParent"] = "system"
+        let runtime = try makeRuntime()
+        func hidden() -> Bool? {
+            guard case let .record(button)? = runtime.value(of: "more") else { return nil }
+            return button["hidden"]?.isTruthy
+        }
+        XCTAssertEqual(hidden(), true)
+        let publish = try XCTUnwrap(publish)
+        record["activeParent"] = "dayClassic"
+        publish(.record(record))
+        _ = runtime.flush()
+        XCTAssertEqual(hidden(), false)
+        XCTAssertTrue(runtime.handle("rightButton", []))
+        XCTAssertEqual(calls, ["menu:moreMenu:new,export,reset"])
+        record["activeParent"] = "system"
+        publish(.record(record))
+        _ = runtime.flush()
+        XCTAssertEqual(hidden(), true)
     }
 
     func testMoreMenuCloudActionsAndSystemTheme() throws {
         record = base()
-        record["hasCloud"] = .bool(true)
-        record["canReset"] = .bool(false)
+        record["activeCloud"] = "c7"
+        record["customAccent"] = false
         let runtime = try makeRuntime()
         XCTAssertTrue(runtime.handle("rightButton", []))
         XCTAssertTrue(runtime.handle("moreMenu", [.string("new")]))
         XCTAssertTrue(runtime.handle("moreMenu", [.string("export")]))
         XCTAssertTrue(runtime.handle("moreMenu", [.string("share")]))
-        XCTAssertEqual(calls, ["menu:moreMenu:new,export,share", "newTheme", "exportTheme", "shareCurrent"])
+        XCTAssertEqual(calls, ["menu:moreMenu:new,export,share,reset", "newTheme", "exportTheme", "shareCurrent"])
 
         calls = []
         record = base()
-        record["isSystem"] = .bool(true)
+        record["activeParent"] = "system"
         record["ready"] = .bool(false)
         let system = try makeRuntime()
         XCTAssertTrue(system.handle("rightButton", []))

@@ -1,3 +1,5 @@
+import RezaCore
+import RezaSignals
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
@@ -51,18 +53,25 @@ public func isNewsFeedEnabled(appConfiguration: AppConfiguration, isPremium: Boo
 }
 
 public func isNewsFeedEnabled(context: any AccountContextProtocol) -> Bool {
+    guard RegramPreferences.shared.settings(accountId: context.peerId.toInt64())["native.showNewsTab"].bool else {
+        return false
+    }
     return isNewsFeedEnabled(appConfiguration: context.appConfiguration, isPremium: context.isPremium)
 }
 
 public func newsFeedEnabled(context: any AccountContextProtocol) -> Signal<Bool, NoError> {
+    let accountId = context.peerId.toInt64()
     let isPremium = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.peerId))
     |> map { peer -> Bool in
         return peer?.isPremium ?? false
     }
     |> distinctUntilChanged
-    let live = combineLatest(context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.App()), isPremium)
-    |> map { appConfiguration, isPremium -> Bool in
-        return isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: isPremium)
+    let showNewsTab = regramPreferenceChanges(accountId: accountId, keys: ["native.showNewsTab"])
+    |> map { $0["native.showNewsTab"].bool }
+    |> distinctUntilChanged
+    let live = combineLatest(context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.App()), isPremium, showNewsTab)
+    |> map { appConfiguration, isPremium, showNewsTab -> Bool in
+        return showNewsTab && isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: isPremium)
     }
     let current: Signal<Bool, NoError> = deferred {
         return .single(isNewsFeedEnabled(context: context))

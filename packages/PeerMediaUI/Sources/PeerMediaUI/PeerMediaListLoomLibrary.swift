@@ -3,10 +3,9 @@ import AVFoundation
 import AudioPlayerCore
 import ChatHistoryModel
 import ChatModeTypes
-import ChatUI
 import Cocoa
-import GalleryUI
 import InAppSettings
+import FeatureNavigation
 import InputDataUI
 import LoomCore
 import LoomTelegram
@@ -17,7 +16,10 @@ import SwiftSignalKit
 import TGUIKit
 import TelegramContext
 import TelegramCore
-import TelegramMediaUtils
+import TelegramMediaImages
+import MediaBoxAsset
+import MediaFetchPolicy
+import MediaFileSaving
 import TelegramTheme
 import TelegramUtils
 
@@ -40,7 +42,7 @@ public final class PeerMediaListSearch: PeerMediaSearchable {
 }
 
 enum PeerMediaListLoomLibrary {
-    static func make(context: any AccountContextProtocol, peerId: PeerId, threadInfo: ThreadInfo?, tags: MessageTags, chatInteraction: ChatInteraction, search: PeerMediaListSearch, profileTheme: Signal<PeerMediaProfileColors?, NoError>, analyticsContext: AnalyticsContext) -> (libraries: LoomLibraries, images: LoomMediaImages, layers: LoomHostedLayerFactory) {
+    static func make(context: any AccountContextProtocol, peerId: PeerId, threadInfo: ThreadInfo?, tags: MessageTags, chatInteraction: any PeerMediaChatInteraction, search: PeerMediaListSearch, profileTheme: Signal<PeerMediaProfileColors?, NoError>, analyticsContext: AnalyticsContext) -> (libraries: LoomLibraries, images: LoomMediaImages, layers: LoomHostedLayerFactory) {
         let list = PeerMediaListSource(context: context, peerId: peerId, threadInfo: threadInfo, tags: tags, interaction: chatInteraction, search: search)
         let libraries = LoomLibraries([LoomTelegramLibraries.peerMediaList])
         libraries.implementSource("peerMediaList.state") { _, call, update in
@@ -67,7 +69,7 @@ private final class PeerMediaListSource {
     let peerId: PeerId
     let threadInfo: ThreadInfo?
     let tags: MessageTags
-    let interaction: ChatInteraction
+    let interaction: any PeerMediaChatInteraction
     let search: PeerMediaListSearch
     let presentation: PeerMediaListPresentation
 
@@ -110,7 +112,7 @@ private final class PeerMediaListSource {
         }
     }
 
-    init(context: any AccountContextProtocol, peerId: PeerId, threadInfo: ThreadInfo?, tags: MessageTags, interaction: ChatInteraction, search: PeerMediaListSearch) {
+    init(context: any AccountContextProtocol, peerId: PeerId, threadInfo: ThreadInfo?, tags: MessageTags, interaction: any PeerMediaChatInteraction, search: PeerMediaListSearch) {
         self.context = context
         self.peerId = peerId
         self.threadInfo = threadInfo
@@ -149,20 +151,27 @@ private final class PeerMediaListSource {
                 }))
             }
         }
-        let selection = interaction.selectionUpdates
-            |> map { ($0.value != nil, $0.value?.selectedIds) }
-            |> distinctUntilChanged(isEqual: { $0 == $1 })
-            |> deliverOnMainQueue
+        let selectionMapped: Signal<(Bool, Set<MessageId>?), NoError> = interaction.selectionUpdates
+            |> map { (state: PeerMediaChatSelectionState?) -> (Bool, Set<MessageId>?) in
+                (state != nil, state?.selectedIds)
+            }
+        let selectionDistinct: Signal<(Bool, Set<MessageId>?), NoError> = selectionMapped
+            |> distinctUntilChanged(isEqual: { (lhs: (Bool, Set<MessageId>?), rhs: (Bool, Set<MessageId>?)) -> Bool in
+                lhs.0 == rhs.0 && lhs.1 == rhs.1
+            })
+        let selection: Signal<(Bool, Set<MessageId>?), NoError> = selectionDistinct |> deliverOnMainQueue
         disposables.add(selection.start(next: { [weak self] _ in self?.schedulePublish() }))
-        disposables.add((combineLatest(appearanceSignal, profileTheme) |> deliverOnMainQueue).start(next: { [weak self] appearance, profile in
+        let themeSignal: Signal<(Appearance, PeerMediaProfileColors?), NoError> = combineLatest(appearanceSignal, profileTheme) |> deliverOnMainQueue
+        disposables.add(themeSignal.start(next: { [weak self] appearance, profile in
             guard let self else { return }
             presentedTheme = appearance.presentation
             themeOverride = profile
             publish()
         }))
         let chatLocationInput = location
-        let updates = search.state.get() |> deliverOnMainQueue
-            |> mapToSignal { [weak self] state -> Signal<(PeerMediaUpdate, [PeerMediaSharedEntry]?), NoError> in
+        let searchStateOnMain: Signal<SearchState, NoError> = search.state.get() |> deliverOnMainQueue
+        let updatesMapped: Signal<(PeerMediaUpdate, [PeerMediaSharedEntry]?), NoError> = searchStateOnMain
+            |> mapToSignal { [weak self] (state: SearchState) -> Signal<(PeerMediaUpdate, [PeerMediaSharedEntry]?), NoError> in
                 guard let self else { return .complete() }
                 if didReadSearch, searchState != state {
                     scrollReset += 1
@@ -175,16 +184,19 @@ private final class PeerMediaListSource {
                     let context = self.context
                     let target: SearchMessagesLocation = .peer(peerId: peerId, fromId: nil, tags: tags, reactions: nil, threadId: threadInfo?.message.threadId, minDate: nil, maxDate: nil)
                     let previous = data.messages
-                    return combineLatest(peerMediaSearchMessages(loadMore: searchMore.signal(), request: { cursor in
+                    let searched: Signal<[Message]?, NoError> = peerMediaSearchMessages(loadMore: searchMore.signal(), request: { cursor in
                         context.engine.messages.searchMessages(location: target, query: state.request, state: cursor)
-                    }), regramMessageFilterChanges(accountId: context.peerId.toInt64())) |> map { messages, _ -> (PeerMediaUpdate, [PeerMediaSharedEntry]?) in
+                    })
+                    return combineLatest(searched, regramMessageFilterChanges(accountId: context.peerId.toInt64())) |> map { (messages: [Message]?, _) -> (PeerMediaUpdate, [PeerMediaSharedEntry]?) in
                         let visible = messages.map { regramVisibleMessages($0, accountId: context.peerId.toInt64()) }
-                        return (PeerMediaUpdate(messages: visible ?? previous, updateType: messages == nil ? .loading : .search, searchState: state, contentSettings: context.contentSettings), nil)
+                        let updateType: PeerMediaUpdateState = messages == nil ? .loading : .search
+                        return (PeerMediaUpdate(messages: visible ?? previous, updateType: updateType, searchState: state, contentSettings: context.contentSettings), nil)
                     }
                 }
                 provider = "history"
                 return history(state, location: chatLocationInput)
-            } |> deliverOnMainQueue
+            }
+        let updates: Signal<(PeerMediaUpdate, [PeerMediaSharedEntry]?), NoError> = updatesMapped |> deliverOnMainQueue
         disposables.add(updates.start(next: { [weak self] value in
             self?.receive(value.0, entries: value.1)
         }))
@@ -332,7 +344,8 @@ private final class PeerMediaListSource {
             entries: entries,
             status: { self.resources[$0]?.status },
             complete: { self.resources[$0]?.complete == true },
-            instantReady: { self.onStage && self.resources[$0]?.videoPath != nil },
+            hasVideo: { self.resources[$0]?.videoPath != nil },
+            onStage: onStage,
             interface: interaction,
             theme: presentedTheme,
             profile: themeOverride,
@@ -397,15 +410,17 @@ private final class PeerMediaListSource {
         }
         galleryContent = content
         if file.isGraphicFile, lockdownFileRule(file) == .allow {
-            let parameters = ChatMediaLayoutParameters(presentation: .Empty, media: file)
-            parameters.showMedia = { [weak self] message in self?.focus(message.id, gallery: true, scroll: false) }
-            parameters.showMessage = { [weak self] message in self?.focus(message.id, gallery: true) }
-            showChatGallery(context: context, message: message, content, parameters, type: .history, chatMode: mode,
-                            chatLocation: interaction.chatLocation, contextHolder: threadInfo?.contextHolder ?? .init(value: nil), cachedPeerData: interaction.presentation.cachedData)
+            let parameters = PeerMediaUIHooks.shared.makeFileGalleryParameters(file, { [weak self] message in
+                self?.focus(message.id, gallery: true, scroll: false)
+            }, { [weak self] message in
+                self?.focus(message.id, gallery: true)
+            })
+            PeerMediaUIHooks.shared.showChatGallery(context, message, content, parameters, .history, false, mode,
+                            threadInfo.map { .thread($0.message) } ?? interaction.chatLocation, threadInfo?.contextHolder ?? .init(value: nil), interaction.presentation.cachedData)
         } else {
             guard !presentation.copyProtected(message, interface: interaction) else { return }
             if interaction.presentation.cachedData != nil {
-                QuickLookPreview.current.show(context: context, with: file, stableId: message.chatStableId, content)
+                PeerMediaUIHooks.shared.showQuickLook(context, file, message.chatStableId, content)
             } else {
                 let context = self.context
                 _ = (context.account.postbox.transaction { transaction -> Bool in
@@ -413,7 +428,7 @@ private final class PeerMediaListSource {
                     return regramCanSaveMessage(message, accountId: context.peerId.toInt64(), cachedData: cachedData)
                 } |> deliverOnMainQueue).start(next: { canSave in
                     if canSave {
-                        QuickLookPreview.current.show(context: context, with: file, stableId: message.chatStableId, content)
+                        PeerMediaUIHooks.shared.showQuickLook(context, file, message.chatStableId, content)
                     }
                 })
             }
@@ -438,9 +453,9 @@ private final class PeerMediaListSource {
             if presentation.links(message).contains(url) { copyToClipboard(url) }
         } else if !interaction.presentation.isSelecting {
             if presentation.links(message).contains(url) {
-                ChatHistoryLink.execute(inapp: presentation.chatLink(url, interface: interaction))
+                PeerMediaUIHooks.shared.executeLink(presentation.chatLink(url, interface: interaction).raw)
             } else if let link = presentation.previewLink(url, message: message, interface: interaction) {
-                ChatHistoryLink.execute(inapp: link)
+                PeerMediaUIHooks.shared.executeLink(link)
             }
         }
     }
@@ -459,14 +474,14 @@ private final class PeerMediaListSource {
             if action == "save" { saveAs(file, context: context, message: message) }
             else if resources[key]?.complete == true { showInFinder(file, account: context.account) }
         case "select":
-            interaction.update { $0.withToggledSelectedMessage(message.id) }
+            interaction.toggleSelectedMessage(message.id)
         case "forward":
             if canForwardMessage(message, chatInteraction: interaction) { interaction.forwardMessages([message]) }
         case "goto":
             focus(message.id, gallery: false)
         case "delete":
-            if canDeleteMessage(message, account: context.account, chatLocation: interaction.chatLocation, mode: .history) {
-                interaction.deleteMessages([message.id], nil)
+            if canDeleteMessage(message, account: context.account, chatLocation: interaction.chatLocation, mode: .history), !isRichSharedMediaItem(message) {
+                interaction.deleteMessages([message.id])
             }
         default:
             break
@@ -475,7 +490,7 @@ private final class PeerMediaListSource {
 
     private func focus(_ id: MessageId, gallery: Bool, scroll: Bool = true) {
         let state: TableScrollState = scroll ? .center(id: 0, innerId: nil, animated: false, focus: .init(focus: gallery), inset: 0) : .none(nil)
-        interaction.focusMessageId(nil, .init(messageId: id, string: nil), state)
+        interaction.focusMessageId(id, state: state)
     }
 }
 
@@ -490,7 +505,7 @@ private final class PeerMediaInstantVideoLayer: LoomHostedLayer {
     private var windowObservers: [NSObjectProtocol] = []
 
     init(path: String) {
-        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: URL(fileURLWithPath: path)))
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(asset: mediaBoxAsset(path: path, pathExtension: "mp4")))
         player.isMuted = true
         if let playerLayer = layer as? AVPlayerLayer {
             playerLayer.player = player

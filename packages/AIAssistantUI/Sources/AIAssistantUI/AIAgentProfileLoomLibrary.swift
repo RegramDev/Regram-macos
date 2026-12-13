@@ -1,6 +1,5 @@
 import Cocoa
-import AlertsUI
-import DiceCache
+import BasicAlerts
 import InputDataUI
 import LocalAgent
 import Localization
@@ -21,30 +20,8 @@ struct AIAgentProfileLegacyState: Equatable {
     var loaded = false
     var titles: [Int64: String] = [:]
     var chatList = false
-    var access = ""
+    var access = AIAgentAccess()
     var animation: Int64?
-}
-
-func AIAgentRemovalText(name: String, routines: [LocalAgentRoutine], groups: [LocalAgentGroup]) -> String {
-    var parts = [L.aiAgent.profileControllerRemovalConfirmation(name)]
-    let automations = routines.filter { !$0.isHook }.count
-    let hooks = routines.filter { $0.isHook }.count
-    var removed: [String] = []
-    if automations > 0 {
-        removed.append(L.aiAgent.profileControllerRemovedRoutines(automations))
-    }
-    if hooks > 0 {
-        removed.append(L.aiAgent.profileControllerRemovedHooks(hooks))
-    }
-    if !removed.isEmpty {
-        parts.append(L.aiAgent.profileControllerRemovedItems(removed.joined(separator: L.aiAgent.profileControllerAnd)))
-    }
-    if !groups.isEmpty {
-        let emptied = groups.filter { $0.members.count <= 1 }.count
-        let leave = groups.count == 1 ? L.aiAgent.profileControllerLeaveGroup(groups[0].name) : L.aiAgent.profileControllerLeaveGroups(groups.count)
-        parts.append(emptied > 0 ? leave + L.aiAgent.profileControllerEmptyGroupsDeleted(emptied) : leave)
-    }
-    return parts.joined(separator: " ")
 }
 
 enum AIAgentProfileLoomLibrary {
@@ -63,7 +40,7 @@ enum AIAgentProfileLoomLibrary {
         let loadDisposable = MetaDisposable()
         var reloadItem: DispatchWorkItem?
         var reportedError = false
-        var loadError = ""
+        var loadError: LocalAgentError?
         var state: AIAgentProfileLegacyState
         var publish: ((Value) -> Void)?
 
@@ -76,7 +53,7 @@ enum AIAgentProfileLoomLibrary {
             self.accessKey = AIAgentAccess.key(agent: agent.id)
             var initial = AIAgentProfileLegacyState(agent: agent)
             initial.chatList = chats.store.conversation(agent: agent.id)?.chatList == true
-            initial.access = accessSummary(AIAgentAccessStore.shared.access(for: accessKey))
+            initial.access = AIAgentAccessStore.shared.access(for: accessKey)
             self.state = initial
             actionsDisposable.add(loadDisposable)
         }
@@ -121,7 +98,7 @@ enum AIAgentProfileLoomLibrary {
                     return
                 }
                 self.reportedError = true
-                self.loadError = AIAssistantChatContents.describe(error)
+                self.loadError = error
                 self.send()
             }))
         }
@@ -148,11 +125,11 @@ enum AIAgentProfileLoomLibrary {
             send()
         }
 
-        func removeRoutine(_ routine: LocalAgentRoutine, onError: @escaping (String) -> Void) {
+        func removeRoutine(_ routine: LocalAgentRoutine, onError: @escaping (LocalAgentError) -> Void) {
             state.routines.removeAll { $0.key == routine.key }
             send()
             actionsDisposable.add((service.perform { routine.remove(client: $0) } |> deliverOnMainQueue).start(error: { [weak self] error in
-                onError(AIAssistantChatContents.describe(error))
+                onError(error)
                 self?.load()
             }, completed: { [weak self] in
                 self?.load()
@@ -163,7 +140,7 @@ enum AIAgentProfileLoomLibrary {
             publish = update
             send()
             let emoji = state.agent.avatar.emoji
-            actionsDisposable.add((AIAgentAvatarPlayback.resolve([emoji], diceCache: context.diceCache) |> deliverOnMainQueue).start(next: { [weak self] stickers in
+            actionsDisposable.add((AIAgentAvatarPlayback.resolve([emoji], context: context) |> deliverOnMainQueue).start(next: { [weak self] stickers in
                 guard let self else { return }
                 let currentEmoji = self.state.agent.avatar.emoji
                 guard !self.playback.played, let item = AIAgentAvatarPlayback.find(currentEmoji, in: stickers) else {
@@ -217,7 +194,7 @@ enum AIAgentProfileLoomLibrary {
                 guard let self else { return }
                 self.removeRoutine(routine, onError: { [weak self] error in
                     guard let self else { return }
-                    alert(for: bestWindow(self.context, nil), info: error)
+                    alert(for: bestWindow(self.context, nil), info: AIAssistantChatContents.describe(error))
                 })
             }) else {
                 return
@@ -225,7 +202,7 @@ enum AIAgentProfileLoomLibrary {
             navigation.push(editor)
         }
 
-        func toggleRoutine(key: String, onError: @escaping (String) -> Void) {
+        func toggleRoutine(key: String, onError: @escaping (LocalAgentError) -> Void) {
             guard let current = state.routines.first(where: { $0.key == key }) else {
                 return
             }
@@ -233,7 +210,7 @@ enum AIAgentProfileLoomLibrary {
             state.routines = state.routines.map { $0.key == key ? $0.withPaused(paused) : $0 }
             send()
             actionsDisposable.add((service.perform { current.pause(paused, client: $0) } |> deliverOnMainQueue).start(error: { [weak self] error in
-                onError(AIAssistantChatContents.describe(error))
+                onError(error)
                 self?.load()
             }, completed: { [weak self] in
                 self?.chats.routinesChanged()
@@ -257,7 +234,7 @@ enum AIAgentProfileLoomLibrary {
             }
         }
 
-        func setSpeed(_ speed: String, onError: @escaping (String) -> Void) {
+        func setSpeed(_ speed: String, onError: @escaping (LocalAgentError) -> Void) {
             let current = state.agent
             guard current.speed != speed else {
                 return
@@ -266,7 +243,7 @@ enum AIAgentProfileLoomLibrary {
             actionsDisposable.add((service.perform { $0.saveAgent(id: id, name: current.name, instructions: current.instructions, avatar: nil, speed: speed) } |> deliverOnMainQueue).start(next: { [weak self] saved in
                 self?.applyAgent(saved)
             }, error: { error in
-                onError(AIAssistantChatContents.describe(error))
+                onError(error)
             }))
         }
 
@@ -277,7 +254,7 @@ enum AIAgentProfileLoomLibrary {
                 controller.doneTitleKey = "Navigation.Done"
                 let changed = { [weak self] in
                     guard let self else { return }
-                    self.state.access = accessSummary(AIAgentAccessStore.shared.access(for: self.accessKey))
+                    self.state.access = AIAgentAccessStore.shared.access(for: self.accessKey)
                     self.send()
                 }
                 controller.observe("access") { _ in changed() }
@@ -287,7 +264,7 @@ enum AIAgentProfileLoomLibrary {
             }
         }
 
-        func removeAgent(onError: @escaping (String) -> Void) {
+        func removeAgent(onError: @escaping (LocalAgentError) -> Void) {
             let id = agentId
             actionsDisposable.add((service.perform { $0.removeAgent(id: id) } |> deliverOnMainQueue).start(next: { [weak self] removed in
                 guard let self else { return }
@@ -295,7 +272,7 @@ enum AIAgentProfileLoomLibrary {
                 self.chats.routinesChanged()
                 self.navigation.close()
             }, error: { error in
-                onError(AIAssistantChatContents.describe(error))
+                onError(error)
             }))
         }
 
@@ -307,24 +284,42 @@ enum AIAgentProfileLoomLibrary {
         }
     }
 
-    static func record(_ state: AIAgentProfileLegacyState, loadError: String = "") -> Value {
+    private static func routineRecord(_ routine: LocalAgentRoutine, titles: [Int64: String]) -> Value {
+        var fields: [String: Value] = [
+            "key": .string(routine.key),
+            "title": .string(routine.title),
+            "symbol": .string(AIRoutineText.symbol(routine)),
+            "iconWidth": .double(Double(AIRoutineText.icon(routine)?.systemSize.width ?? 16)),
+            "paused": .bool(routine.paused),
+        ]
+        switch routine {
+        case let .automation(automation):
+            fields["kind"] = .string(automation.kind.rawValue)
+            if automation.kind == .schedule {
+                let minutes = automation.everyMinutes
+                fields["everyMinutes"] = .int(minutes)
+                if let next = automation.nextRun, minutes <= 0 || minutes % 1440 == 0 {
+                    fields["nextRunText"] = .string(minutes <= 0 ? AIRoutineText.dateTime(next) : AIRoutineText.time(next))
+                }
+            }
+        case let .hook(hook):
+            fields["kind"] = .string("hook")
+            fields["event"] = .string(hook.event)
+            let chats = hook.chats ?? []
+            fields["chatCount"] = .int(chats.count)
+            if !chats.isEmpty, chats.count <= 2 {
+                fields["chatNames"] = .list(chats.compactMap { titles[$0].map(Value.string) })
+            }
+        }
+        return .record(fields)
+    }
+
+    static func record(_ state: AIAgentProfileLegacyState, loadError: LocalAgentError? = nil) -> Value {
         let trimmed = state.agent.instructions.trimmingCharacters(in: .whitespacesAndNewlines)
         let preview = trimmed.isEmpty ? "" : String(trimmed.prefix(140)).replacingOccurrences(of: "\n", with: " ")
         let animationKey = state.animation.map {
             "\(animationPrefix)\($0):\(state.agent.avatar.emoji):\(state.agent.avatar.palette):\(state.agent.avatar.shape)"
         } ?? ""
-        let routineRecords: [Value] = state.routines.map { routine in
-            let iconWidth = Double(AIRoutineText.icon(routine)?.systemSize.width ?? 16)
-            return .record([
-                "key": .string(routine.key),
-                "title": .string(AIRoutineText.title(routine)),
-                "desc": .string(AIRoutineText.schedule(routine, titles: state.titles)),
-                "symbol": .string(AIRoutineText.symbol(routine)),
-                "iconWidth": .double(iconWidth),
-                "paused": .bool(routine.paused),
-                "isHook": .bool(routine.isHook),
-            ])
-        }
         let groupRecords: [Value] = state.groups.map { group in
             return .record([
                 "id": .int(group.id),
@@ -344,12 +339,13 @@ enum AIAgentProfileLoomLibrary {
             "animation": .string(animationKey),
             "instructionsPreview": .string(preview),
             "speed": .string(state.agent.speed),
-            "access": .string(state.access),
+            "accessLevel": .string(state.access.level.rawValue),
+            "folderCount": .int(state.access.folders.count),
             "chatList": .bool(state.chatList),
             "loaded": .bool(state.loaded),
-            "routines": .list(routineRecords),
+            "routines": .list(state.routines.map { routineRecord($0, titles: state.titles) }),
             "groups": .list(groupRecords),
-            "loadError": .string(loadError),
+            "loadError": loadError?.loomValue ?? .string(""),
         ])
     }
 
@@ -383,7 +379,7 @@ enum AIAgentProfileLoomLibrary {
             guard args.count == 2, let key = args[1].asString else { return }
             let event = args[0].text
             session.toggleRoutine(key: key, onError: { error in
-                call.send(event, [.string(error)])
+                call.send(event, [error.loomValue])
             })
         }
 
@@ -393,7 +389,7 @@ enum AIAgentProfileLoomLibrary {
             }
             let event = args[0].text
             session.removeRoutine(routine, onError: { error in
-                call.send(event, [.string(error)])
+                call.send(event, [error.loomValue])
             })
         }
 
@@ -413,7 +409,7 @@ enum AIAgentProfileLoomLibrary {
             }
             let event = args[0].text
             session.setSpeed(speed, onError: { error in
-                call.send(event, [.string(error)])
+                call.send(event, [error.loomValue])
             })
         }
 
@@ -444,7 +440,7 @@ enum AIAgentProfileLoomLibrary {
                 return
             }
             session.removeAgent(onError: { error in
-                call.send(event, [.string(error)])
+                call.send(event, [error.loomValue])
             })
         }
 

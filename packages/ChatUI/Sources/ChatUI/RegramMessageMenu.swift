@@ -1,4 +1,5 @@
 import Cocoa
+import FeatureNavigation
 import Postbox
 import TelegramCore
 import TelegramContext
@@ -7,12 +8,14 @@ import SwiftSignalKit
 import TGUIKit
 import InputDataUI
 import InputView
+import LoomCore
+import LoomTelegram
+import LoomUI
 import Localization
 import AlertsUI
 import LocalAnimations
-import RegramCore
-import RegramServices
-import RegramUI
+import RezaCore
+import RezaServices
 import ChatHistoryModel
 import MessageUtils
 
@@ -24,7 +27,8 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
     let context = interaction.interactionContext
     let accountId = context.peerId.toInt64()
     let settings = RegramPreferences.shared.settings(accountId: accountId)
-    let protected = message.containsSecretMedia || message.isCopyProtected(cachedData: interaction.presentation.cachedData)
+    let serverCopyProtected = message.containsSecretMedia || message.isCopyProtected(cachedData: interaction.presentation.cachedData)
+    let saveProtected = message.containsSecretMedia || !regramCanSaveMessage(message, accountId: accountId, cachedData: interaction.presentation.cachedData)
     let messageText = regramMessageText(message)
     var result: [ContextMenuItem] = []
     if !messageText.isEmpty, !message.containsSecretMedia {
@@ -38,18 +42,31 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
         let bookmarkId = RGBookmarkMessageId(peerId: message.id.peerId.toInt64(), namespace: message.id.namespace, id: message.id.id)
         let bookmark = RGMessageBookmarks.shared.bookmark(accountId: accountId, messageId: bookmarkId)
         result.append(ContextMenuItem(menuTitle(bookmark == nil ? "menu.bookmark" : "menu.editBookmark"), handler: {
-            guard RegramPreferences.shared.settings(accountId: accountId)["messageBookmarksEnabled"].bool else { return }
-            let id = InputDataIdentifier("regram_bookmark_tags")
-            let rows: [InputDataEntry] = [
-                .sectionId(0, type: .normal),
-                .input(sectionId: 1, index: 0, value: .string(bookmark?.tags.joined(separator: ", ") ?? ""), error: nil, identifier: id, mode: .plain, data: .init(viewType: .singleItem), placeholder: nil, inputPlaceholder: menuTitle("tags"), filter: { $0 }, limit: 1024)
-            ]
-            let controller = InputDataController(dataSignal: .single(InputDataSignalValue(entries: rows)), title: menuTitle("bookmarks"), validateData: { data in
-                guard RegramPreferences.shared.settings(accountId: accountId)["messageBookmarksEnabled"].bool else { return .fail(.none) }
-                RGMessageBookmarks.shared.save(accountId: accountId, messageId: bookmarkId, threadId: message.threadId, tags: (data[id]?.stringValue ?? "").components(separatedBy: ","))
-                return .success(.navigationBack)
-            })
-            context.bindings.rootNavigation().push(controller)
+            guard RegramPreferences.shared.settings(accountId: accountId)["messageBookmarksEnabled"].bool,
+                  let environment = (context as? LoomUIContextProviding)?.loomUI else { return }
+            let libraries = LoomLibraries([LoomTelegramLibraries.rezaChatForms])
+            let initialTags = bookmark?.tags.joined(separator: ", ") ?? ""
+            libraries.implementSource("rezaChatForms.bookmarkTags") { _, _, update in
+                update(.record([
+                    "initialTags": .string(initialTags),
+                    "placeholder": .string(menuTitle("tags"))
+                ]))
+                return {}
+            }
+            libraries.implementAction("rezaChatForms.saveBookmarkTags") { args, _ in
+                guard RegramPreferences.shared.settings(accountId: accountId)["messageBookmarksEnabled"].bool else { return }
+                let raw = args.first?.asString ?? ""
+                RGMessageBookmarks.shared.save(accountId: accountId, messageId: bookmarkId, threadId: message.threadId, tags: raw.components(separatedBy: ","))
+            }
+            if let controller = LoomScreens.make(
+                .bundled(id: "reza.bookmarktags", bundle: .module),
+                environment: environment,
+                account: context,
+                title: menuTitle("bookmarks"),
+                libraries: libraries
+            ) {
+                context.bindings.rootNavigation().push(controller)
+            }
         }, itemImage: MenuAnimation.menu_bookmark.value).regramAction(.bookmark))
     }
     if message.rgEditHistory != nil {
@@ -79,6 +96,16 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
             }
         }, itemImage: MenuAnimation.menu_hide.value))
     }
+    if let forwardedPeerId = regramForwardedPeerIds(message).first(where: { $0 != context.peerId && $0 != message.author?.id }) {
+        filters.addItem(ContextMenuItem(menuTitle("menu.hideOriginalSender"), handler: {
+            RegramPreferences.shared.update(accountId: accountId) { value in
+                var ids = value["blockedPeerIds"].strings
+                let id = String(forwardedPeerId.toInt64())
+                if !ids.contains(id) { ids.append(id) }
+                value["blockedPeerIds"] = .strings(ids)
+            }
+        }, itemImage: MenuAnimation.menu_hide.value))
+    }
     if let filterImportData, let makeController = FeatureNavigationHooks.shared.makeRegramFilterImportController {
         filters.addItem(ContextMenuItem(menuTitle("MessageFilter.ImportFromBackup"), handler: {
             let allowed = context.account.postbox.transaction { transaction -> Bool in
@@ -94,7 +121,7 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
     }
     let original = rgAdOriginalMessage(message)
     let originalText = regramMessageText(original)
-    if !protected, rgCanCorrectAds(original), original.effectivelyIncoming(context.peerId),
+    if !saveProtected, rgCanCorrectAds(original), original.effectivelyIncoming(context.peerId),
        original.id.peerId.namespace == Namespaces.Peer.CloudChannel || original.id.peerId.namespace == Namespaces.Peer.CloudGroup {
         if rgAdMessageWasFiltered(message), !originalText.isEmpty {
             filters.addItem(ContextMenuItem(menuTitle("ReSieve.Original"), handler: {
@@ -122,15 +149,17 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
     result.append(ContextMenuItem(menuTitle("menu.json"), handler: {
         let details: [String: Any] = ["id": message.id.id, "namespace": message.id.namespace,
                                       "peerId": String(message.id.peerId.toInt64()), "timestamp": message.timestamp,
-                                      "text": protected ? "" : messageText, "threadId": message.threadId.map(String.init) ?? "",
+                                      "text": saveProtected ? "" : messageText, "threadId": message.threadId.map(String.init) ?? "",
                                       "authorId": message.author.map { String($0.id.toInt64()) } ?? "",
+                                      "forwardAuthorId": message.forwardInfo?.author.map { String($0.id.toInt64()) } ?? "",
+                                      "forwardSourceId": (message.forwardInfo?.source?.id ?? message.forwardInfo?.sourceMessageId?.peerId).map { String($0.toInt64()) } ?? "",
                                       "mediaTypes": regramMessageInspectableMedia(message).map { String(describing: type(of: $0)) }]
         if let data = try? JSONSerialization.data(withJSONObject: details, options: [.prettyPrinted, .sortedKeys]), let text = String(data: data, encoding: .utf8) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
         }
     }, itemImage: MenuAnimation.menu_copy.value).regramAction(.json))
-    if canForward, !protected, message.id.namespace == Namespaces.Message.Cloud, messages.allSatisfy({ canForwardMessage($0, chatInteraction: interaction) }) {
+    if canForward, !serverCopyProtected, message.id.namespace == Namespaces.Message.Cloud, messages.allSatisfy({ canForwardMessage($0, chatInteraction: interaction) }) {
         let forward = ChatForwardMenuAction(chatInteraction: interaction, sources: messages)
         let object = ChatHistoryUIHooks.shared.makeForwardMessagesObjectObserved(context, messages, false, interaction.getMessages, analyticsContext: forward.analyticsContext)
         if canReply, regramCanRepeatHere(messages, interaction: interaction), let peer = interaction.presentation.peer, object.possibilityPerformTo(peer) {
@@ -153,7 +182,7 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
             }, itemImage: MenuAnimation.menu_bookmark.value).regramAction(.saveToCloud))
         }
     }
-    if canReply, !protected, regramCanRepeatHere(messages, interaction: interaction), regramRepeatCopyMessages(messages, interaction: interaction) != nil {
+    if canReply, !saveProtected, regramCanRepeatHere(messages, interaction: interaction), regramRepeatCopyMessages(messages, interaction: interaction) != nil {
         let action = interaction.captureDeferredSendAction()
         result.append(ContextMenuItem(menuTitle("menu.repeatCopy"), handler: {
             guard action.takeIfCurrent() else { return }
@@ -170,7 +199,9 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
     }
     if settings["showMediaMetadata"].bool, regramMessageInspectableMedia(message).contains(where: { $0 is TelegramMediaImage || $0 is TelegramMediaFile }) {
         result.append(ContextMenuItem(menuTitle("mediaDetails.title"), handler: {
-            context.bindings.rootNavigation().push(RegramMediaDetailsController(context: context, message: message))
+            if let controller = RegramMediaDetailsController(context: context, message: message) {
+                context.bindings.rootNavigation().push(controller)
+            }
         }, itemImage: MenuAnimation.menu_show_info.value))
     }
     if let file = message.media.compactMap({ $0 as? TelegramMediaFile }).first, file.isVoice || file.isInstantVideo {
@@ -178,7 +209,7 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
             if let controller = FeatureNavigationHooks.shared.makeRegramController(context, "transcriptionTasks") { context.bindings.rootNavigation().push(controller) }
         }, itemImage: MenuAnimation.menu_show_info.value))
     }
-    if !protected, message.id.peerId.namespace != Namespaces.Peer.SecretChat, let url = regramMessageWebURL(message) {
+    if !saveProtected, message.id.peerId.namespace != Namespaces.Peer.SecretChat, let url = regramMessageWebURL(message) {
         result.append(ContextMenuItem(menuTitle("webTranslation.action"), handler: {
             if let controller = FeatureNavigationHooks.shared.makeRegramWebTranslationController(context, url) { context.bindings.rootNavigation().push(controller) }
         }, itemImage: MenuAnimation.menu_translate.value))

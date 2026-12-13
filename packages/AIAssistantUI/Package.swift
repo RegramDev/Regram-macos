@@ -12,18 +12,13 @@ let deps: [(String, String)] = [
     ("TelegramUtils", "../TelegramUtils"),
     ("TelegramTheme", "../TelegramTheme"),
     ("InputDataUI", "../InputDataUI"),
-    ("AlertsUI", "../AlertsUI"),
+    ("BasicAlerts", "../BasicAlerts"),
     ("ChatModeTypes", "../ChatModeTypes"),
-    ("LocalAgent", "../LocalAgent"),
+    ("LocalAgent", "../../tools/agent-harness/Packages/LocalAgent"),
     ("LockdownMode", "../LockdownMode"),
-    ("LocalAnimations", "../LocalAnimations"),
-    ("AvatarUI", "../AvatarUI"),
     ("ShortPeerRow", "../ShortPeerRow"),
     ("InlineStickerLayer", "../InlineStickerLayer"),
-    ("DiceCache", "../DiceCache"),
-    ("NeuralActivityUI", "../NeuralActivityUI"),
     ("LoomWidgets", "../LoomWidgets"),
-    ("HTMLBubbles", "../HTMLBubbles"),
 ]
 
 let package = Package(
@@ -52,6 +47,8 @@ let package = Package(
             name: "AIAssistantUITests",
             dependencies: [
                 "AIAssistantUI",
+                .product(name: "LocalAgent", package: "LocalAgent"),
+                .product(name: "SharedCore", package: "SharedCore"),
                 .product(name: "InputDataUI", package: "InputDataUI"),
                 .product(name: "LoomCore", package: "Loom"),
             ],

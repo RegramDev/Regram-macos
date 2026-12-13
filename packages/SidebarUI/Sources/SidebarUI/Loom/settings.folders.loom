@@ -80,10 +80,11 @@ component FolderSkeletonRow(titleWidth, last, index) {
 }
 
 component FolderRow(f, last) {
+    let title = f.all ? l10n("ChatList.Filter.AllChats") : f.title
     ZStack(alignment: .bottom) {
         Row(id: f.id) {
             Image(f.icon).frame(width: f.iconWidth, height: f.iconWidth).margin(trailing: 10)
-            if f.all { RowTitle(text: f.title) } else { Text(spans: f.spans).font(size: 13).color(.text).lineLimit(1).padding(bottom: 1) }
+            if f.all { RowTitle(text: title) } else { Text(spans: f.spans).font(size: 13).color(.text).lineLimit(1).padding(bottom: 1) }
             Spacer()
             if !f.all {
                 if f.tag != "" {
@@ -93,7 +94,7 @@ component FolderRow(f, last) {
                 }
                 RowNext().margin(bottom: 2)
             }
-        }.accessibility(f.title, role: "button", value: f.count > 0 ? "\(f.count)" : "")
+        }.accessibility(title, role: "button", value: f.count > 0 ? "\(f.count)" : "")
         if !last { RowSeparator(inset: f.iconWidth + 10) }
     }
 }
@@ -109,7 +110,7 @@ component Recommended(r, last) {
             Button { Text(l10n("ChatList.Filter.Recommended.Add")).font(size: 13, weight: .medium).color(.accentText).padding(h: 4, v: 4) }
                 .background(.accent).cornerRadius(999).pressOpacity(0.85).onTap { emit("recommended", r.index) }
                 .accessibility(l10n("ChatList.Filter.Recommended.Add") + ", " + r.title, role: "button")
-        }.padding(h: 14, v: 12).fillWidth()
+        }.padding(h: rowInset, v: 12).fillWidth()
         if !last { RowSeparator() }
     }
 }
@@ -131,7 +132,7 @@ SettingsScreen {
     VStack(spacing: 0, alignment: .center) {
         Media("lottie:folder").frame(width: 112, height: 112)
         Text(l10n("ChatList.Filter.Header")).font(.body).color(.listGray).textAlign(.center).padding(top: 10).fillWidth()
-    }.pixelCenter("round").padding(h: 20).fillWidth()
+    }.pixelCenter("round").padding(h: pageInset).fillWidth()
     SectionGap()
     Header(text: l10n("ChatList.Filter.List.Header"))
     Card {

@@ -1,6 +1,7 @@
 import Cocoa
 import FoundationUtils
 import InAppSettings
+import FeatureNavigation
 import InputDataUI
 import InputView
 import Localization
@@ -86,24 +87,6 @@ public struct ClosureInviteLinkState: Equatable {
 public enum InviteLinkClosureMode: Equatable {
     case new
     case edit(_ExportedInvitation)
-
-    var title: String {
-        switch self {
-        case .new:
-            return L.editInvitation.newTitle
-        case .edit:
-            return L.editInvitation.editTitle
-        }
-    }
-
-    var done: String {
-        switch self {
-        case .new:
-            return L.editInvitation.okCreate
-        case .edit:
-            return L.editInvitation.okSave
-        }
-    }
 }
 
 enum ClosureInviteLinkLoomLibrary {

@@ -15,7 +15,7 @@ bridge = ('func rgShouldRetainRevokedMessage' + bridge).replace('RegramPreferenc
 replay = (ROOT / 'submodules/telegram-ios/submodules/TelegramCore/Sources/State/AccountStateManagementUtils.swift').read_text()
 assert 'transaction: transaction, id: $0)' in replay
 assert 'transaction: transaction, id: id) else { return true }' in replay
-ui = (ROOT / 'packages/RegramUI/Sources/RegramUI/RegramPrivacyToolsController.swift').read_text()
+ui = (ROOT / 'packages/RezaUI/Sources/RezaUI/RegramPrivacyToolsController.swift').read_text()
 assert '("antiRevokeSkipBots", "AntiFeatures.SkipBots")' in ui
 groups = ui.split('    let groups:', 1)[1].split('    let signal =', 1)[0]
 groups = '    let groups:' + groups
@@ -25,9 +25,9 @@ rows = ('        var rows:' + rows).replace('RegramPreferences.shared', 'fixture
 (TESTS / 'RevokedBotsTests.swift').write_text((HERE / 'RevokedBotsTests.swift').read_text().replace('__RETENTION_BRIDGE__', bridge))
 (PACKAGE / 'Package.swift').write_text('''// swift-tools-version:5.9
 import PackageDescription
-let package = Package(name: "RevokedBotsChecks", platforms: [.macOS(.v12)], dependencies: [.package(path: "''' + str(ROOT / 'packages/RegramCore') + '''")], targets: [.testTarget(name: "RevokedBotsTests", dependencies: [.product(name: "RegramCore", package: "RegramCore")], path: "Tests")])
+let package = Package(name: "RevokedBotsChecks", platforms: [.macOS(.v12)], dependencies: [.package(path: "''' + str(ROOT / 'packages/RezaCore') + '''")], targets: [.testTarget(name: "RevokedBotsTests", dependencies: [.product(name: "RezaCore", package: "RezaCore")], path: "Tests")])
 ''')
-paths = [bridge_path, ROOT / 'packages/RegramCore/Sources/RegramCore/RegramPreferences.swift', ROOT / 'packages/RegramCore/Sources/RegramCore/RegramSettingsBackup.swift', ROOT / 'packages/RegramCore/Sources/RegramCore/RegramSettingsCatalog.swift', ROOT / 'packages/RegramUI/Sources/RegramUI/RegramPrivacyToolsController.swift']
+paths = [bridge_path, ROOT / 'packages/RezaCore/Sources/RezaCore/RegramPreferences.swift', ROOT / 'packages/RezaCore/Sources/RezaCore/RegramSettingsBackup.swift', ROOT / 'packages/RezaCore/Sources/RezaCore/RegramSettingsCatalog.swift', ROOT / 'packages/RezaUI/Sources/RezaUI/RegramPrivacyToolsController.swift']
 (OUTPUT / 'manifest.json').write_text(json.dumps({str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}, indent=2) + '\n')
 log_path = OUTPUT / 'tests.log'
 with log_path.open('w') as log:

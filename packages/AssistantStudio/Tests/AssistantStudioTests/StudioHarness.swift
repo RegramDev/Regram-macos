@@ -1,3 +1,4 @@
+import AssistantStudioLab
 import AppKit
 import Foundation
 import LoomCore
@@ -145,7 +146,7 @@ struct Catalog {
     let groups: [[String: Any]]
 
     static let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .appendingPathComponent("../../../LocalAgent/Sources/LocalAgent/Resources/telegram-tools.json").standardizedFileURL
+        .appendingPathComponent("../../../../tools/agent-harness/Packages/LocalAgent/Sources/LocalAgent/Resources/telegram-tools.json").standardizedFileURL
 
     static func load() throws -> Catalog {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
@@ -271,6 +272,7 @@ class StudioTestCase: XCTestCase {
     var agent: Agent!
 
     override func setUpWithError() throws {
+        StudioLabEnvironment.installFixtureMetadata()
         LoomCompilation.useInProcessCompiler()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("assistant-studio-tests-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

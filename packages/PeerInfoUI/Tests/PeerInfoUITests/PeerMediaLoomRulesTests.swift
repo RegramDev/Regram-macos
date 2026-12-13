@@ -118,13 +118,9 @@ final class PeerMediaLoomRulesTests: XCTestCase {
         XCTAssertEqual(fallbackCalls, 1)
     }
 
-    func testMyStoriesInitialDataShowsOnlyStoriesWithoutWaitingForStories() {
+    func testMyStoriesUsesTheStoryControllerAndTitle() {
         XCTAssertEqual(PeerMediaMyStories.mode, .stories)
-        XCTAssertEqual(PeerMediaMyStories.initialData, [
-            "ids": .list([.int(-6)]), "loaded": .bool(true), "initial": .int(-6), "myStoriesOnly": .bool(true),
-        ])
         XCTAssertEqual(peerMediaSearchKind(PeerMediaMyStories.mode), .none)
-        XCTAssertFalse(peerMediaShowsSelectionPanel(PeerMediaMyStories.mode))
         XCTAssertEqual(PeerMediaMyStories.title, L.storyMedia.titleMyStories)
     }
 
@@ -135,7 +131,6 @@ final class PeerMediaLoomRulesTests: XCTestCase {
         defer { disposable.dispose() }
         list.send(totalCount: 0)
         XCTAssertEqual(subtitles, [nil])
-        XCTAssertEqual(PeerMediaMyStories.initialData["ids"], .list([.int(-6)]))
         list.send(totalCount: 5)
         list.send(totalCount: 5)
         list.send(totalCount: 1)
@@ -220,10 +215,8 @@ final class PeerMediaLoomRulesTests: XCTestCase {
         XCTAssertEqual(edit.title, L.chat.contextEdit1)
         edit.handler?()
         XCTAssertTrue(stories.selecting)
-        XCTAssertEqual(PeerMediaMyStories.selectionData(selecting: stories.selecting), ["selecting": .bool(true)])
         PeerMediaMyStories.toggleSelection(in: controllers)
         XCTAssertFalse(stories.selecting)
-        XCTAssertEqual(PeerMediaMyStories.selectionData(selecting: stories.selecting), ["selecting": .bool(false)])
         let addFolder = try XCTUnwrap(stories.profileItems.last)
         addFolder.handler?()
         XCTAssertEqual(stories.folderRequests, 1)
@@ -255,15 +248,6 @@ final class PeerMediaLoomRulesTests: XCTestCase {
             XCTAssertEqual(peerMediaSearchKind(mode), .none, "\(mode)")
         }
         XCTAssertEqual(peerMediaSearchKind(nil), .none)
-    }
-
-    func testSelectionPanelTabs() {
-        XCTAssertFalse(peerMediaShowsSelectionPanel(.members))
-        XCTAssertFalse(peerMediaShowsSelectionPanel(.stories))
-        XCTAssertFalse(peerMediaShowsSelectionPanel(.archiveStories))
-        XCTAssertTrue(peerMediaShowsSelectionPanel(.photoOrVideo))
-        XCTAssertTrue(peerMediaShowsSelectionPanel(.file))
-        XCTAssertTrue(peerMediaShowsSelectionPanel(nil))
     }
 
     func testProfilePageFrameExtendsAboveTheBlockAndReservesSelectionSpace() {
@@ -366,23 +350,13 @@ final class PeerMediaLoomRulesTests: XCTestCase {
         XCTAssertNil(peerMediaMainTab(index: 9, tabs: tabs, isOwnPeer: true, canEditGroupInfo: false))
     }
 
-    func testInitialTabWithinThreeSeconds() {
+    func testPendingInitialTabWaitsForLoadingThenResolvesOrExpires() {
         let pending = PeerMediaPendingTab(mode: .file, until: 10)
-        let unset = peerMediaInitialTab(nil, now: 0, loaded: true, modes: [.file])
-        XCTAssertNil(unset.initial)
-        XCTAssertNil(unset.pending)
-        let waiting = peerMediaInitialTab(pending, now: 1, loaded: false, modes: [])
-        XCTAssertEqual(waiting.initial, .file)
-        XCTAssertEqual(waiting.pending, pending)
-        let missing = peerMediaInitialTab(pending, now: 2, loaded: true, modes: [.photoOrVideo])
-        XCTAssertNil(missing.initial)
-        XCTAssertEqual(missing.pending, pending)
-        let found = peerMediaInitialTab(pending, now: 3, loaded: true, modes: [.photoOrVideo, .file])
-        XCTAssertEqual(found.initial, .file)
-        XCTAssertNil(found.pending)
-        let late = peerMediaInitialTab(pending, now: 11, loaded: true, modes: [.photoOrVideo, .file])
-        XCTAssertNil(late.initial)
-        XCTAssertNil(late.pending)
+        XCTAssertNil(peerMediaPendingInitialTab(nil, now: 0, loaded: true, modes: [.file]))
+        XCTAssertEqual(peerMediaPendingInitialTab(pending, now: 11, loaded: false, modes: []), pending)
+        XCTAssertEqual(peerMediaPendingInitialTab(pending, now: 2, loaded: true, modes: [.photoOrVideo]), pending)
+        XCTAssertNil(peerMediaPendingInitialTab(pending, now: 3, loaded: true, modes: [.photoOrVideo, .file]))
+        XCTAssertNil(peerMediaPendingInitialTab(pending, now: 11, loaded: true, modes: [.photoOrVideo]))
     }
 
     func testCounterSubtitle() {

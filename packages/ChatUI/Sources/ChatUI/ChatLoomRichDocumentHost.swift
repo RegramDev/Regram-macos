@@ -1,7 +1,7 @@
 import Cocoa
 import CoreText
 import InAppSettings
-import InstantPageUI
+import InstantPageRendering
 import LoomCore
 import LoomUI
 import MessageUtils
@@ -15,7 +15,7 @@ import TelegramTheme
 import ChatHistoryModel
 import HostedRows
 import TGUIKit
-import RegramCore
+import RezaCore
 
 protocol ChatLoomRichDocumentHost: HostedRowItem {
     var context: any AccountContextProtocol { get }

@@ -734,6 +734,7 @@
 "RG.BottomBarLayout.Item.calls" = "通话";
 "RG.BottomBarLayout.Item.chats" = "聊天";
 "RG.BottomBarLayout.Item.contacts" = "联系人";
+"RG.BottomBarLayout.Item.news" = "新闻";
 "RG.BottomBarLayout.Item.search" = "搜索";
 "RG.BottomBarLayout.Item.settings" = "设置";
 "RG.BottomBarLayout.Options" = "布局";
@@ -1017,6 +1018,7 @@
 "Settings.ShowDC" = "显示数据中心";
 "Settings.ShowForwardedMessageDate" = "显示转发消息的原始时间";
 "Settings.ShowMessageId" = "显示消息 ID";
+"Settings.ShowNewsTab" = "显示新闻标签";
 "Settings.ShowProfileID" = "显示用户 UID";
 "Settings.ShowRegDate" = "显示注册日期";
 "Settings.ShowRegDate.Notice" = "这是大概的注册日期";

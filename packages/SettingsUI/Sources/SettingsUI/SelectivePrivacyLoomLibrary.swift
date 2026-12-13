@@ -9,7 +9,6 @@ import TelegramContext
 import TelegramUtils
 import InputDataUI
 import LocalAnimations
-import FilePanels
 import TelegramMediaUtils
 import AppAnalytics
 import ShortPeerRow
@@ -151,71 +150,6 @@ enum SelectivePrivacyLoomLibrary {
         }
     }
 
-    private static func texts(_ kind: SelectivePrivacySettingsKind, premium: Bool) -> Value {
-        let header: String
-        let info: String
-        let disable: String
-        let enable: String
-        switch kind {
-        case .presence:
-            header = L.privacySettingsController.lastSeenHeader
-            info = L.privacySettingsController.lastSeenDescription
-            disable = L.privacySettingsController.neverShareWith
-            enable = L.privacySettingsController.alwaysShareWith
-        case .groupInvitations:
-            header = L.privacySettingsController.groupHeader
-            info = L.privacySettingsController.groupDescription
-            disable = L.privacySettingsController.neverAllow
-            enable = L.privacySettingsController.alwaysAllow
-        case .voiceCalls:
-            header = L.privacySettingsController.phoneCallHeader
-            info = L.privacySettingsController.phoneCallDescription
-            disable = L.privacySettingsController.neverAllow
-            enable = L.privacySettingsController.alwaysAllow
-        case .voiceMessages:
-            header = L.privacySettingsController.voiceMessagesHeader
-            info = premium ? L.privacySettingsController.voiceMessagesDescription : L.privacySettingsController.voiceMessagesDescriptionNonPremium
-            disable = L.privacySettingsController.neverAllow
-            enable = L.privacySettingsController.alwaysAllow
-        case .profilePhoto:
-            header = L.privacySettingsController.profilePhotoWhoCanSeeMyPhoto
-            info = L.privacySettingsController.profilePhotoCustomHelp
-            disable = L.privacySettingsController.neverShareWith
-            enable = L.privacySettingsController.alwaysShareWith
-        case .bio:
-            header = L.privacySettingsController.bioWhoCanSee
-            info = L.privacySettingsController.bioCustomHelp
-            disable = L.privacySettingsController.neverShareWith
-            enable = L.privacySettingsController.alwaysShareWith
-        case .birthday:
-            header = L.privacySettingsController.birthdayWhoCanSee
-            info = L.privacySettingsController.birthdayCustomHelp
-            disable = L.privacySettingsController.neverShareWith
-            enable = L.privacySettingsController.alwaysShareWith
-        case .savedMusic:
-            header = L.privacySettingsController.savedMusicWhoCanSee
-            info = L.privacySettingsController.savedMusicCustomHelp
-            disable = L.privacySettingsController.savedMusicNeverShareWithTitle
-            enable = L.privacySettingsController.savedMusicAlwaysShareWithTitle
-        case .forwards:
-            header = L.privacySettingsController.forwardsWhoCanForward
-            info = L.privacySettingsController.forwardsCustomHelp
-            disable = L.privacySettingsController.neverAllow
-            enable = L.privacySettingsController.alwaysAllow
-        case .phoneNumber:
-            header = L.privacySettingsController.phoneNumberWhoCanSeePhoneNumber
-            info = L.privacySettingsController.phoneNumberCustomHelp
-            disable = L.privacySettingsController.neverShareWith
-            enable = L.privacySettingsController.alwaysShareWith
-        case .gifts:
-            header = L.privacySettingsController.giftsWhoCanSee
-            info = L.privacySettingsController.giftsCustomHelp
-            disable = L.privacySettingsController.neverAllow
-            enable = L.privacySettingsController.alwaysAllow
-        }
-        return .record(["header": .string(header), "info": .string(info), "disable": .string(disable), "enable": .string(enable)])
-    }
-
     private static func exceptionsTitle(_ kind: SelectivePrivacySettingsKind, enable: Bool) -> String {
         switch kind {
         case .presence, .profilePhoto, .bio, .birthday, .savedMusic, .gifts:
@@ -224,21 +158,6 @@ enum SelectivePrivacyLoomLibrary {
             return enable ? L.privacySettingsController.alwaysAllow : L.privacySettingsController.neverAllow
         case .phoneNumber:
             return enable ? L.privacySettingsController.alwaysShareWith : L.privacySettingsController.neverShareWith
-        }
-    }
-
-    static func userCount(_ count: Int, enableForPremium: Bool = false, enableForBots: Bool = false) -> String {
-        if count == 0 {
-            if enableForBots {
-                return L.privacySettings.giftsEnableForBots
-            }
-            if enableForPremium {
-                return L.privacySettings.premiumUsers
-            } else {
-                return L.privacySettingsController.addUsers
-            }
-        } else {
-            return L.privacySettingsController.userCount(count) + (enableForPremium ? ", \(L.privacySettings.premiumUsers)" : "")
         }
     }
 
@@ -379,16 +298,14 @@ enum SelectivePrivacyLoomLibrary {
         let initialCallMode = callSettings.map(Mode.init)
         let initialSettings = store.settings(initialMode)
         let initialCallSettings = store.callSettings(initialCallMode)
-        let initialGifts = globalSettings?.disallowedGifts ?? []
         let initialPhoneDiscovery = phoneDiscoveryEnabled
-        let initialHideReadTime = kind == .presence ? globalSettings?.hideReadTime : nil
         let initial: Value = .record([
             "setting": .string(initialMode.rawValue),
             "p2p": initialCallMode.map { .string($0.rawValue) } ?? .null,
             "discovery": phoneDiscoveryEnabled.map { .bool($0) } ?? .null,
-            "hideReadTime": initialHideReadTime.map { .bool($0) } ?? .null,
-            "gifts": gifts(initialGifts),
-            "showGiftButton": .bool(globalSettings?.displayGiftButton ?? false),
+            "hideReadTime": globalSettings.map { .bool($0.hideReadTime) } ?? .null,
+            "gifts": globalSettings.map { gifts($0.disallowedGifts) } ?? .null,
+            "showGiftButton": globalSettings.map { .bool($0.displayGiftButton) } ?? .null,
         ])
 
         func publish() {
@@ -401,14 +318,15 @@ enum SelectivePrivacyLoomLibrary {
             store.push?(.record([
                 "kind": .string(kindName(kind)),
                 "premium": .bool(premium),
-                "texts": texts(kind, premium: premium),
                 "counts": .record([
-                    "disable": .string(userCount(countForSelectivePeers(store.disableFor))),
-                    "enable": .string(userCount(countForSelectivePeers(store.enableFor), enableForPremium: store.enableForPremium, enableForBots: store.enableForBots)),
-                    "p2pDisable": .string(userCount(countForSelectivePeers(store.callDisableFor))),
-                    "p2pEnable": .string(userCount(countForSelectivePeers(store.callEnableFor))),
+                    "disable": .int(countForSelectivePeers(store.disableFor)),
+                    "enable": .int(countForSelectivePeers(store.enableFor)),
+                    "p2pDisable": .int(countForSelectivePeers(store.callDisableFor)),
+                    "p2pEnable": .int(countForSelectivePeers(store.callEnableFor)),
                 ]),
-                "disableEmpty": .bool(store.disableFor.isEmpty),
+                "enableForPremium": .bool(store.enableForPremium),
+                "enableForBots": .bool(store.enableForBots),
+                "disablePeerCount": .int(store.disableFor.count),
                 "hasBirthday": .bool(store.hasBirthday),
                 "hasFallbackPhoto": .bool(store.fallbackPhoto != nil),
                 "fallbackAvatar": fallbackAvatar,
@@ -577,7 +495,7 @@ enum SelectivePrivacyLoomLibrary {
         libraries.implementAction("selectivePrivacy.photo") { args, _ in
             switch args.first?.text {
             case "file":
-                filePanel(with: photoExts + videoExts, allowMultiple: false, canChooseDirectories: false, for: context.window, completion: { paths in
+                SettingsHooks.shared.openMediaFilePanel(context.window) { paths in
                     guard let path = paths?.first else { return }
                     isolatedImage(contentsOf: URL(fileURLWithPath: path)) { image in
                         if let image {
@@ -588,7 +506,7 @@ enum SelectivePrivacyLoomLibrary {
                             }))
                         }
                     }
-                })
+                }
             case "customize":
                 AppActions.perform(.settingsShowAvatarConstructor, context, (context.window, { selection in
                     selection.apply(editPhoto, uploadVideo)
@@ -602,9 +520,9 @@ enum SelectivePrivacyLoomLibrary {
             _ = showModalProgress(signal: signal, for: context.window).start()
         }
         libraries.implementAction("selectivePrivacy.birthday") { _, _ in
-            guard let controller = AppActions.perform(.settingsMakeBirthdayCalendarController, context, { date in
+            guard let controller = AppActions.perform(.settingsMakeBirthdayCalendarController, context, (Date(), { date in
                 AppActions.perform(.settingsUpdateBirthday, context, date)
-            }) ?? nil else { return }
+            })) ?? nil else { return }
             showModal(with: controller, for: context.window)
         }
         libraries.implementAction("selectivePrivacy.save") { args, _ in
@@ -626,7 +544,7 @@ enum SelectivePrivacyLoomLibrary {
             let phoneDiscoveryChanged = phoneDiscoveryEnabled != initialPhoneDiscovery
             let globalSettingsChanged = updatedGlobalSettings != globalSettings
 
-            if settingsChanged || phoneDiscoveryChanged || globalSettingsChanged {
+            if settingsChanged || callSettingsChanged || phoneDiscoveryChanged || globalSettingsChanged {
                 var updatePhoneDiscoverySignal: Signal<Void, NoError> = .complete()
                 if let phoneDiscoveryEnabled, phoneDiscoveryChanged {
                     updatePhoneDiscoverySignal = context.engine.privacy.updatePhoneNumberDiscovery(value: phoneDiscoveryEnabled)
@@ -635,14 +553,15 @@ enum SelectivePrivacyLoomLibrary {
                 if settingsChanged {
                     basic = context.engine.privacy.updateSelectiveAccountPrivacySettings(type: updateType(kind), settings: settings)
                 }
+                var callP2P: Signal<Void, NoError> = .complete()
+                if let callSettings, callSettingsChanged {
+                    callP2P = context.engine.privacy.updateSelectiveAccountPrivacySettings(type: .voiceCallsP2P, settings: callSettings)
+                }
                 var global: Signal<Never, NoError> = .complete()
                 if let updatedGlobalSettings, globalSettingsChanged {
                     global = context.engine.privacy.updateGlobalPrivacySettings(settings: updatedGlobalSettings)
                 }
-                _ = combineLatest(queue: .mainQueue(), updatePhoneDiscoverySignal, basic, global).start()
-            }
-
-            if settingsChanged || callSettingsChanged || phoneDiscoveryChanged || globalSettingsChanged {
+                _ = combineLatest(queue: .mainQueue(), updatePhoneDiscoverySignal, basic, callP2P, global).start()
                 updated(settings, callSettingsChanged ? callSettings : nil, phoneDiscoveryEnabled, globalSettingsChanged ? updatedGlobalSettings : nil)
                 if settingsChanged, let change = analyticsSettingChange(kind: kind, mode: mode) {
                     Analytics.shared.send(AnalyticsEvents.settingsChange(change))

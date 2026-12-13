@@ -310,13 +310,15 @@ struct ChatLoomDrawnChrome {
     }
 
     @discardableResult
-    mutating func add(_ suffix: String, _ layout: ChatDrawnSelectableText, at origin: CGPoint, drawingSize: CGSize? = nil, smooth: Bool = false, morph: Bool = false) -> CGRect? {
+    mutating func add(_ suffix: String, _ layout: ChatDrawnSelectableText, at origin: CGPoint, drawingSize: CGSize? = nil,
+                      smooth: Bool = false, morph: Bool = false, updatesImmediately: Bool = false) -> CGRect? {
         guard let used = ChatLoomTextBubble.textFamilies(layout) else { return nil }
         let size = drawingSize ?? layout.layoutSize
         let rect = CGRect(origin: origin, size: size)
         guard Self.valid(rect) else { return nil }
         families.formUnion(used)
-        extras.parts.append(ChatLoomTextBubble.Part(suffix: suffix, text: ChatLoomTextBubble.Text(layout, drawingSize: size, origin: origin, smooth: smooth), morph: morph))
+        extras.parts.append(.init(suffix: suffix, text: .init(layout, drawingSize: size, origin: origin, smooth: smooth),
+                                  morph: morph, updatesImmediately: updatesImmediately))
         return rect
     }
 
@@ -547,6 +549,7 @@ enum ChatLoomDrawnGeneratedImages {
     private static var order: [String] = []
     private static var names: [ObjectIdentifier: String] = [:]
     private static var next = 0
+    private static let lock = NSLock()
 
     static func handles(_ name: String) -> Bool {
         name.hasPrefix(prefix)
@@ -554,6 +557,8 @@ enum ChatLoomDrawnGeneratedImages {
 
     static func name(_ image: CGImage) -> String {
         let id = ObjectIdentifier(image)
+        lock.lock()
+        defer { lock.unlock() }
         if let name = names[id], let stored = images[name], stored === image { return name }
         next += 1
         let name = prefix + String(next)
@@ -568,7 +573,9 @@ enum ChatLoomDrawnGeneratedImages {
     }
 
     static func image(_ name: String) -> CGImage? {
-        images[name]
+        lock.lock()
+        defer { lock.unlock() }
+        return images[name]
     }
 
     static func element(_ id: String, _ image: CGImage, _ frame: CGRect, mode: String = "stretch") -> ChatLoomDrawnElement {

@@ -1,4 +1,5 @@
 import Cocoa
+import ChatActivityGeometry
 import TGUIKit
 import Postbox
 import TelegramCore
@@ -350,10 +351,10 @@ final class ChatHeaderTitlePartsImages {
         if let resource = file.resource as? LocalBundleResource {
             guard let image = NSImage(named: resource.name)?.precomposed(resource.color, scale: System.backingScale) else { return nil }
             let fitted = resource.resize ? image.backingSize.aspectFitted(size) : image.backingSize
-            update(generateImage(size, scale: System.backingScale, rotatedContext: { size, context in
+            update(generateImage(size, contextGenerator: { size, context in
                 context.clear(CGRect(origin: .zero, size: size))
                 context.draw(image, in: CGRect(origin: CGPoint(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2), size: fitted))
-            }), false)
+            }, scale: System.backingScale), false)
             return nil
         }
         guard let resource = file.resource as? ForumTopicIconResource, let make = TelegramUtilsHooks.shared.topicImage else { return nil }
@@ -662,13 +663,6 @@ extension ChatHeaderTitleLoomView {
         fields["holeH"] = .double(Double(hole.height))
         fields["holeY"] = .double(Double(hole.y))
         return .record(LoomRecord(fields))
-    }
-
-    func loadingParts(_ value: Value) -> Value {
-        guard storyLoading, case var .record(fields) = value, case var .record(ring)? = fields["ring"], ring["on"] == .bool(true) else { return value }
-        ring["loading"] = .bool(true)
-        fields["ring"] = .record(ring)
-        return .record(fields)
     }
 
     static func avatarElementId(documentKey: String) -> String {

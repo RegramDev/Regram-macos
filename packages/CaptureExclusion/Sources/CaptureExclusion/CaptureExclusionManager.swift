@@ -171,6 +171,10 @@ public final class CaptureExclusionManager {
             DispatchQueue.main.async {
                 setWindowCaptureExclusion(window, combined, true)
             }
+        } else {
+            DispatchQueue.main.async {
+                setWindowCaptureExclusion(window, .zero, false)
+            }
         }
     }
 

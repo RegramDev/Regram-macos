@@ -8,8 +8,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
-parser.add_argument("--source", type=Path, default=ROOT / "packages/RegramServices/Sources/RegramServices/RGLLMTranslate.swift")
-parser.add_argument("--products", type=Path, default=ROOT / "packages/RegramCore/.build/release")
+parser.add_argument("--source", type=Path, default=ROOT / "packages/RezaServices/Sources/RezaServices/RGLLMTranslate.swift")
+parser.add_argument("--products", type=Path, default=ROOT / "packages/RezaCore/.build/release")
 parser.add_argument("--output", type=Path, default=Path("/tmp/regram-limiter-endurance"))
 parser.add_argument("--cycles", type=int, default=20)
 args = parser.parse_args()

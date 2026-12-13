@@ -5,15 +5,13 @@ import TelegramCore
 import TelegramContext
 import TelegramUtils
 import TelegramTheme
-import TelegramMedia
-import TelegramMediaUtils
+import GIFPlayer
+import TelegramMediaImages
+import LockdownChatAuth
 import FoundationUtils
 import Localization
 import TGUIKit
 import InputDataUI
-import AudioPlayerCore
-import InAppSettings
-import HiddenChats
 import ChatModeTypes
 import InlineMediaGrid
 import LoomCore
@@ -130,10 +128,6 @@ enum StorageUsageMediaListLoomLibrary {
         }
         libraries.implementAction("storageMedia.startAudio") { args, _ in
             guard tag == .music || tag == .voice, let message = message(args), let file = message.anyMedia as? TelegramMediaFile else { return }
-            if let player = DataUsageHooks.shared.getAudioPlayer(context), player.currentSong?.entry.isEqual(to: message) == true {
-                _ = player.playOrPause()
-                return
-            }
             let track: (String, String)
             if file.isVoice {
                 track = (L.storageUsage.mediaVoice, message.author?.displayTitle ?? "")
@@ -142,10 +136,7 @@ enum StorageUsageMediaListLoomLibrary {
             } else {
                 track = file.musicText
             }
-            let wrapper = APSingleWrapper(resource: file.resource, name: track.0, performer: track.1, duration: file.duration, id: ChatHistoryEntryId.message(message))
-            let player = APSingleResourceController(context: context, wrapper: wrapper, streamable: true, volume: FastSettings.volumeRate)
-            DataUsageHooks.shared.showInlineAudioPlayer(player, context)
-            player.start()
+            DataUsageHooks.shared.playOrToggleAudio(context, message, file, track.0, track.1)
         }
         libraries.implementAction("storageMedia.showInChat") { args, _ in
             guard let message = message(args), let peer = message.peers[message.id.peerId] else { return }
@@ -211,34 +202,30 @@ enum StorageUsageMediaListLoomLibrary {
             let instantVideo = file?.isInstantVideo == true
             let audio = tag != .media && (instantVideo || file?.isMusic == true || file?.isVoice == true)
             let layout = tag == .media ? MediaCellLayoutItem(message: message, frame: .zero, viewType: MediaCell.self, corners: ImageCorners(), context: context) : nil
-            let title: String
+            let kind: String
+            var name: String?
             if tag == .media {
-                if file?.isAnimated == true {
-                    title = L.chat.listGIF
-                } else {
-                    title = file?.isVideo == true ? L.voiceOver.commonVideo : L.voiceOver.commonPhoto
-                }
+                kind = file?.isAnimated == true ? "gif" : file?.isVideo == true ? "video" : "photo"
             } else if message.anyMedia is TelegramMediaImage {
-                title = L.storageUsage.mediaPhoto
-            } else if let file {
-                if file.isMusic {
-                    title = file.musicText.0
-                } else if file.isVoice {
-                    title = L.storageUsage.mediaVoice
-                } else if instantVideo {
-                    title = L.storageUsage.mediaVideoMessage
-                } else if file.isVideo {
-                    title = L.storageUsage.mediaVideo
-                } else {
-                    title = file.fileName ?? L.storageUsage.mediaFile
-                }
+                kind = "photo"
+            } else if let file, file.isMusic {
+                kind = "music"
+                name = file.musicText.0
+            } else if file?.isVoice == true {
+                kind = "voice"
+            } else if instantVideo {
+                kind = "videoMessage"
+            } else if file?.isVideo == true {
+                kind = "video"
             } else {
-                title = L.storageUsage.mediaFile
+                kind = "file"
+                name = file?.fileName
             }
             let key = LoomMediaImages.key(message.id)
             let fields: [String: Value] = [
                 "id": .string(key),
-                "title": .string(title),
+                "kind": .string(kind),
+                "name": name.map(Value.string) ?? .null,
                 "date": .string(date.string(from: Date(timeIntervalSince1970: TimeInterval(message.timestamp)))),
                 "size": .string(String.prettySized(with: size, round: true)),
                 "art": .string(audio ? "" : LoomMediaImages.name(key)),
@@ -255,7 +242,13 @@ enum StorageUsageMediaListLoomLibrary {
     private static func thumbnail(_ item: Item, context: any AccountContextProtocol) -> LoomMediaImages.Item? {
         let account = context.account
         guard let layout = item.layout else {
-            return .messageThumbnail(account: account, message: item.message, fileName: item.record["title"]?.text, autoFetchFullSize: false)
+            let fileName: String
+            switch item.record["kind"]?.asString {
+            case "photo": fileName = L.storageUsage.mediaPhoto
+            case "video": fileName = L.storageUsage.mediaVideo
+            default: fileName = item.record["name"]?.asString ?? L.storageUsage.mediaFile
+            }
+            return .messageThumbnail(account: account, message: item.message, fileName: fileName, autoFetchFullSize: false)
         }
         if let reference = layout.imageMedia, let dimensions = largestImageRepresentation(reference.media.representations)?.dimensions.size {
             return .init(media: reference.media, dimensions: dimensions, signal: { scale in

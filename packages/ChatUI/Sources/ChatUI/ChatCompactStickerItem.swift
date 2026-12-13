@@ -12,7 +12,7 @@ import TelegramMediaUtils
 import TelegramTheme
 import TelegramUtils
 import TGUIKit
-import RegramCore
+import RezaCore
 
 final class ChatCompactStickerItem: ChatCompactStickerLocationRow, ChatReactionsRow {
     let kind: ChatLoomDrawnSticker.Kind
@@ -22,6 +22,8 @@ final class ChatCompactStickerItem: ChatCompactStickerLocationRow, ChatReactions
     override var compactReply: ChatCompactReply? { reply }
     let bubbleForward: TextViewLayout?
     private let bubbleForwardSource: ChatCompactForward.Source?
+    private var bubbleForwardAvailable = false
+    var bubbleForwardHasLink: Bool { bubbleForwardSource?.hasLink == true }
     private let listForwardSource: ChatCompactForward.Source?
     private(set) var listForward: ChatCompactForward.Header?
     override var forwardInset: CGFloat { listForwardSource != nil ? 10 : 0 }
@@ -39,9 +41,7 @@ final class ChatCompactStickerItem: ChatCompactStickerLocationRow, ChatReactions
         guard let message = entry.message, message.media.count <= 1 else { return nil }
         let kind: ChatLoomDrawnSticker.Kind
         if let media = message.media.first {
-            if let file = media as? TelegramMediaFile, file.isChatStaticSticker || file.isAnimatedSticker || file.isVideoSticker,
-               !ChatCompactChrome.isSecretFileSticker(message, file: file),
-               ChatLayoutUtils.contentNode(for: file) == StickerMediaContentView.self {
+            if let file = media as? TelegramMediaFile, ChatCompactChrome.showsSticker(file, in: message) {
                 kind = .sticker
             } else if media is TelegramMediaDice, message.text.isEmpty {
                 kind = .dice
@@ -106,7 +106,7 @@ final class ChatCompactStickerItem: ChatCompactStickerLocationRow, ChatReactions
     }
 
     var bubbleForwardFrame: CGRect? {
-        guard let bubbleForward else { return nil }
+        guard bubbleForwardAvailable, let bubbleForward, bubbleForward.layoutSize.width > 0, bubbleForward.layoutSize.height > 0 else { return nil }
         let padding = ChatLoomDrawnSticker.accessoryPadding
         let size = CGSize(width: bubbleForward.layoutSize.width + padding, height: bubbleForward.layoutSize.height + padding)
         let content = geometry.content
@@ -114,7 +114,7 @@ final class ChatCompactStickerItem: ChatCompactStickerLocationRow, ChatReactions
     }
 
     private var sideForwardReplyInset: CGFloat {
-        guard isBubbled, let bubbleForward else { return 0 }
+        guard isBubbled, bubbleForwardAvailable, let bubbleForward, bubbleForward.layoutSize.height > 0 else { return 0 }
         return bubbleForward.layoutSize.height + ChatHistoryMetrics.defaultContentInnerInset
     }
 
@@ -169,7 +169,8 @@ final class ChatCompactStickerItem: ChatCompactStickerLocationRow, ChatReactions
             measureAuthor(isBubbled ? size.width : available)
             if let bubbleForward {
                 let forwardWidth = min(width - size.width - 85 - (entry.additionalData.monoforumState == .vertical ? 80 : 0), 250)
-                if bubbleForward.constrainedWidth != forwardWidth || bubbleForward.layoutSize == .zero {
+                bubbleForwardAvailable = forwardWidth > 0
+                if bubbleForwardAvailable, bubbleForward.constrainedWidth != forwardWidth || bubbleForward.layoutSize == .zero {
                     bubbleForward.measure(width: forwardWidth)
                 }
             }
@@ -205,6 +206,7 @@ final class ChatCompactStickerItem: ChatCompactStickerLocationRow, ChatReactions
                                                    media: media, automaticDownload: entry.additionalData.automaticDownload.settings.isDownloable(parent),
                                                    autoplayMedia: entry.autoplayMedia, isRevealed: entry.isRevealed)
         parameters.feedInteraction = chatInteraction
+        parameters.isProtected = !regramCanSaveMessage(parent, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
         parameters.chatLocationInput = chatInteraction.chatLocationInput
         parameters.chatMode = chatInteraction.mode
         parameters.markDiceAsPlayed = { [weak chatInteraction] message in

@@ -1,8 +1,8 @@
 import TelegramCore
 import Postbox
 import TelegramContext
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import SwiftSignalKit
 
 public func regramLocalGiftsAccount(context: any AccountContextProtocol) -> String {

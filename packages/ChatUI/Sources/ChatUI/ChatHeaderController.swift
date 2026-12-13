@@ -17,8 +17,8 @@ import TelegramUtils
 import Strings
 import MessageUtils
 import InlineStickerLayer
-import RegramServices
-import RegramCore
+import RezaServices
+import RezaCore
 import CaptureExclusion
 
 
@@ -1073,7 +1073,7 @@ class ChatHeaderController {
         for view in gone {
             (view as? ChatHeaderProtocol)?.remove(animated: animated)
         }
-        searchGone?.remove(animated: animated)
+        searchGone?.remove()
 
         if parts.isEmpty && documentSearch == nil {
             hasLayout = false
