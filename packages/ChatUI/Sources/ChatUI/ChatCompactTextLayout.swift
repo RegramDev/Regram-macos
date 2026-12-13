@@ -1,5 +1,6 @@
 import Cocoa
 import CoreText
+import InputView
 import LoomUI
 import TGUIKit
 
@@ -128,12 +129,32 @@ enum ChatCompactTextLayout {
 extension ChatCompactTextLayout {
     static func plainValues(_ text: NSAttributedString, keeping keys: Set<String>) -> NSAttributedString {
         let copy = NSMutableAttributedString(attributedString: text)
+        var replacements: [(range: NSRange, text: String)] = []
+        let stripsEmbedded = !keys.contains(TextInputAttributes.embedded.rawValue)
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length), options: []) { attributes, range, _ in
+            if stripsEmbedded, let fallback = fallbackEmoji(in: attributes) {
+                replacements.append((range, fallback))
+            }
             for (key, value) in attributes where !keys.contains(key.rawValue) && !isPlainValue(value) {
                 copy.removeAttribute(key, range: range)
             }
         }
+        for replacement in replacements.reversed() {
+            copy.replaceCharacters(in: replacement.range, with: replacement.text)
+        }
         return copy
+    }
+
+    static func fallbackEmoji(in attributes: [NSAttributedString.Key: Any]) -> String? {
+        if let embedded = attributes[TextInputAttributes.embedded] as? EmbeddedCustomEmojiAttributeValue,
+           let fallback = embedded.customEmojiAttribute?.emoji, !fallback.isEmpty {
+            return fallback
+        }
+        if let custom = attributes[TextInputAttributes.customEmoji] as? TextInputTextCustomEmojiAttribute,
+           !custom.emoji.isEmpty {
+            return custom.emoji
+        }
+        return nil
     }
 
     private static func isPlainValue(_ value: Any) -> Bool {
@@ -209,7 +230,7 @@ extension CTLine {
     }
 }
 
-private extension NSAttributedString {
+extension NSAttributedString {
     func containsAttribute(_ key: NSAttributedString.Key) -> Bool {
         var found = false
         enumerateAttribute(key, in: NSRange(location: 0, length: length), options: .longestEffectiveRangeNotRequired) { value, _, stop in

@@ -398,10 +398,17 @@ struct ChatCompactPollCard {
     static func stripped(_ string: NSAttributedString) -> NSAttributedString {
         let allowed = ChatLoomTextBubble.AttributeKeys.base.union(ChatLoomTextBubble.AttributeKeys.vouched([.links, .entities]))
         let copy = NSMutableAttributedString(attributedString: string)
+        var replacements: [(range: NSRange, text: String)] = []
         string.enumerateAttributes(in: NSRange(location: 0, length: string.length), options: []) { attributes, range, _ in
+            if let fallback = ChatCompactTextLayout.fallbackEmoji(in: attributes) {
+                replacements.append((range, fallback))
+            }
             for key in attributes.keys where !allowed.contains(key.rawValue) {
                 copy.removeAttribute(key, range: range)
             }
+        }
+        for replacement in replacements.reversed() {
+            copy.replaceCharacters(in: replacement.range, with: replacement.text)
         }
         return copy
     }
