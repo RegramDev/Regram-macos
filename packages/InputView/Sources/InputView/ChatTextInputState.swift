@@ -17,7 +17,15 @@ public func chatInputTextExcludingAnalytics(_ text: NSAttributedString) -> NSAtt
 private func concatAttributes(_ attributes: [ChatTextInputAttribute]) -> [ChatTextInputAttribute] {
     guard !attributes.isEmpty else { return [] }
 
-    let sortedAttributes = attributes.sorted { $0.weight < $1.weight }
+    let sortedAttributes = attributes.sorted {
+        if $0.weight != $1.weight {
+            return $0.weight < $1.weight
+        }
+        if $0.range.lowerBound != $1.range.lowerBound {
+            return $0.range.lowerBound < $1.range.lowerBound
+        }
+        return $0.range.upperBound < $1.range.upperBound
+    }
     var mergedAttributes = [ChatTextInputAttribute]()
 
     var currentAttribute = sortedAttributes.first!
@@ -207,7 +215,10 @@ public extension ChatTextInputAttribute {
             return false
         case .code:
             return self.weight == rhs.weight
-        case .quote:
+        case let .quote(_, collapsed):
+            if case let .quote(_, otherCollapsed) = rhs {
+                return collapsed == otherCollapsed
+            }
             return false
         case let .uid(_, id):
             switch rhs {
