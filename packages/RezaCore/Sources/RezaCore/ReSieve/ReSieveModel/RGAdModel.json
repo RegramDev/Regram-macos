@@ -4,11 +4,11 @@
   "sequenceLength": 128,
   "weightBits": 16,
   "threshold": 0.96,
-  "modelSHA256": "dbd553efc057d0638ca7c42fa4c342af1290ef289565af65d14c8cfaa49780a4",
+  "modelSHA256": "bf587118f837838f3ecbb2e86f2254bd741b0a4b5cb35bd31f3143b6e55a5833",
   "vocabularySHA256": "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c",
   "labels": [
     "content",
     "promotion"
   ],
-  "maxConversionError": 0.0031456351280212402
+  "maxConversionError": 0.0009021759033203125
 }
