@@ -92,7 +92,7 @@ final class ChatCompactGroupedAudioItem: HostedRowItem, ChatCompactMediaHostedRo
                   message.isIncoming(account, bubbled) == incoming, !message.isMediaSpoilered,
                   data.additionData.transribeState == nil, !data.additionData.transcribeTranslateLoading, data.additionData.updatingMedia == nil,
                   bubbled || message.forwardInfo == nil || ChatCompactForward.supports(message),
-                  ChatCompactMediaItem.eligible(message, data: data, interaction: interaction, isList: !bubbled, delivery: true),
+                  ChatCompactMediaItem.eligible(message, data: data, interaction: interaction, isList: !bubbled, delivery: true, richCaptions: true),
                   let file = message.media.first as? TelegramMediaFile else { return nil }
             let kind: ChatLoomDrawnAudio.Kind
             switch ChatLayoutUtils.contentNode(for: file) {
@@ -161,7 +161,7 @@ final class ChatCompactGroupedAudioItem: HostedRowItem, ChatCompactMediaHostedRo
             let decorations = ChatCompactCaption.decorations(raw, presentation: presentation, incoming: isIncoming, bubbled: bubbled, interactions: interactions,
                                                              searchQuery: captionEntry.additionalData.highlightFoundText?.query)
             let rich = ChatCompactCaption.Rich.make(raw, message: message, entry: captionEntry, interaction: interaction, presentation: presentation,
-                                                    incoming: isIncoming, bubbled: bubbled, interactions: interactions, expandableQuotesOnly: true)
+                                                    incoming: isIncoming, bubbled: bubbled, interactions: interactions)
             let string = rich == nil && ChatCompactTextLayout.body(raw, maxWidth: 10_000, decorations: decorations) == nil
                 ? ChatCompactTextLayout.plainValues(raw, keeping: decorations?.vouchedKeys ?? []) : raw
             builtCaptions.append(Caption(message: message, entry: captionEntry, index: index, string: string, decorations: decorations, rich: rich, interactions: interactions))

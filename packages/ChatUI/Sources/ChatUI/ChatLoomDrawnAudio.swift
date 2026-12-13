@@ -208,8 +208,16 @@ struct ChatLoomDrawnAudio {
         guard Self.valid(frame) else { return false }
         if let host {
             guard add(suffix, host, at: frame.origin) != nil else { return false }
+            if host.attributedString.containsAttribute(.link) {
+                families.insert(.links)
+            }
         } else {
-            entries += layout.parts(origin: frame.origin, prefix: suffix + "-").map {
+            let parts = layout.parts(origin: frame.origin, prefix: suffix + "-")
+            for part in parts where part.text.layout.attributedString.containsAttribute(.link) {
+                families.insert(.links)
+                break
+            }
+            entries += parts.map {
                 .init(suffix: $0.suffix, text: $0.text, placed: true)
             }
         }
