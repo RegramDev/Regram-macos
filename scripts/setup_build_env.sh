@@ -116,7 +116,7 @@ if ! git -C "$REPO_DIR" submodule update --init --recursive -- submodules/libtgv
   warn "Check GitHub HTTPS access before rerunning this script."
 else
   sh "$REPO_DIR/scripts/prepare-telegram-ios.sh"
-  bash "$REPO_DIR/scripts/prepare-regram-core.sh"
+  bash "$REPO_DIR/scripts/prepare-reza-core.sh"
 fi
 
 # ---------------------------------------------------------------------------
