@@ -8,11 +8,11 @@
 
 ## 安装发布包
 
-下载 Reza 13.4.0 (283643) 的 [Apple Silicon 安装包](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-arm64.dmg)或 [Intel 安装包](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-x86_64.dmg)。此版本要求 macOS 12.0 或更高版本，校验值见 [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/SHA256SUMS.txt)。
+下载 Reza 13.5.0 (283726) 的 [Apple Silicon 安装包](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283726/Reza-13.5.0-283726-arm64.dmg)或 [Intel 安装包](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283726/Reza-13.5.0-283726-x86_64.dmg)。此版本要求 macOS 12.0 或更高版本，校验值见 [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283726/SHA256SUMS.txt)。
 
-此版本使用 Apple/Mac Development 开发证书签名，尚未经 Apple 公证。打开下载的 DMG，将 Regram 拖到 Applications（应用程序）文件夹，再从该文件夹启动。
+此版本采用无开发者证书的本地 ad-hoc 签名打包（`--unsigned`），未经 Apple 公证。打开下载的 DMG，将 Reza 拖到 Applications（应用程序）文件夹，再从该文件夹启动。
 
-首次打开若被 Gatekeeper 阻止，请先确认下载来自本仓库的 GitHub Releases 且来源可信，再按系统版本操作：macOS 13 或更高版本进入“系统设置 → 隐私与安全性 → 仍要打开”；macOS 12 进入“系统偏好设置 → 安全性与隐私 → 通用 → 仍要打开”，按提示确认打开。详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)及 [macOS Monterey 官方指南](https://support.apple.com/en-gb/guide/mac-help/mh40616/12.0/mac/12.0)。
+首次打开若被 Gatekeeper 阻止或提示已损坏，请先确认下载来自本仓库的 GitHub Releases 且校验值与 `SHA256SUMS.txt` 一致，再按系统版本操作：macOS 13 或更高版本进入“系统设置 → 隐私与安全性 → 仍要打开”；macOS 12 进入“系统偏好设置 → 安全性与隐私 → 通用 → 仍要打开”，按提示确认打开；若仍提示已损坏，可在终端执行 `xattr -dr com.apple.quarantine /Applications/Reza.app`。详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)及 [macOS Monterey 官方指南](https://support.apple.com/en-gb/guide/mac-help/mh40616/12.0/mac/12.0)。
 
 ## 环境要求
 
@@ -167,7 +167,7 @@ xcodebuild -workspace Telegram-Mac.xcworkspace -scheme Release -configuration Re
   'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) STABLE' build
 ```
 
-v13.4.0-283643 发布版的部署目标为 macOS 12.0 或更高版本。
+v13.5.0-283726 发布版的部署目标为 macOS 12.0 或更高版本。
 Swift 包从工作区中的本地路径解析，不需要访问网络。
 
 <a id="separate-architecture-packages"></a>

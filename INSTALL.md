@@ -9,11 +9,11 @@ package dependencies, so once the submodules are checked out the build is offlin
 
 ## Install a release build
 
-Download Reza 13.4.0 (283643) for [Apple Silicon](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-arm64.dmg) or [Intel](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-x86_64.dmg). This release requires macOS 12.0 or later. Verify the download against [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/SHA256SUMS.txt).
+Download Reza 13.5.0 (283726) for [Apple Silicon](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283726/Reza-13.5.0-283726-arm64.dmg) or [Intel](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283726/Reza-13.5.0-283726-x86_64.dmg). This release requires macOS 12.0 or later. Verify the download against [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283726/SHA256SUMS.txt).
 
-This release is signed with an Apple/Mac Development certificate and has not been notarized by Apple. Open the downloaded DMG, drag Regram to Applications, and launch it from that folder.
+This release uses ad-hoc signing (`--unsigned`) without an Apple Developer certificate or notarization. Open the downloaded DMG, drag Reza to Applications, and launch it from that folder.
 
-If Gatekeeper blocks the first launch, first confirm that the download came from this repository's GitHub Releases and that you trust its source. On macOS 13 or later, use System Settings → Privacy & Security → Open Anyway. On macOS 12, use System Preferences → Security & Privacy → General → Open Anyway. Confirm opening the app when prompted. See [Apple's official instructions](https://support.apple.com/en-us/102445) and the [macOS Monterey guide](https://support.apple.com/en-gb/guide/mac-help/mh40616/12.0/mac/12.0).
+If Gatekeeper blocks the first launch or reports the app is damaged, first confirm that the download came from this repository's GitHub Releases and matches `SHA256SUMS.txt`. On macOS 13 or later, use System Settings → Privacy & Security → Open Anyway. On macOS 12, use System Preferences → Security & Privacy → General → Open Anyway. Confirm opening the app when prompted, or run `xattr -dr com.apple.quarantine /Applications/Reza.app` in Terminal. See [Apple's official instructions](https://support.apple.com/en-us/102445) and the [macOS Monterey guide](https://support.apple.com/en-gb/guide/mac-help/mh40616/12.0/mac/12.0).
 
 ## Requirements
 
