@@ -6,6 +6,7 @@
 
 - Fix custom emojis in grouped file and single music captions rendering as the internal clown placeholder `🤡` by enabling rich inline emoji caption layout and restoring caption link click support.
 - Restore the original Unicode fallback emoji in `ChatCompactTextLayout.plainValues` and `ChatCompactPollCard.stripped` whenever embedded attributes are stripped, preventing `🤡` placeholder leaks on fallback paths.
+- Fix collapsible blockquotes with inline styling (such as bold spans) splitting into multiple separate quote boxes when delivered as adjacent `.BlockQuote` entities by merging adjacent/overlapping blockquotes with matching `isCollapsed` state and sorting entities by range before merging.
 
 ## 13.5.0 (283726) — 2026-12-13
 

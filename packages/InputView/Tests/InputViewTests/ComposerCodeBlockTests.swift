@@ -166,4 +166,15 @@ final class ComposerCodeBlockTests: XCTestCase {
         XCTAssertTrue(ranges.contains("D:"))
         XCTAssertFalse(ranges.contains { $0.contains(":)") })
     }
+
+    func testAdjacentQuotesMergeOnlyWhenCollapsibilityMatches() {
+        let same = ChatTextInputState(inputText: "aaaabbbbcccc", selectionRange: 0 ..< 0, attributes: [.quote(8 ..< 12, true), .quote(0 ..< 4, true), .quote(4 ..< 8, true), .bold(4 ..< 8)]).subInputState(from: NSRange(location: 0, length: 12))
+        XCTAssertEqual(entities(same), [Entity(kind: "quote", range: 0 ..< 12, value: "collapsed"), Entity(kind: "bold", range: 4 ..< 8, value: "")])
+
+        let mixed = ChatTextInputState(inputText: "aaaabbbb", selectionRange: 0 ..< 0, attributes: [.quote(0 ..< 4, false), .quote(4 ..< 8, true)]).subInputState(from: NSRange(location: 0, length: 8))
+        XCTAssertEqual(entities(mixed), [Entity(kind: "quote", range: 0 ..< 4, value: ""), Entity(kind: "quote", range: 4 ..< 8, value: "collapsed")])
+
+        let separated = ChatTextInputState(inputText: "first\nsecond", selectionRange: 0 ..< 0, attributes: [.quote(0 ..< 5, false), .quote(6 ..< 12, false)]).subInputState(from: NSRange(location: 0, length: 12))
+        XCTAssertEqual(entities(separated), [Entity(kind: "quote", range: 0 ..< 5, value: ""), Entity(kind: "quote", range: 6 ..< 12, value: "")])
+    }
 }
