@@ -98,7 +98,8 @@ private var loomOverrideTrust: LoomTrust {
 
 private let loomOverrideSigner: LoomOverrideSigner = LoomOverrideSigner {
     guard #available(macOS 10.15, *), let group = try? PasscodeEnvironment.shared.sharedAccessGroup() else { return nil }
-    let key = readDatabaseDeviceKey(service: PasscodeKeychainScope.service("org.telegram.loom.override-key.v1"), account: "overrides", accessGroup: group, create: true, keychain: .system())
+    let localKeyURL = loomScreenOverrides?.appendingPathComponent(".override-key.v1")
+    let key = readDatabaseDeviceKey(service: PasscodeKeychainScope.service("org.telegram.loom.override-key.v1"), account: "overrides", accessGroup: group, create: true, localKeyURL: localKeyURL, keychain: .system())
     return key.status == .available ? key.key : nil
 }
 
