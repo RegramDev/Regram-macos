@@ -36,7 +36,10 @@ public extension MessageTextEntity {
             return self.weight == rhs.weight
         case .Strikethrough:
             return self.weight == rhs.weight
-        case .BlockQuote:
+        case let .BlockQuote(isCollapsed):
+            if case let .BlockQuote(otherIsCollapsed) = rhs.type {
+                return isCollapsed == otherIsCollapsed
+            }
             return false
         case .Underline:
             return self.weight == rhs.weight
@@ -138,7 +141,15 @@ public extension MessageTextEntity {
 public func concatMessageAttributes(_ attributes: [MessageTextEntity]) -> [MessageTextEntity] {
     guard !attributes.isEmpty else { return [] }
 
-    let sortedAttributes = attributes.sorted { $0.weight < $1.weight }
+    let sortedAttributes = attributes.sorted {
+        if $0.weight != $1.weight {
+            return $0.weight < $1.weight
+        }
+        if $0.range.lowerBound != $1.range.lowerBound {
+            return $0.range.lowerBound < $1.range.lowerBound
+        }
+        return $0.range.upperBound < $1.range.upperBound
+    }
     var mergedAttributes = [MessageTextEntity]()
 
     var currentAttribute = sortedAttributes.first!
