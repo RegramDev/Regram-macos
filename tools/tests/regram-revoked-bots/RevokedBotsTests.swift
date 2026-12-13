@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import RegramCore
+import RezaCore
 
 struct PeerId: Hashable {
     let value: Int64

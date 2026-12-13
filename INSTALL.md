@@ -1,4 +1,4 @@
-# Building Regram for macOS
+# Building Reza for macOS
 
 **English** · [简体中文](INSTALL.zh-CN.md) · [Project overview](README.en.md)
 
@@ -41,12 +41,7 @@ If Gatekeeper blocks the first launch, first confirm that the download came from
   ```
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
   ```
-- Git access to `github.com` and `gitlab.com` for the submodules. The `.gitmodules`
-  URLs use SSH. If you only have HTTPS access, add rewrites before cloning:
-  ```
-  git config --global url."https://github.com/".insteadOf "git@github.com:"
-  git config --global url."https://gitlab.com/".insteadOf "git@gitlab.com:"
-  ```
+- Git access over HTTPS for the submodules and their dependencies.
 
 ## 1. Clone with submodules
 
@@ -58,6 +53,7 @@ cd Regram-macos
 For an existing checkout:
 
 ```
+git submodule sync
 git submodule update --init --recursive
 ```
 
@@ -70,21 +66,24 @@ For this Regram checkout, initialize the app dependencies explicitly if the opti
 
 ```
 git submodule update --init --recursive -- submodules/libtgvoip submodules/Sparkle submodules/telegram-ios submodules/tgcalls submodules/tg_owt submodules/libprisma submodules/regex submodules/tlottie submodules/nova submodules/tinyasr packages/Loom
-bash scripts/prepare-regram-core.sh
+sh scripts/prepare-telegram-ios.sh
+bash scripts/prepare-reza-core.sh
 ```
 
-The two widget repositories are not dependencies of the native app. Apply the
-[tracked core patch](patches/README.md) before opening the workspace; native-library
-preparation also applies it. Regram uses its own bundle identifiers and data paths.
-Updates are checked and downloaded from GitHub Releases for the current architecture, with digest and signing identity validation; manual installation is also available.
+The Telegram-iOS submodule is pinned to the public GitHub release. `prepare-telegram-ios.sh`
+applies the macOS shared-core patch for API layer 237 and checks out the matching public MTProto
+engine revision; `prepare-reza-core.sh` then applies the [tracked Reza core patch](patches/README.md).
+Native-library preparation runs both scripts automatically. Reza uses its own bundle identifiers
+and data paths. Updates are checked and downloaded from GitHub Releases for the current
+architecture, with digest and signing identity validation; manual installation is also available.
 
-Configure the Telegram API credentials before building Regram:
+Configure the Telegram API credentials before building Reza:
 
 ```
 cp Telegram-Mac/ApiCredentials.example.xcconfig Telegram-Mac/ApiCredentials.local.xcconfig
 ```
 
-Set `REGRAM_API_ID` and `REGRAM_API_HASH` in the local file. It is ignored by Git and
+Set `REZA_API_ID` and `REZA_API_HASH` in the local file. It is ignored by Git and
 included by both Debug and Release configurations. The application and share extension
 read the processed values from their own Info.plist. There is no official-client API
 credential fallback.
@@ -196,7 +195,7 @@ Schemes:
 |---|---|
 | `Telegram` | Development tools, Debug configuration (`Telegram-Mac/Debug.xcconfig`) |
 | `TelegramShare` | The share extension on its own |
-| `Release` | Regram testing and distribution (`Telegram-Mac/Release.xcconfig`) |
+| `Release` | Reza testing and distribution (`Telegram-Mac/Release.xcconfig`) |
 
 From the command line:
 
@@ -211,22 +210,24 @@ from the local paths in the workspace; no network access is needed.
 
 ### Separate Apple Silicon and Intel packages
 
-Release builds produce two DMGs: `Regram-<version>-<build>-arm64.dmg` for Apple Silicon and `Regram-<version>-<build>-x86_64.dmg` for Intel. Each app and its nested executable code contain only the selected architecture.
+Release builds produce two DMGs: `Reza-<version>-<build>-arm64.dmg` for Apple Silicon and `Reza-<version>-<build>-x86_64.dmg` for Intel. Each app and its nested executable code contain only the selected architecture.
 
 ```sh
-python3 scripts/package-regram-release.py --output ~/Downloads/Regram
+python3 scripts/package-reza-release.py --output ~/Downloads/Reza
+# Or unsigned (ad-hoc) packaging without a developer certificate:
+python3 scripts/package-reza-release.py --unsigned --output ~/Downloads/Reza
 ```
 
-The script builds the architectures sequentially with four build jobs, retains the shared build cache, verifies Release/STABLE and nested signatures, and produces a checksum and size report beside each DMG. It uses the fixed certificate configured by the local installer. The source app is removed only after both packages succeed; installed applications and user data are untouched.
+The script builds the architectures sequentially with four build jobs, retains the shared build cache, verifies Release/STABLE and nested signatures, and produces a checksum and size report beside each DMG. It uses the fixed certificate configured by the local installer (or ad-hoc signing with `--unsigned`). The source app is removed only after both packages succeed; installed applications and user data are untouched.
 
-To package one existing build, use `--source-app /path/to/Regram.app --architecture arm64` (or `x86_64`). This works on a copy and preserves the source bundle. The previous 283368 release remains available as a Universal download.
+To package one existing build, use `--source-app /path/to/Reza.app --architecture arm64` (or `x86_64`). This works on a copy and preserves the source bundle.
 
 ### Generated Lean sync sources
 
 The Telegram-iOS submodule points to the official upstream commit. Framework
-preparation applies the Regram core patch and runs the Lean source generator before
+preparation applies the Reza core patch and runs the Lean source generator before
 Xcode resolves packages. If the frameworks are already built, run
-`bash scripts/prepare-regram-core.sh` and `python3 scripts/prepare-lean-sync-core.py`
+`bash scripts/prepare-reza-core.sh` and `python3 scripts/prepare-lean-sync-core.py`
 before opening Xcode or resolving packages.
 
 Preparation uses Lean 4.34.1. It can use an existing pinned elan toolchain or a
@@ -273,28 +274,30 @@ The Xcode test builds a temporary command-line app against a clean copy of Teleg
 then checks incremental generation, schema changes, and failed-generator handling.
 It prints the temporary directory containing its build logs.
 
-### Local Regram testing and updates
+### Local Reza testing and updates
 
-Use the Release configuration for local Regram testing. Install and launch the fixed
-`/Applications/Regram.app` path. By default, the installer builds only for the current
+Use the Release configuration for local Reza testing. Install and launch the fixed
+`/Applications/Reza.app` path. By default, the installer builds only for the current
 Mac’s architecture, passes
 `STABLE` to Swift packages, checks that debug features are excluded, and signs with a
-fixed certificate. It verifies the replacement before removing the old app and the
+fixed certificate (or ad-hoc with `--unsigned`). It verifies the replacement before removing the old app and the
 temporary build app bundles. Compilation caches and application data are retained.
 
 Configure the signing certificate once using its SHA-1 fingerprint from
 `security find-identity -v -p codesigning`:
 
 ```
-python3 scripts/install-regram-release.py --identity YOUR_CERTIFICATE_SHA1
+python3 scripts/install-reza-release.py --identity YOUR_CERTIFICATE_SHA1
+# Or local ad-hoc installation without a certificate:
+python3 scripts/install-reza-release.py --unsigned
 ```
 
 The fingerprint is saved in ignored `Telegram-Mac/Signing.local.json`. Subsequent
-updates use the same command without `--identity`. Ad-hoc signing is not accepted.
+updates use the same command without `--identity`.
 Keeping the signing requirement stable allows Keychain to recognize updated builds;
 see Apple's [code signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements).
-Regram uses a separate passcode and wallet keychain scope for each channel and does
-not import Telegram's credentials. Existing Regram logins and local data are preserved
+Reza uses a separate passcode and wallet keychain scope for each channel and does
+not import Telegram's credentials. Existing Reza logins and local data are preserved
 when updating the application.
 
 The installer keeps the previous app available for rollback until verification
@@ -306,8 +309,8 @@ python3 -m unittest discover -s tools/tests/regram-release-install -p 'test_*.py
 
 ### Signing
 
-The app uses `app.regram.macos` and the share extension uses
-`app.regram.macos.share`. The development team is left empty in the source project.
+The app uses `app.reza.macos` and the share extension uses
+`app.reza.macos.share`. The development team is left empty in the source project.
 For your own distribution, configure a team and signing entitlements appropriate to
 your certificate. The local installer signs updates with the same saved identity;
 do not reuse Telegram's bundle identifiers or credentials.
@@ -316,7 +319,7 @@ do not reuse Telegram's bundle identifiers or credentials.
 
 This section describes the inherited Telegram channel and CI scripts. Some scripts
 still expect `Telegram.app` and Telegram's release-runner configuration. For local
-Regram Release builds and updates, use the [local installer](#local-regram-testing-and-updates).
+Reza Release builds and updates, use the [local installer](#local-reza-testing-and-updates).
 Regram installation packages are distributed through this repository's
 [GitHub Releases](https://github.com/RegramDev/Regram-macos/releases). Regram's updater
 uses the latest stable release, selects the matching architecture, and verifies
@@ -483,12 +486,12 @@ cd packages/TGUIKit && swift build
 
 1. Build the app first, as above.
 2. Obtain your own [API ID](https://core.telegram.org/api/obtaining_api_id).
-3. Set `REGRAM_API_ID` and `REGRAM_API_HASH` in
+3. Set `REZA_API_ID` and `REZA_API_HASH` in
    `Telegram-Mac/ApiCredentials.local.xcconfig`. Configure the bundle identifier and
-   development team in the Xcode target settings and Regram Info.plist keys.
+   development team in the Xcode target settings and Reza Info.plist keys.
 4. Configure your bundle identifier and team consistently in project settings,
-   entitlements, app groups and the `Regram*` Info.plist keys. Regram's current app
-   identifier is `app.regram.macos`.
+   entitlements, app groups and the `Reza*` Info.plist keys. Reza's current app
+   identifier is `app.reza.macos`.
 5. Replace or remove `SFEED_URL`, `DSA_PEM_FILE` and `APPCENTER_SECRET` in the xcconfig
    files. They point at Telegram's Sparkle update feeds and AppCenter crash collection.
 6. Follow the attribution and license requirements in [README.md](README.md): use

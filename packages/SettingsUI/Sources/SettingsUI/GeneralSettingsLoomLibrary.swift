@@ -2,10 +2,12 @@ import Cocoa
 import AppAnalytics
 import InAppSettings
 import InputDataUI
-import LocalAgent
+import Localization
 import LoomCore
 import LoomTelegram
 import Postbox
+import RezaCore
+import RezaSignals
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
@@ -18,17 +20,7 @@ enum GeneralSettingsLoomLibrary {
         "spellAuto": "AutomaticSpellingCorrectionEnabled" + "TGGrowingTextView",
     ]
 
-    static func forceTouchId(_ action: ForceTouchAction) -> String {
-        switch action {
-        case .reply: return "reply"
-        case .edit: return "edit"
-        case .forward: return "forward"
-        case .react: return "react"
-        case .previewMedia: return "previewMedia"
-        }
-    }
-
-    static func record(base: BaseApplicationSettings, additional: AdditionalSettings, showAssistant: Bool) -> Value {
+    static func record(base: BaseApplicationSettings, additional: AdditionalSettings, showAssistant: Bool, showNewsTab: Bool) -> Value {
         var fields: [String: Value] = [
             "ready": .bool(true),
             "liteMode": .bool(base.liteMode.enabled),
@@ -38,14 +30,17 @@ enum GeneralSettingsLoomLibrary {
             "showAssistant": .bool(showAssistant),
             "contactsTab": .bool(base.showContactsTab),
             "callsTab": .bool(base.showCallsTab),
+            "newsTab": .bool(showNewsTab),
+            "newsTabTitle": .string(regramLocalizedString("Settings.ShowNewsTab", languageCode: appCurrentLanguage.primaryLanguage.languageCode)),
             "statusBar": .bool(base.statusBar),
             "previewChats": .bool(additional.previewChats),
             "rtf": .bool(FastSettings.enableRTF),
             "largePhotos": .bool(FastSettings.sendLargePhotos),
-            "forceTouch": .string(forceTouchId(FastSettings.forceTouchAction)),
-            "sending": .string(FastSettings.sendingType == .cmdEnter ? "cmdEnter" : "enter"),
+            "forceTouch": .int(Int(FastSettings.forceTouchAction.rawValue)),
+            "sending": .string(FastSettings.sendingType.rawValue),
             "profileId": .bool(FastSettings.canViewPeerId),
             "plugins": .bool(SettingsPluginHooks.showsInSettings),
+            "loomDeveloper": .bool(DeveloperLoomTools.showsInGeneralSettings),
         ]
         for (field, key) in spellingKeys {
             fields[field] = .bool(UserDefaults.standard.bool(forKey: key))
@@ -66,14 +61,18 @@ enum GeneralSettingsLoomLibrary {
             _ = updateBaseAppSettingsInteractively(accountManager: accountManager, f).start()
         }
 
+        let accountId = context.peerId.toInt64()
         libraries.implementSource("generalSettings.state") { _, _, update in
             let base: Signal<BaseApplicationSettings, NoError> = .single(context.sharedContext.baseSettings) |> then(baseAppSettings(accountManager: accountManager))
             let defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { _ in
                 refresh()
             }
-            let signal = combineLatest(base, additionalSettings(accountManager: accountManager), AIAssistantService.shared.assistantTabVisibility, revision.get())
-            let disposable = (signal |> deliverOnMainQueue).start(next: { base, additional, showAssistant, _ in
-                update(record(base: base, additional: additional, showAssistant: showAssistant))
+            let showNewsTab = regramPreferenceChanges(accountId: accountId, keys: ["native.showNewsTab"])
+                |> map { $0["native.showNewsTab"].bool }
+                |> distinctUntilChanged
+            let signal = combineLatest(base, additionalSettings(accountManager: accountManager), SettingsHooks.shared.assistantTabVisibility(), showNewsTab, revision.get())
+            let disposable = (signal |> deliverOnMainQueue).start(next: { base, additional, showAssistant, showNewsTab, _ in
+                update(record(base: base, additional: additional, showAssistant: showAssistant, showNewsTab: showNewsTab))
             })
             return {
                 disposable.dispose()
@@ -98,6 +97,8 @@ enum GeneralSettingsLoomLibrary {
                 updateBase { $0.withUpdatedShowContactsTab(!$0.showContactsTab) }
             case "callsTab":
                 updateBase { $0.withUpdatedShowCallsTab(!$0.showCallsTab) }
+            case "newsTab":
+                RegramPreferences.shared.update(accountId: accountId) { $0["native.showNewsTab"] = .bool(!$0["native.showNewsTab"].bool) }
             case "statusBar":
                 updateBase { $0.withUpdatedStatusBar(!$0.statusBar) }
             case "previewChats":
@@ -142,6 +143,9 @@ enum GeneralSettingsLoomLibrary {
             case "calls": controller = LoomScreens.controller("calls.settings", context: context)
             case "plugins":
                 SettingsPluginHooks.open?(context)
+                return
+            case "loomDeveloper":
+                LoomDeveloperWindow.open(context: context)
                 return
             default: controller = nil
             }

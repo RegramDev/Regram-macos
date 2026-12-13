@@ -12,9 +12,7 @@ import ColorPalette
 import TelegramContext
 import TelegramUtils
 import AVFoundation
-import TelegramMediaUtils
 import SystemPermissions
-import ProxyUtils
 
 
 

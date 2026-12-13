@@ -1,18 +1,22 @@
 import Cocoa
+import LoomNativeShimmer
 import TGUIKit
 import TelegramCore
 import SwiftSignalKit
 import Postbox
-import TelegramMedia
+import MediaPlayerCore
 import TelegramMediaPlayer
-import ChatUI
 import InAppSettings
 import Localization
 import TelegramCallsCore
 import TelegramContext
-import TelegramMediaUtils
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
+import MediaSenderTypes
 import TelegramTheme
 import TelegramUtils
+import RezaCore
 
 private var _nextSeekdId: Int = 0
 private func nextSeekdId() -> Int {
@@ -31,7 +35,7 @@ public class StoryLayoutView : Control {
         return nil
     }
     
-    fileprivate var magnifyView: MagnifyView!
+    fileprivate var magnifyView: MagnifyView?
     
     fileprivate let ready: ValuePromise<Bool> = ValuePromise(false, ignoreRepeated: true)
     
@@ -112,6 +116,7 @@ public class StoryLayoutView : Control {
             
             switch state {
             case let .playing(status):
+                self.timer?.invalidate()
                 self.timerTime = CACurrentMediaTime()
                 self.timer = SwiftSignalKit.Timer(timeout: self.duration - status.timestamp, repeat: false, completion: { [weak self] in
                     self?.updateState(.finished)
@@ -160,6 +165,12 @@ public class StoryLayoutView : Control {
     }
     
     
+    fileprivate func shouldPreventCapture(context: any AccountContextProtocol, peerId: PeerId, story: EngineStoryItem) -> Bool {
+        guard story.isForwardingDisabled && peerId != context.peerId else { return false }
+        let settings = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())
+        return !settings["allowSavingProtectedContent"].bool && !settings["allowDownloadingStories"].bool
+    }
+
     func update(context: any AccountContextProtocol, peerId: PeerId, story: EngineStoryItem, peer: Peer?, arguments: StoryArguments?) {
         self.peer = peer
         self.context = context
@@ -537,7 +548,7 @@ class StoryUnsupportedView : StoryLayoutView {
         bgView.backgroundColor = darkAppearance.colors.listBackground
         let attr = NSMutableAttributedString()
         _ = attr.append(string: L.story.mediaUnsupported, color: darkAppearance.colors.text, font: .italic(.text))
-        ChatHistoryLink.detectLinks(attr, type: [.Links], context: context)
+        StoriesHooks.shared.detectStoryLinks(attr, context)
         textView.update(attr, interactions: LinkHooks.shared.globalLinkExecutor(), width: frame.width - 40)
         
         ready.set(true)
@@ -559,8 +570,9 @@ class StoryImageView : StoryLayoutView {
     private var mediaDimensions: NSSize = .zero
     required init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        magnifyView = .init(imageView, contentSize: frameRect.size)
-        addSubview(magnifyView, positioned: .below, relativeTo: overlay)
+        let magnify = MagnifyView(imageView, contentSize: frameRect.size)
+        magnifyView = magnify
+        addSubview(magnify, positioned: .below, relativeTo: overlay)
     }
     
     deinit {
@@ -583,7 +595,8 @@ class StoryImageView : StoryLayoutView {
             return
         }
         
-        imageView.preventsCapture = story.isForwardingDisabled && peerId != context.peerId
+        let preventsCapture = shouldPreventCapture(context: context, peerId: peerId, story: story)
+        imageView.preventsCapture = preventsCapture
         
         var updateImageSignal: Signal<ImageDataTransformation, NoError>?
         
@@ -629,7 +642,7 @@ class StoryImageView : StoryLayoutView {
                 if result.highQuality {
                     self?.mediaStatus = .Local
                 }
-            }, isProtected: story.isForwardingDisabled && peerId != context.peerId)
+            }, isProtected: preventsCapture)
         } else {
             self.ready.set(true)
         }
@@ -675,7 +688,6 @@ class StoryImageView : StoryLayoutView {
     
     override func updateLayout(size: NSSize, transition: ContainedViewLayoutTransition) {
         super.updateLayout(size: size, transition: transition)
-        magnifyView.contentSize = size
         transition.updateFrame(view: imageView, frame: size.bounds)
         if size.width > 0 && size.height > 0 {
             let dims = mediaDimensions.width > 0 && mediaDimensions.height > 0 ? mediaDimensions : size
@@ -699,7 +711,9 @@ class StoryVideoView : StoryImageView {
             return
         }
         
-        let file = media as! TelegramMediaFile
+        guard let file = media as? TelegramMediaFile else {
+            return
+        }
         let reference = FileMediaReference.story(peer: peerReference, id: story.id, media: file)
         let mediaPlayer = MediaPlayer(postbox: context.account.postbox, userLocation: .peer(peerId), userContentType: .video, reference: reference.resourceReference(file.resource), streamable: true, video: true, preferSoftwareDecoding: false, isSeekable: false, enableSound: true, volume: FastSettings.volumeStoryRate, fetchAutomatically: true)
                 
@@ -712,7 +726,7 @@ class StoryVideoView : StoryImageView {
             }
         })
         
-        self.view.preventsCapture = story.isForwardingDisabled && peerId != context.peerId
+        self.view.preventsCapture = shouldPreventCapture(context: context, peerId: peerId, story: story)
         
         var shouldBeResumedAfterBufferring = false
         

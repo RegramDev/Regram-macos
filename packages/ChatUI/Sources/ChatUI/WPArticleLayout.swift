@@ -6,8 +6,7 @@ import TGUIKit
 import SwiftSignalKit
 import InAppSettings
 import ChatModeTypes
-import ExternalVideoUtils
-import InstantPageUI
+import InstantPageRendering
 import Strings
 import TelegramContext
 import TelegramMediaUtils
@@ -181,8 +180,8 @@ public class WPArticleLayout: WPLayout {
        
         if isLoadingStory { imageSize = NSMakeSize(9, 16) }
 
-        if ExternalVideoLoader.isPlayable(content) {
-            _ = sharedVideoLoader.fetch(for: content).start()
+        if ChatMediaUIHooks.isExternalVideoPlayable(content) {
+            ChatMediaUIHooks.fetchExternalVideo(content)
         }
     }
 

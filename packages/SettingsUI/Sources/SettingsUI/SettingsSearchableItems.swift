@@ -1,4 +1,5 @@
-import RegramCore
+import RezaCore
+import FeatureNavigation
 import InputDataUI
 import Cocoa
 import Postbox
@@ -12,7 +13,6 @@ import TelegramContext
 import TelegramUtils
 import TelegramMediaUtils
 import AlertsUI
-import WallpaperUI
 import InputDataUI
 import LoomCore
 
@@ -502,7 +502,7 @@ private func appearanceSearchableItems<Context: AccountContextProtocol>(context:
             presentAppearanceSettings(context, present, .fontSize)
         }),
         SettingsSearchableItem(id: .appearance(2), title: L.generalSettings.chatBackground, alternate: synonyms(L.settingsSearch.synonymsAppearanceChatBackground), icon: icon, breadcrumbs: [L.accountSettings.theme], present: { context, _, present in
-            if let modal = ChatWallpaperModalController(context) {
+            if let modal = SettingsHooks.shared.makeChatWallpaperModal(context) {
                 showModal(with: modal, for: context.window)
             }
         }),
@@ -548,10 +548,11 @@ private func languageSearchableItems<Context: AccountContextProtocol>(context: C
 
 func settingsSearchableItems<Context: AccountContextProtocol>(context: Context, archivedStickerPacks: Signal<[ArchivedStickerPackItem]?, NoError>, privacySettings: Signal<AccountPrivacySettings?, NoError>) -> Signal<[SettingsSearchableItem<Context>], NoError> {
     
+    let accountsLimit = RegramAccountLimitPolicy.effectiveLimit(accountId: context.peerId.toInt64())
     let canAddAccount = activeAccountsAndPeers(context: context)
         |> take(1)
         |> map { accountsAndPeers -> Bool in
-            return accountsAndPeers.1.count + 1 < maximumNumberOfAccounts
+            return accountsAndPeers.1.count + 1 < accountsLimit
     }
     
     let notificationSettings = context.account.postbox.preferencesView(keys: [PreferencesKeys.globalNotifications])

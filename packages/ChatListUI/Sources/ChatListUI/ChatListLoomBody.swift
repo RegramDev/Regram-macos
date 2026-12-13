@@ -8,7 +8,7 @@ import DateUtils
 import TelegramContext
 import InlineStickers
 import Localization
-import PremiumStatusUI
+import PremiumStatusViews
 import TelegramTheme
 import TelegramUtils
 import MessageUtils
@@ -18,15 +18,17 @@ import AvatarUI
 import InputDataUI
 import InputView
 import TelegramMediaResources
-import TelegramMedia
-import TelegramMediaUtils
+import LottiePlayer
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import LoomCore
 import LoomTelegram
 import LoomUI
 import InlineStickerLayer
 import ChatHistoryModel
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 extension LoomView {
     func chatListDropTarget(atWindowPoint point: NSPoint, insets: NSEdgeInsets = NSEdgeInsets(top: 1, left: 2, bottom: 1, right: 2), cornerRadius: CGFloat = 6, item: (String) -> PeerDropTarget.Item?) -> PeerDropTarget? {
@@ -73,13 +75,14 @@ final class ChatListLoomBody {
     final class Preparation {
         struct Update {
             var rows: ChatListLoomRows.Prepared
+            let folderId: Int32
             var animated: Bool
             var scrollToTop: Bool?
         }
 
         private let context: any AccountContextProtocol
         private let groupId: EngineChatList.Group
-        private var lastInput: (entries: [AppearanceWrapperEntry<UIChatListEntry>], width: CGFloat)?
+        private var lastInput: (entries: [AppearanceWrapperEntry<UIChatListEntry>], width: CGFloat, folderId: Int32)?
         let prepared = Atomic<Update?>(value: nil)
         let cache = ChatListLoomRows.Cache()
         let opsSynced = Atomic<Bool>(value: false)
@@ -98,18 +101,18 @@ final class ChatListLoomBody {
                 let now = Date()
                 cache.invalidateExpired(now: now.timeIntervalSince1970, dayStart: Calendar.current.startOfDay(for: now).timeIntervalSince1970)
             }
-            prepare(input.entries, width: input.width, deferring: false, animated: false, scrollToTop: scrollToTop, makeItem: makeItem)
+            prepare(input.entries, width: input.width, folderId: input.folderId, deferring: false, animated: false, scrollToTop: scrollToTop, makeItem: makeItem)
         }
 
-        func prepare(_ entries: [AppearanceWrapperEntry<UIChatListEntry>], width: CGFloat, animated: Bool = true, scrollToTop: Bool? = nil, regramRevision: Int64? = nil, regramPreviews: [UIChatListEntryId: [Message]]? = nil, makeItem: (AppearanceWrapperEntry<UIChatListEntry>) -> ChatListRow) {
+        func prepare(_ entries: [AppearanceWrapperEntry<UIChatListEntry>], width: CGFloat, folderId: Int32 = ChatListUIHooks.shared.chatListFilterId(.allChats), animated: Bool = true, scrollToTop: Bool? = nil, regramRevision: Int64? = nil, regramPreviews: [UIChatListEntryId: [Message]]? = nil, makeItem: (AppearanceWrapperEntry<UIChatListEntry>) -> ChatListRow) {
             if let regramRevision {
                 cache.updateRegram(revision: regramRevision, previews: regramPreviews ?? [:])
             }
-            prepare(entries, width: width, deferring: true, animated: animated, scrollToTop: scrollToTop, makeItem: makeItem)
+            prepare(entries, width: width, folderId: folderId, deferring: true, animated: animated, scrollToTop: scrollToTop, makeItem: makeItem)
         }
 
-        private func prepare(_ entries: [AppearanceWrapperEntry<UIChatListEntry>], width: CGFloat, deferring: Bool, animated: Bool, scrollToTop: Bool?, makeItem: (AppearanceWrapperEntry<UIChatListEntry>) -> ChatListRow) {
-            lastInput = (entries, width)
+        private func prepare(_ entries: [AppearanceWrapperEntry<UIChatListEntry>], width: CGFloat, folderId: Int32, deferring: Bool, animated: Bool, scrollToTop: Bool?, makeItem: (AppearanceWrapperEntry<UIChatListEntry>) -> ChatListRow) {
+            lastInput = (entries, width, folderId)
             let window = firstWindow.with { $0 }
             let useOps = ChatListLoomBody.useListOps
             let result: ChatListLoomRows.Prepared
@@ -120,7 +123,7 @@ final class ChatListLoomBody {
                 result = ChatListLoomRows.prepare(entries, cache: cache, width: width, groupId: groupId, context: context, window: deferred ? window : .max, makeItem: makeItem, seedOps: useOps)
             }
             _ = prepared.modify { pending in
-                var update = Update(rows: result, animated: animated && (pending?.animated ?? true), scrollToTop: scrollToTop ?? pending?.scrollToTop)
+                var update = Update(rows: result, folderId: folderId, animated: animated && (pending?.animated ?? true), scrollToTop: scrollToTop ?? pending?.scrollToTop)
                 guard let previous = pending?.rows else { return update }
                 if var prevDelta = previous.delta, let nextDelta = result.delta {
                     prevDelta.headOps.append(contentsOf: nextDelta.headOps)
@@ -174,6 +177,8 @@ final class ChatListLoomBody {
     private(set) var entries: [String: AppearanceWrapperEntry<UIChatListEntry>] = [:]
     private(set) var legacy: [String: ChatListRow] = [:]
     private(set) var selectedKey: String?
+    private var navigationEntryId: UIChatListEntryId?
+    private var shownFolderId = ChatListUIHooks.shared.chatListFilterId(.allChats)
     private(set) var order: [String] = []
     private(set) var preload: [ChatHistoryPreloadItem] = []
     private var lastScrollY: CGFloat?
@@ -217,6 +222,7 @@ final class ChatListLoomBody {
             ChatListLoomRows.applyFolderTagTheme(&context.theme, presentation: theme)
             return context
         }
+        ChatListFolderLoomPointer.register()
         let hostText = LoomHostText(limit: 19, keepsTextForRegistration: true)
         guard let screen = try? LoomScreenController(.bundled(id: "chatlist.list", bundle: .module), environment: environment,
                                                      hostTextRegistry: hostText) else { return nil }
@@ -250,7 +256,7 @@ final class ChatListLoomBody {
             screen.set("previewLines", .int(layout.messageLines))
         }
         applyRegramChatListPreferences()
-        screenResources.regramPreferencesDisposable.set((regramPreferenceChanges(accountId: context.peerId.toInt64()) |> deliverOnMainQueue).start(next: { _ in
+        screenResources.regramPreferencesDisposable.set((regramPreferenceChanges(accountId: context.peerId.toInt64(), keys: ["compactChatList", "chatListLines", "hideChatListSeparators", "features.communityAvatarTapAction"]) |> deliverOnMainQueue).start(next: { _ in
             applyRegramChatListPreferences()
         }))
         screenResources.backingObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeBackingPropertiesNotification, object: context.window, queue: .main) { [weak self] notification in
@@ -431,6 +437,7 @@ final class ChatListLoomBody {
             }
             let previousFirst = firstPagingRow
             ChatListLoomRows.apply(delta, entries: &entries, legacy: &legacy, order: &order)
+            updateShownFolder(prepared.folderId)
             publishAuctionText()
             publishFolderUpdateTitle()
             publishDeprecatedNotice()
@@ -468,6 +475,7 @@ final class ChatListLoomBody {
         }
         let previousFirst = firstPagingRow
         entries = result.entries
+        updateShownFolder(prepared.folderId)
         legacy = result.legacy
         publishTextAction()
         publishAuctionText()
@@ -577,6 +585,19 @@ final class ChatListLoomBody {
         }
     }
 
+    func selectNavigationEntry(_ id: UIChatListEntryId?) {
+        navigationEntryId = id
+        select(id.map { ChatListLoomRows.selectionKey($0, folderId: shownFolderId) })
+    }
+
+    private func updateShownFolder(_ folderId: Int32) {
+        guard shownFolderId != folderId else { return }
+        shownFolderId = folderId
+        if let navigationEntryId {
+            select(ChatListLoomRows.selectionKey(navigationEntryId, folderId: folderId))
+        }
+    }
+
     func select(_ key: String?) {
         guard selectedKey != key else { return }
         closeIdleReveal()
@@ -656,7 +677,7 @@ final class ChatListLoomBody {
     }
 
     func has(_ id: UIChatListEntryId) -> Bool {
-        entries[ChatListLoomRows.key(id)] != nil
+        entries[ChatListLoomRows.selectionKey(id, folderId: shownFolderId)] != nil
     }
 
     private func peerDropTarget(atWindowPoint point: NSPoint) -> PeerDropTarget? {
@@ -665,6 +686,17 @@ final class ChatListLoomBody {
                   let peer = item.renderedPeer.chatMainPeer?._asPeer() else { return nil }
             return .peer(peer)
         }
+    }
+
+    private func folderDragPeer(_ key: String) -> Peer? {
+        guard !isHiddenRow(key) else { return nil }
+        if let row = legacy[key] {
+            guard let item = row as? ChatListRowItem, case .chat = item.mode, !item.isGroup, !item.isAd, !item.isSecret, !item.hideContent,
+                  !context.isFrozen, let peer = item.peer, peer.id.namespace != Namespaces.Peer.SecretChat else { return nil }
+            return peer
+        }
+        guard let entry = entries[key]?.entry else { return nil }
+        return chatListFolderDragPeer(entry, savedMessages: cache.savedMessages, isFrozen: context.isFrozen)
     }
 
     func pinnedEntry(for key: String) -> UIChatListEntry? {
@@ -1073,6 +1105,9 @@ final class ChatListLoomBody {
             self.publishGraceBanner()
             self.publishSessionCard()
             self.updateStateCaptions()
+        }
+        ChatListFolderDrag.install(on: loomView, context: context) { [weak self] key in
+            self?.folderDragPeer(key)
         }
         loomView.peerDropTargets = { [weak self] point in
             self?.peerDropTarget(atWindowPoint: point)

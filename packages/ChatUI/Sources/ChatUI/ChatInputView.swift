@@ -1,5 +1,6 @@
 import Cocoa
-import MediaRecorderUI
+import ChatPermissions
+import MediaRecorder
 import TGUIKit
 import SwiftSignalKit
 import TelegramCore
@@ -17,10 +18,11 @@ import TelegramMediaUtils
 import InAppSettings
 import ChatHistoryModel
 import AlertsUI
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 import InputTextView
-import PremiumUI
+import FeatureNavigation
+import InputDataUI
 import InlineStickerLayer
 import AppAnalytics
 import ChatModeTypes
@@ -99,6 +101,13 @@ func chatInputNewsBar(_ state: ChatState, newsFeedEnabled: Bool) -> ChatInputNew
         return .news
     }
     return data.isMember ? .mute(isMuted: data.isMuted) : .join
+}
+
+struct ChatInputTextLock: Equatable {
+    let restriction: String
+    let boosts: Int32?
+    let allowed: [String]
+    let color: String
 }
 
 public class ChatInputView: View {
@@ -217,6 +226,7 @@ public class ChatInputView: View {
     private var stateView: ChatInputStateView?
     private var disallowText: Control?
     private var disallowAction: (() -> Void)?
+    private var shownTextLock: ChatInputTextLock?
     struct MessageEffectPreviewRequest {
         let generation: UUID
         weak var badge: NSView?
@@ -449,7 +459,8 @@ public class ChatInputView: View {
     private func updateRegramInputPreferences() {
         let settings = RegramPreferences.shared.settings(accountId: chatInteraction.context.peerId.toInt64())
         updateAttachments(chatInteraction.presentation, false)
-        var state = ChatInputView.sendButtonState(from: chatInteraction.presentation, hasRichDraft: chatInteraction.richTextDraft != nil || container.hasStagedFiles, canStopIncomingStreamingMessage: canStopIncomingStreamingMessage)
+        let hasRichDraft = (chatInteraction.presentation.textRestriction == nil && chatInteraction.richTextDraft != nil) || container.hasStagedFiles
+        var state = ChatInputView.sendButtonState(from: chatInteraction.presentation, hasRichDraft: hasRichDraft, canStopIncomingStreamingMessage: canStopIncomingStreamingMessage)
         if state.kind == .voice && settings["hideRecordingButton"].bool { state.kind = .send; state.isSendEnabled = false }
         updateSendButton(state, animated: false)
         updateLayout(size: frame.size, transition: .immediate)
@@ -533,7 +544,7 @@ public class ChatInputView: View {
 
         updateLocalizationAndTheme(theme: theme)
 
-        regramInputPreferences.set((regramPreferenceChanges(accountId: chatInteraction.context.peerId.toInt64()) |> deliverOnMainQueue).start(next: { [weak self] _ in self?.updateRegramInputPreferences() }))
+        regramInputPreferences.set((regramPreferenceChanges(accountId: chatInteraction.context.peerId.toInt64(), keys: ["hideChannelBottomButton", "hideRecordingButton", "disableSendAsButton", "mentionAsUserIdLink"]) |> deliverOnMainQueue).start(next: { [weak self] _ in self?.updateRegramInputPreferences() }))
         textInteractions.inputDidUpdate = { [weak self] state in
             guard let `self` = self else {
                 return
@@ -631,12 +642,13 @@ public class ChatInputView: View {
         }
         richDraftDisposable.set((chatInteraction.richTextDraftSignal |> deliverOnMainQueue).start(next: { [weak self] page in
             guard let self = self else { return }
-            if self.container.setRichDraft(page, theme: self.currentChatTheme ?? theme) {
+            let shownPage = self.chatInteraction.presentation.textRestriction == nil ? page : nil
+            if self.container.setRichDraft(shownPage, theme: self.currentChatTheme ?? theme) {
                 self.inputDidUpdateLayout(animated: true)
             }
             let sendState = ChatInputView.sendButtonState(
                 from: self.chatInteraction.presentation,
-                hasRichDraft: page != nil || self.container.hasStagedFiles,
+                hasRichDraft: shownPage != nil || self.container.hasStagedFiles,
                 canStopIncomingStreamingMessage: self.canStopIncomingStreamingMessage
             )
             self.updateSendButton(sendState, animated: true)
@@ -757,8 +769,12 @@ public class ChatInputView: View {
         window.remove(object: self, for: .Z, modifierFlags: [.command], forceCheckFlags: true)
         window.remove(object: self, for: .Z, modifierFlags: [.command, .shift], forceCheckFlags: true)
 
+        guard chatInteraction.presentation.textRestriction == nil else {
+            return
+        }
+
         let commandReturn: (NSEvent) -> KeyHandlerResult = { [weak self] event in
-            guard let self else { return .rejected }
+            guard let self, !ChatSilentSendShortcut.matches(event) else { return .rejected }
             return RegramInputReturnPolicy.handleCommandReturn(event, sendWithReturn: FastSettings.sendingType == .enter, responder: self.chatInteraction.interactionContext.window.firstResponder, inputRoot: self) ? .invoked : .rejected
         }
         window.set(handler: commandReturn, with: self, for: .Return, priority: .supreme, modifierFlags: [.command])
@@ -776,6 +792,10 @@ public class ChatInputView: View {
         if isInlineEditable {
             let sendRichDraft: (NSEvent) -> KeyHandlerResult = { [weak self] event -> KeyHandlerResult in
                 guard let self = self, self.chatInteraction.richTextDraft != nil else { return .rejected }
+                let silentResult = self.processRichDraftSilentSendShortcut(event)
+                if silentResult != .rejected {
+                    return silentResult
+                }
                 let marked = (self.chatInteraction.interactionContext.window.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
                 if RegramInputReturnPolicy.shouldSend(sendWithReturn: FastSettings.sendingType == .enter, modifiers: event.modifierFlags, hasMarkedText: marked) {
                     self.chatInteraction.sendMessage(false, nil, self.chatInteraction.presentation.messageEffect)
@@ -798,6 +818,10 @@ public class ChatInputView: View {
         } else if chatInteraction.richTextDraft != nil {
             let sendRichDraft: (NSEvent) -> KeyHandlerResult = { [weak self] event -> KeyHandlerResult in
                 guard let self = self, self.chatInteraction.richTextDraft != nil else { return .rejected }
+                let silentResult = self.processRichDraftSilentSendShortcut(event)
+                if silentResult != .rejected {
+                    return silentResult
+                }
                 let marked = (self.chatInteraction.interactionContext.window.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
                 if RegramInputReturnPolicy.shouldSend(sendWithReturn: FastSettings.sendingType == .enter, modifiers: event.modifierFlags, hasMarkedText: marked) {
                     self.chatInteraction.sendMessage(false, nil, self.chatInteraction.presentation.messageEffect)
@@ -829,12 +853,38 @@ public class ChatInputView: View {
         }
     }
     
+    private func textLock(_ state: ChatPresentationInterfaceState) -> ChatInputTextLock? {
+        guard let restriction = state.textRestriction else {
+            return nil
+        }
+        return ChatInputTextLock(
+            restriction: restriction,
+            boosts: state.textRestrictionBoosts,
+            allowed: state.allowedSendingKinds,
+            color: ChatInputStateLoomContent.color((currentChatTheme ?? theme).colors.darkGrayText)
+        )
+    }
+
     public func set(_ state: Updated_ChatTextInputState) {
+        guard chatInteraction.presentation.textRestriction == nil else {
+            return
+        }
         self.chatInteraction.update({
             $0.withUpdatedEffectiveInputState(state.textInputState())
         })
     }
     
+    private func processRichDraftSilentSendShortcut(_ event: NSEvent) -> KeyHandlerResult {
+        guard ChatSilentSendShortcut.matches(event) else { return .rejected }
+        let window = chatInteraction.interactionContext.window
+        if let input = window.firstResponder as? NSTextInputClient, input.hasMarkedText() { return .invokeNext }
+        guard let responder = window.firstResponder as? NSView, responder.isDescendant(of: self) else { return .invokeNext }
+        if !event.isARepeat, ChatSilentSendShortcut.isAvailable(for: chatInteraction) {
+            chatInteraction.sendMessage(true, nil, chatInteraction.presentation.messageEffect)
+        }
+        return .invoked
+    }
+
     private var markNextTextChangeToFalseActivity: Bool = false
     private var animatesInputLayout = true
 
@@ -842,9 +892,11 @@ public class ChatInputView: View {
         
         let interaction = self.chatInteraction
         let context = interaction.interactionContext
-        
+        let silent = ChatSilentSendShortcut.matches(event)
+        if silent, textView.inputView.hasMarkedText() { return false }
+        if silent && (event.isARepeat || !ChatSilentSendShortcut.isAvailable(for: interaction)) { return true }
         let sendWithReturn = FastSettings.sendingType == .enter
-        if RegramInputReturnPolicy.shouldSend(sendWithReturn: sendWithReturn, modifiers: event.modifierFlags, hasMarkedText: textView.inputView.hasMarkedText()) {
+        if silent || RegramInputReturnPolicy.shouldSend(sendWithReturn: sendWithReturn, modifiers: event.modifierFlags, hasMarkedText: textView.inputView.hasMarkedText()) {
             if let transcription = interaction.voiceTranscription, transcription.isActive {
                 transcription.perform(.edit)
                 return true
@@ -857,7 +909,7 @@ public class ChatInputView: View {
                     verifyAlert_button(for: context.window, information: L.chat.inputErrorMessageTooLong(text.length - Int(interaction.maxInputCharacters)), ok: L.alert.ok, cancel: "", option: L.premium.getPremiumDouble, successHandler: { result in
                         switch result {
                         case .thrid:
-                            showPremiumLimit(context: context, type: .caption(text.length))
+                            AppActions.perform(.featureShowPremiumLimit, context, (.caption(text.length), nil))
                         default:
                             break
                         }
@@ -867,7 +919,7 @@ public class ChatInputView: View {
                 return true
             }
             if !text.isEmpty || !interaction.presentation.interfaceState.forwardMessageIds.isEmpty || interaction.presentation.state == .editing || container.hasStagedFiles {
-                interaction.sendMessage(false, nil, interaction.presentation.messageEffect)
+                interaction.sendMessage(silent, nil, interaction.presentation.messageEffect)
                 if interaction.peerIsAccountPeer {
                     interaction.interactionContext.account.updateLocalInputActivity(peerId: interaction.activitySpace, activity: .typingText, isPresent: false)
                 }
@@ -996,8 +1048,8 @@ public class ChatInputView: View {
             case .htmlDemo:
                 return L.messages.placeholderSentMessage
             case .aiAssistant:
-                if contents.inputLockedReason != nil {
-                    return L.chat.inputViewCompactingConversation
+                if let reason = contents.inputLockedReason {
+                    return reason
                 }
                 return contents.inputPlaceholder ?? L.chat.inputViewMessageAIAssistant
             }
@@ -1010,8 +1062,8 @@ public class ChatInputView: View {
             return L.messages.placeholderSentMessage
         }
         
-        if let _ = permissionText(from: peer, for: .banSendText, cachedData: chatInteraction.presentation.cachedData), chatInteraction.presentation.state == .normal {
-            return L.channel.persmissionMessageBlock
+        if chatInteraction.presentation.textRestriction != nil, chatInteraction.presentation.state == .normal {
+            return document != nil ? "" : L.channel.persmissionMessageBlock
         }
         
 
@@ -1066,6 +1118,10 @@ public class ChatInputView: View {
         super.updateLocalizationAndTheme(theme: theme)
         let theme = (theme as! TelegramPresentationTheme)
         self.currentChatTheme = theme
+        if shownTextLock != nil, let lock = textLock(chatInteraction.presentation) {
+            shownTextLock = lock
+            document?.setDisallow(lock)
+        }
         document?.scheduleSync()
 
         recordingPanel?.updateLocalizationAndTheme(theme: theme)
@@ -1156,7 +1212,20 @@ public class ChatInputView: View {
         )
         self.updateSendButton(sendState, animated: animated)
 
-        let textPermissionChanged = permissionText(from: value.peer, for: .banSendText, cachedData: value.cachedData) != permissionText(from: oldValue.peer, for: .banSendText, cachedData: oldValue.cachedData)
+        let textPermissionChanged = value.textRestriction != oldValue.textRestriction
+            || value.textRestrictionBoosts != oldValue.textRestrictionBoosts
+            || (value.textRestriction != nil && value.allowedSendingKinds != oldValue.allowedSendingKinds)
+
+        if textPermissionChanged {
+            if value.textRestriction != nil, container.richDraftPreview != nil {
+                cancelInlineRichDraftStore()
+                storeInlineRichDraft(threadId: value.chatLocation.threadId)
+            }
+            if container.setRichDraft(value.textRestriction == nil ? chatInteraction.richTextDraft : nil, theme: currentChatTheme ?? theme) {
+                inputDidUpdateLayout(animated: animated)
+            }
+            updateRichDraftKeyHandlers()
+        }
 
         if value.effectiveInput != oldValue.effectiveInput || oldValue.state != value.state || textPermissionChanged {
             applyInput(value, prevState: oldValue, animated: animated, updatesLoomActions: false)
@@ -1183,7 +1252,7 @@ public class ChatInputView: View {
             urlPreviewChanged = false
         }
 
-        urlPreviewChanged = urlPreviewChanged || value.interfaceState.composeDisableUrlPreview != oldValue.interfaceState.composeDisableUrlPreview
+        urlPreviewChanged = urlPreviewChanged || value.interfaceState.effectiveComposeDisableUrlPreview != oldValue.interfaceState.effectiveComposeDisableUrlPreview
 
         let peerIsNotEqual = value.peer.flatMap(EnginePeer.init) != oldValue.peer.flatMap(EnginePeer.init)
 
@@ -1234,6 +1303,7 @@ public class ChatInputView: View {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        document?.viewportChanged()
         recordingPanel?.setWindow(window as? Window)
         refreshPluginAccessory()
     }
@@ -2054,16 +2124,22 @@ public class ChatInputView: View {
             morphGlassOut(into: glassMorphPanel, from: inputVisibleSlots)
         }
 
-        if let document, let peer = chatInteraction.presentation.peer, let text = permissionText(from: peer, for: .banSendText, cachedData: chatInteraction.presentation.cachedData), state == .normal {
+        if let document, let lock = textLock(chatInteraction.presentation), state == .normal {
             let context = chatInteraction.interactionContext
-            disallowAction = { [weak self] in
-                showModalText(for: context.window, text: text, theme: self?.currentChatTheme ?? theme)
+            shownTextLock = lock
+            disallowAction = { [weak document] in
+                document?.pasteIntoDisallow()
             }
             document.onDisallow = { [weak self] in
-                self?.disallowAction?()
+                guard let self, let lock = self.shownTextLock else { return }
+                if let boosts = lock.boosts {
+                    self.chatInteraction.boostToUnrestrict(.unblockText(boosts))
+                } else {
+                    showModalText(for: context.window, text: lock.restriction, theme: self.currentChatTheme ?? theme)
+                }
             }
-            document.setDisallow(text)
-        } else if let peer = chatInteraction.presentation.peer, let text = permissionText(from: peer, for: .banSendText, cachedData: chatInteraction.presentation.cachedData), state == .normal {
+            document.setDisallow(lock)
+        } else if let text = chatInteraction.presentation.textRestriction, state == .normal {
             let context = chatInteraction.interactionContext
             let current: Control
             if let view = self.disallowText {
@@ -2086,6 +2162,7 @@ public class ChatInputView: View {
             self.disallowText = nil
         } else if disallowAction != nil {
             disallowAction = nil
+            shownTextLock = nil
             document?.setDisallow(nil)
         }
 
@@ -2094,8 +2171,8 @@ public class ChatInputView: View {
         dictationRecordingPanel?.startDictation()
     }
     
-    private func updateTranscriptionSelection(_ selection: Range<Int>) {
-        guard isTranscribing else { return }
+    private func restoreComposerSelection(_ selection: Range<Int>) {
+        guard isTranscribing || chatInteraction.mode.customChatContents is ChatCustomComposer else { return }
         let length = textView.inputView.string.utf16.count
         let lower = max(0, min(selection.lowerBound, length))
         let upper = max(lower, min(selection.upperBound, length))
@@ -2111,7 +2188,8 @@ public class ChatInputView: View {
 
     private func applyInput(_ state: ChatPresentationInterfaceState, prevState: ChatPresentationInterfaceState, animated: Bool, updatesLoomActions: Bool) {
         
-        if let peer = state.peer, let _ = permissionText(from: peer, for: .banSendText, cachedData: state.cachedData), state.state == .normal {
+        let textLocked = state.textRestriction != nil && state.state == .normal
+        if textLocked {
             textView.inputView.isEditable = false
             textView.isHidden = false
         } else {
@@ -2126,9 +2204,9 @@ public class ChatInputView: View {
             }
         }
         
-        let input = state.effectiveInput
+        let input = textLocked ? ChatTextInputState() : state.effectiveInput
         
-        if isTranscribing {
+        if isTranscribing, !textLocked {
             textView.inputView.isEditable = true
             textView.isHidden = false
         }
@@ -2137,7 +2215,7 @@ public class ChatInputView: View {
         self.animatesInputLayout = animated && animatesInputLayout
         self.textView.set(input)
         self.animatesInputLayout = animatesInputLayout
-        updateTranscriptionSelection(input.selectionRange)
+        restoreComposerSelection(input.selectionRange)
         let placeholder = textPlaceholder
         if composer == nil || textView.placeholder != placeholder {
             self.textView.placeholder = placeholder
@@ -2367,14 +2445,17 @@ public class ChatInputView: View {
         return self.sendButton.currentActionView
     }
 
-    private static func sendButtonState(
+    static func sendButtonState(
         from value: ChatPresentationInterfaceState,
         hasRichDraft: Bool = false,
         canStopIncomingStreamingMessage: Bool = false
     ) -> ChatInputSendModel.State {
+        let input = value.inputForSending
+        let canSendText = value.textRestriction == nil
+        let hasRichDraft = hasRichDraft && canSendText
         let isInlineLoading: Bool = {
-            if let query = value.inputQueryResult, case let .contextRequestResult(peer, data) = query {
-                if let address = peer.addressName, "@\(address)" != value.effectiveInput.inputText {
+            if canSendText, let query = value.inputQueryResult, case let .contextRequestResult(peer, data) = query {
+                if let address = peer.addressName, "@\(address)" != input.inputText {
                     return data == nil
                 }
             }
@@ -2382,7 +2463,7 @@ public class ChatInputView: View {
         }()
 
         let hasInlineRequest: Bool = {
-            if let query = value.inputQueryResult, case .contextRequestResult = query {
+            if canSendText, let query = value.inputQueryResult, case .contextRequestResult = query {
                 return true
             }
             return false
@@ -2393,14 +2474,14 @@ public class ChatInputView: View {
             && !isInlineLoading
             && !hasInlineRequest
 
-        let hasContent = !value.effectiveInput.inputText.isEmpty
+        let hasContent = !input.inputText.isEmpty
             || !value.interfaceState.forwardMessageIds.isEmpty
             || value.state == .editing
             || value.chatMode.customChatLink != nil
             || hasRichDraft   // a structural rich draft is sendable even though the text input is empty
 
         let kind: ChatInputSendModel.State.Kind
-        if canStopIncomingStreamingMessage {
+        if canStopIncomingStreamingMessage && !(hasContent && value.chatMode.customChatContents is ChatCustomComposer) {
             kind = .stop
         } else if slowModeActive {
             let text: String
@@ -2415,7 +2496,7 @@ public class ChatInputView: View {
         } else if hasInlineRequest && !isInlineLoading {
             kind = .inlineCancel
         } else if hasContent, let stars = value.sendPaidMessageStars {
-            let messagesCount = (value.interfaceState.inputState.inputText.isEmpty ? 0 : 1) + value.interfaceState.forwardMessages.count
+            let messagesCount = (canSendText && !value.interfaceState.inputState.inputText.isEmpty ? 1 : 0) + value.interfaceState.forwardMessages.count
             kind = .paidStars(amount: stars.value * Int64(messagesCount))
         } else if hasContent {
             kind = .send
@@ -2423,7 +2504,7 @@ public class ChatInputView: View {
             kind = .voice
         }
 
-        let isSendEnabled: Bool = value.chatMode.customChatLink == nil || !value.effectiveInput.inputText.isEmpty
+        let isSendEnabled: Bool = value.chatMode.customChatLink == nil || !input.inputText.isEmpty
 
         return ChatInputSendModel.State(
             kind: kind,
@@ -2515,7 +2596,7 @@ public class ChatInputView: View {
            historyCount >= limit {
             return false
         }
-        return self.chatState == .normal || self.chatState == .editing || isTranscribing
+        return ((self.chatState == .normal || isTranscribing) && chatInteraction.presentation.textRestriction == nil) || self.chatState == .editing
     }
     
     
@@ -2546,7 +2627,7 @@ public class ChatInputView: View {
             // (which the flat clipboard can't carry). The attributed selection is archived by the copy path.
             // A media-bearing rich message → refetch it and seed the editor with its FULL content (media
             // included); the flat Document below can't carry media.
-            if #available(macOS 12, *), interaction.interactionContext.appConfiguration.isRichTextEditorEnabled, let refData = pasteboard.data(forType: .kRichTextMessageRef),
+            if #available(macOS 12, *), interaction.interactionContext.appConfiguration.isRichTextEditorEnabled, !interaction.assistantLayout, let refData = pasteboard.data(forType: .kRichTextMessageRef),
                let ref = String(data: refData, encoding: .utf8) {
                 let parts = ref.split(separator: ":").compactMap { Int64($0) }
                 if parts.count == 3 {
@@ -2555,14 +2636,12 @@ public class ChatInputView: View {
                     return true
                 }
             }
-            if #available(macOS 12, *), interaction.interactionContext.appConfiguration.isRichTextEditorEnabled, let data = pasteboard.data(forType: .kRichTextMessage),
+            if #available(macOS 12, *), interaction.interactionContext.appConfiguration.isRichTextEditorEnabled, !interaction.assistantLayout, let data = pasteboard.data(forType: .kRichTextMessage),
                let document = try? JSONDecoder().decode(Document.self, from: data) {
                 showRichTextEditor(chatInteraction: interaction, seeding: document)
                 return true
             }
-            // A fragment copied inside the rich editor itself (⌘C in the editor, pasted after closing it):
-            // same JSON `Document` payload under the editor's own pasteboard type.
-            if #available(macOS 12, *), interaction.interactionContext.appConfiguration.isRichTextEditorEnabled, let data = pasteboard.data(forType: .richTextEditorFragment),
+            if #available(macOS 12, *), interaction.interactionContext.appConfiguration.isRichTextEditorEnabled, !interaction.assistantLayout, let data = pasteboard.data(forType: .richTextEditorFragment),
                let document = try? JSONDecoder().decode(Document.self, from: data), !document.blocks.isEmpty {
                 showRichTextEditor(chatInteraction: interaction, seeding: document)
                 return true
@@ -2570,8 +2649,8 @@ public class ChatInputView: View {
 
             if let string = pasteboard.string(forType: .string) {
                 interaction.update { current in
-                    if let disabled = current.interfaceState.composeDisableUrlPreview, disabled.lowercased() == string.lowercased() {
-                        return current.updatedInterfaceState {$0.withUpdatedComposeDisableUrlPreview(nil)}
+                    if let disabled = current.interfaceState.effectiveComposeDisableUrlPreview, disabled.lowercased() == string.lowercased() {
+                        return current.updatedInterfaceState {$0.withUpdatedEffectiveComposeDisableUrlPreview(nil)}
                     }
                     return current
                 }

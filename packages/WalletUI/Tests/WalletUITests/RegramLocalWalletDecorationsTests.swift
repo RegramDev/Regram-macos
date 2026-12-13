@@ -2,7 +2,7 @@ import XCTest
 import TelegramCore
 import Postbox
 import WalletContext
-import RegramCore
+import RezaCore
 @testable import WalletUI
 
 @available(macOS 10.15, *)

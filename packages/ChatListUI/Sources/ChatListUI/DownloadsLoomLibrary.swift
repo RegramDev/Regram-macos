@@ -8,18 +8,18 @@ import FoundationUtils
 import TelegramContext
 import TelegramUtils
 import TelegramTheme
-import TelegramMediaUtils
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import MessageUtils
 import HiddenChats
-import GalleryUI
-import ChatUI
+import ChatHistoryModel
 import ChatModeTypes
 import InputDataUI
 import LoomCore
 import LoomTelegram
 import LoomUI
-import ChatHistoryModel
-import RegramCore
+import RezaCore
 
 public enum DownloadsLoomLibrary {
     public struct Screen {
@@ -31,17 +31,31 @@ public enum DownloadsLoomLibrary {
         let id: String
         let message: Message
         let file: TelegramMediaFile
-        let active: Bool
+
+        init(message: Message, file: TelegramMediaFile, active: Bool) {
+            self.id = (active ? "d" : "r") + LoomMediaImages.key(message.id)
+            self.message = message
+            self.file = file
+        }
 
         static func ==(lhs: Item, rhs: Item) -> Bool {
-            lhs.id == rhs.id && lhs.active == rhs.active && lhs.message.id == rhs.message.id && lhs.message.stableVersion == rhs.message.stableVersion && lhs.file.isEqual(to: rhs.file)
+            lhs.id == rhs.id && lhs.message.id == rhs.message.id && lhs.message.stableVersion == rhs.message.stableVersion && lhs.file.isEqual(to: rhs.file)
+        }
+    }
+
+    struct Items: Equatable {
+        var active: [Item] = []
+        var recent: [Item] = []
+
+        func first(where predicate: (Item) -> Bool) -> Item? {
+            active.first(where: predicate) ?? recent.first(where: predicate)
         }
     }
 
     final class State {
-        var items: [Item] = []
+        var items = Items()
         var isReady = false
-        var fileCaptionTop = 38 - TextSystem.singleLineHeight(for: .normal(12.5))
+        var fileCaptionHeight = TextSystem.singleLineHeight(for: .normal(12.5))
         var statuses: [String: MediaResourceStatus] = [:]
         var statusDisposables: [String: Disposable] = [:]
         var fetches: [String: Disposable] = [:]
@@ -78,17 +92,19 @@ public enum DownloadsLoomLibrary {
                 state.isReady = true
                 var live = Set<String>()
                 var thumbs: [String: LoomMediaImages.Item] = [:]
-                for item in list {
-                    live.insert(item.id)
-                    if let thumb = LoomMediaImages.Item.messageThumbnail(account: context.account, message: item.message, fileName: item.file.fileName) {
-                        thumbs[LoomMediaImages.key(item.message.id)] = thumb
+                for items in [list.active, list.recent] {
+                    for item in items {
+                        live.insert(item.id)
+                        if let thumb = LoomMediaImages.Item.messageThumbnail(account: context.account, message: item.message, fileName: item.file.fileName) {
+                            thumbs[LoomMediaImages.key(item.message.id)] = thumb
+                        }
+                        guard state.statusDisposables[item.id] == nil else { continue }
+                        let id = item.id
+                        state.statusDisposables[id] = (chatMessageFileStatus(context: context, message: item.message, file: item.file) |> deliverOnMainQueue).start(next: { status in
+                            state.statuses[id] = status
+                            update(record(state, permissions: permissions))
+                        })
                     }
-                    guard state.statusDisposables[item.id] == nil else { continue }
-                    let id = item.id
-                    state.statusDisposables[id] = (chatMessageFileStatus(context: context, message: item.message, file: item.file) |> deliverOnMainQueue).start(next: { status in
-                        state.statuses[id] = status
-                        update(record(state, permissions: permissions))
-                    })
                 }
                 for (id, disposable) in state.statusDisposables where !live.contains(id) {
                     disposable.dispose()
@@ -97,12 +113,12 @@ public enum DownloadsLoomLibrary {
                 }
                 images?.update(thumbs)
                 update(record(state, permissions: permissions))
-                _ = markAllRecentDownloadItemsAsSeen(postbox: context.account.postbox).start()
+                _ = context.engine.markRecentDownloadsSeen().start()
             })
             let fontDisposable = (appearanceSignal |> deliverOnMainQueue).start(next: { appearance in
-                let top = 38 - TextSystem.singleLineHeight(for: appearance.presentation.fonts.normal(12.5))
-                guard state.fileCaptionTop != top else { return }
-                state.fileCaptionTop = top
+                let height = TextSystem.singleLineHeight(for: appearance.presentation.fonts.normal(12.5))
+                guard state.fileCaptionHeight != height else { return }
+                state.fileCaptionHeight = height
                 if state.isReady { update(record(state, permissions: permissions)) }
             })
             return {
@@ -136,14 +152,12 @@ public enum DownloadsLoomLibrary {
             guard let item = args.first.flatMap({ state.item($0.text) }) else { return }
             let messageId = item.message.id
             var knownResourceIds = Set<MediaResourceId>([item.file.resource.id])
-            if item.active {
-                messageMediaFileCancelInteractiveFetch(context: context, messageId: messageId, file: item.file)
-            }
-            for other in state.items where other.message.id == messageId {
+            for other in state.items.active where other.message.id == messageId {
                 knownResourceIds.insert(other.file.resource.id)
-                if other.active {
-                    messageMediaFileCancelInteractiveFetch(context: context, messageId: messageId, file: other.file)
-                }
+                messageMediaFileCancelInteractiveFetch(context: context, messageId: messageId, file: other.file)
+            }
+            for other in state.items.recent where other.message.id == messageId {
+                knownResourceIds.insert(other.file.resource.id)
             }
             let signal = context.account.postbox.transaction { transaction -> [MediaResourceId] in
                 var resourceIds = knownResourceIds
@@ -174,62 +188,18 @@ public enum DownloadsLoomLibrary {
             _ = signal.start()
         }
         libraries.implementAction("downloads.clearRecent") { _, _ in
-            _ = clearRecentDownloadList(postbox: context.account.postbox).start()
+            _ = context.engine.clearRecentDownloads().start()
         }
         return Screen(libraries: libraries, images: images)
     }
 
-    static func items(context: any AccountContextProtocol, searchValue: Signal<String, NoError>) -> Signal<[Item], NoError> {
-        let recent = recentDownloadItems(postbox: context.account.postbox) |> map { items in
-            items.compactMap { value -> RenderedRecentDownloadItem? in
-                let effectiveMedia = value.message.effectiveMedia
-                guard var media: Media = effectiveMedia.first(where: { ($0 as? TelegramMediaFile)?.resource.id.stringRepresentation == value.resourceId }) ?? effectiveMedia.first else {
-                    return nil
-                }
-                var resourceId = value.resourceId
-                var size: Int64?
-                if let file = media as? TelegramMediaFile {
-                    size = file.size
-                    if value.resourceId != file.resource.id.stringRepresentation {
-                        for alternative in file.alternativeRepresentations where alternative.resource.id.stringRepresentation == value.resourceId {
-                            media = alternative
-                            resourceId = value.resourceId
-                            size = value.size
-                            break
-                        }
-                    }
-                }
-                return RenderedRecentDownloadItem(message: value.message.withUpdatedMedia([media]), timestamp: value.timestamp, isSeen: value.isSeen, resourceId: resourceId, size: size ?? 0)
-            }
+    static func items(context: any AccountContextProtocol, searchValue: Signal<String, NoError>) -> Signal<Items, NoError> {
+        let recent = context.engine.recentDownloadMessages()
+        guard let fetchManager = accountFetchManager(for: context) as? FetchManagerImpl else {
+            preconditionFailure("Downloads require FetchManagerImpl")
         }
-        let active = (accountFetchManager(for: context) as! FetchManagerImpl).entriesSummary |> mapToSignal { entries -> Signal<[Message], NoError> in
-            let messageEntries: [(id: MessageId, entry: FetchManagerEntrySummary)] = entries.compactMap { entry in
-                if case let .messageId(id) = entry.id.locationKey {
-                    return (id, entry)
-                }
-                return nil
-            }
-            if messageEntries.isEmpty {
-                return .single([])
-            }
-            return context.account.postbox.transaction { transaction -> [Message] in
-                messageEntries.compactMap { id, entry -> Message? in
-                    guard let message = transaction.getMessage(id) else { return nil }
-                    let effectiveMedia = message.effectiveMedia
-                    guard var media: Media = effectiveMedia.first(where: { ($0 as? TelegramMediaFile)?.resource.id == entry.resourceReference.resource.id }) ?? effectiveMedia.first else {
-                        return nil
-                    }
-                    if let file = media as? TelegramMediaFile, file.resource.id != entry.resourceReference.resource.id {
-                        for alternative in file.alternativeRepresentations where alternative.resource.id == entry.resourceReference.resource.id {
-                            media = alternative
-                            break
-                        }
-                    }
-                    return message.withUpdatedMedia([media])
-                }
-            }
-        }
-        return combineLatest(queue: .mainQueue(), searchValue, active, recent, HiddenChatsContext.context(for: context.account).visibility) |> map { search, active, recent, visibility -> [Item] in
+        let active = fetchManager.entriesSummary |> mapToSignal(context.engine.activeDownloadMessages)
+        return combineLatest(queue: .mainQueue(), searchValue, active, recent, HiddenChatsContext.context(for: context.account).visibility) |> map { search, active, recent, visibility in
             let query = search.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             func matches(_ message: Message, _ file: TelegramMediaFile) -> Bool {
                 if query.isEmpty {
@@ -243,18 +213,14 @@ public enum DownloadsLoomLibrary {
                 }
                 return false
             }
-            var items: [Item] = []
-            for message in active where visibility.isVisible(message) {
-                if let file = message.file, matches(message, file) {
-                    items.append(Item(id: "d" + LoomMediaImages.key(message.id), message: message, file: file, active: true))
-                }
+            func item(_ message: Message, active: Bool) -> Item? {
+                guard visibility.isVisible(message), let file = message.file, matches(message, file) else { return nil }
+                return Item(message: message, file: file, active: active)
             }
-            for value in recent where visibility.isVisible(value.message) {
-                if let file = value.message.file, matches(value.message, file) {
-                    items.append(Item(id: "r" + LoomMediaImages.key(value.message.id), message: value.message, file: file, active: false))
-                }
-            }
-            return items
+            return Items(
+                active: active.compactMap { item($0, active: true) },
+                recent: recent.compactMap { item($0, active: false) }
+            )
         } |> distinctUntilChanged
     }
 
@@ -262,29 +228,26 @@ public enum DownloadsLoomLibrary {
         let state = State()
         for entry in entries {
             guard let file = entry.message.file else { continue }
-            let item = Item(id: (entry.active ? "d" : "r") + LoomMediaImages.key(entry.message.id), message: entry.message, file: file, active: entry.active)
-            state.items.append(item)
+            let item = Item(message: entry.message, file: file, active: entry.active)
+            if entry.active {
+                state.items.active.append(item)
+            } else {
+                state.items.recent.append(item)
+            }
             state.statuses[item.id] = entry.status
         }
         return record(state, permissions: Permissions(context: context))
     }
 
     static func record(_ state: State, permissions: Permissions) -> Value {
-        var active: [Value] = []
-        var recent: [Value] = []
-        for item in state.items {
-            let value = record(item, status: state.statuses[item.id], permissions: permissions)
-            if item.active {
-                active.append(value)
-            } else {
-                recent.append(value)
-            }
+        func row(_ item: Item) -> Value {
+            record(item, status: state.statuses[item.id], permissions: permissions)
         }
         return .record([
             "ready": .bool(true),
-            "active": .list(active),
-            "recent": .list(recent),
-            "fileCaptionTop": .double(Double(state.fileCaptionTop)),
+            "active": .list(state.items.active.map(row)),
+            "recent": .list(state.items.recent.map(row)),
+            "fileCaptionHeight": .double(Double(state.fileCaptionHeight)),
         ])
     }
 
@@ -307,15 +270,15 @@ public enum DownloadsLoomLibrary {
         let canSave = regramCanSaveMessage(message, accountId: context.peerId.toInt64(), cachedData: nil)
         return .record([
             "id": .string(item.id),
-            "name": .string(file.fileName ?? L.media.unknownFileName),
-            "meta": .string("\(dataSizeString(file.size ?? 0, formatting: DataSizeStringFormatting.current)) • \(date)"),
+            "fileName": file.fileName.map(Value.string) ?? .null,
+            "sizeText": .string(dataSizeString(file.size ?? 0, formatting: DataSizeStringFormatting.current)),
+            "date": .string(date),
             "thumb": .string(LoomMediaImages.name(LoomMediaImages.key(message.id))),
-            "preview": .bool(firstImageRepresentation(file.previewRepresentations) != nil),
+            "previewCount": .int(file.previewRepresentations.count),
             "status": .string(statusName),
             "progress": .double(progress),
-            "canSave": .bool(canSave),
+            "copyProtected": .bool(!canSave),
             "canForward": .bool(canForwardMessage(message, chatInteraction: permissions)),
-            "label": .string(file.fileName ?? L.media.unknownFileName),
         ])
     }
 
@@ -350,19 +313,17 @@ public enum DownloadsLoomLibrary {
         }
         state.interaction = interaction
         if item.file.isGraphicFile, lockdownFileRule(item.file) == .allow {
-            showChatGallery(context: context, message: item.message, interaction, nil, type: .recentDownloaded, chatMode: nil, chatLocation: nil)
+            ChatListUIHooks.shared.showRecentDownloadedGallery(context, item.message, interaction)
         } else {
-            QuickLookPreview.current.show(context: context, with: item.file, stableId: item.message.chatStableId, interaction)
+            ChatListUIHooks.shared.showQuickLookPreview(context, item.file, item.message.chatStableId, interaction)
         }
     }
 
     static func goto<Context: AccountContextProtocol>(_ messageId: MessageId, context: Context) {
         let navigation = context.bindings.rootNavigation()
         let focusTarget = ChatFocusTarget(messageId: messageId, string: nil)
-        if let current = navigation.controller as? ChatController<Context>, current.chatInteraction.peerId == messageId.peerId {
-            current.chatInteraction.focusMessageId(nil, focusTarget, .center(id: AnyHashable(0), innerId: nil, animated: true, focus: .init(focus: true, action: nil), inset: 0))
-        } else {
-            ChatUIHooks.shared.navigateToChatWithFocus(navigation, context, .peer(messageId.peerId), focusTarget, nil)
+        if AppActions.perform(.chatFocusMessage, context, (navigation.controller, messageId.peerId, focusTarget, false, true)) != true {
+            AppActions.perform(.chatNavigateToChatWithFocus, context, (navigation, .peer(messageId.peerId), focusTarget, nil))
         }
     }
 }

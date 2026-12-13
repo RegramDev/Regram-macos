@@ -207,9 +207,10 @@ final class ChatLoomBubbleImages {
         }
     }
 
-    func sticker(_ file: TelegramMediaFile, account: Account, size: CGSize, fallback: String = "") -> String? {
+    func sticker(_ file: TelegramMediaFile, account: Account, size: CGSize, message: Message? = nil, fallback: String = "") -> String? {
         let scale = System.backingScale
-        let name = "\(prefix)sticker.\(file.fileId.id).\(file.resource.id.stringRepresentation).\(size.width).\(size.height).\(scale)"
+        let messageKey = message.map { ".\($0.id.peerId.toInt64()).\($0.id.namespace).\($0.id.id)" } ?? ""
+        let name = "\(prefix)sticker.\(file.fileId.id).\(file.resource.id.stringRepresentation)\(messageKey).\(size.width).\(size.height).\(scale)"
         if let index = entries.index(forKey: name) {
             let stored = entries.keys[index]
             retain(stored)
@@ -230,7 +231,12 @@ final class ChatLoomBubbleImages {
         }
         let placeholder = bundled ?? Self.stickerPlaceholder(fallback, size: size, scale: scale)
         let cached = placeholder.map { TransformImageResult($0, bundled != nil) }
-        let source = LoomMessageImages.emoji(postbox: account.postbox, file: file, scale: scale)
+        let source: LoomMessageImages.Source
+        if let message {
+            source = LoomMessageImages.staticSticker(postbox: account.postbox, reference: .message(message: MessageReference(message), media: file), scale: scale)
+        } else {
+            source = LoomMessageImages.emoji(postbox: account.postbox, file: file, scale: scale)
+        }
         let dimensions = source.dimensions.width > 0 && source.dimensions.height > 0 ? source.dimensions : size
         let arguments = TransformImageArguments(corners: ImageCorners(), imageSize: dimensions.aspectFitted(size),
                                                 boundingSize: size, intrinsicInsets: NSEdgeInsets(), scale: scale)
@@ -575,13 +581,17 @@ enum ChatLoomReplyBar {
     }
 
     private static var cache: [Key: CGImage] = [:]
+    private static let cacheLock = NSLock()
     static let cacheLimit = 64
 
     static func image(colors: PeerNameColors.Colors, size: CGSize, scale: CGFloat) -> CGImage? {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, size.height <= 4096,
               scale.isFinite, scale > 0 else { return nil }
         let key = Key(colors: [colors.main, colors.secondary, colors.tertiary].map { $0?.argb ?? 0 }, width: size.width, height: size.height, scale: scale)
-        if let cached = cache[key] { return cached }
+        cacheLock.lock()
+        let cached = cache[key]
+        cacheLock.unlock()
+        if let cached { return cached }
         let image = generateImage(size, contextGenerator: { size, ctx in
             ctx.clear(CGRect(origin: .zero, size: size))
             ctx.translateBy(x: 0, y: size.height)
@@ -591,8 +601,10 @@ enum ChatLoomReplyBar {
                                tintColor: colors.main, secondaryTintColor: colors.secondary, tertiaryTintColor: colors.tertiary)
         }, scale: scale)
         guard let image else { return nil }
+        cacheLock.lock()
         if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }
         cache[key] = image
+        cacheLock.unlock()
         return image
     }
 }
@@ -648,6 +660,7 @@ struct ChatLoomTextBubble {
         let suffix: String
         let text: Text
         var morph = false
+        var updatesImmediately = false
     }
 
     enum Region: String {
@@ -1069,7 +1082,14 @@ struct ChatLoomTextBubble {
                 return nil
             }
             let morph = part.morph || part.suffix == "ptv" || part.suffix == "pa"
-            let flags: Value = morph ? .record(LoomRecord(shape: Self.morphFlagsShape, values: [.string(part.suffix)])) : part.text.flags
+            let flags: Value
+            if part.updatesImmediately {
+                flags = .record(LoomRecord(["immediate": .bool(true)]))
+            } else if morph {
+                flags = .record(LoomRecord(shape: Self.morphFlagsShape, values: [.string(part.suffix)]))
+            } else {
+                flags = part.text.flags
+            }
             return partValue(part.text, flags: flags, spans: spans[partStart + index])
         }
         let markValues = extras.marks.enumerated().map { index, mark -> Value in
@@ -1400,6 +1420,7 @@ final class ChatLoomDrawnRows {
 
     func mediaControl(source: String, size: NSSize) -> LoomNativeControl? {
         if source == ChatLoomDrawnStarsReactionEffect.source { return ChatLoomDrawnStarsReactionEffect() }
+        if let control = ChatDrawnWidgetControl.make(owner: self, source: source, size: size) { return control }
         if let control = ChatLoomDrawnRowChrome.control(source: source, owner: self, size: size) { return control }
         if let control = ChatLoomDrawnService.mediaControl(owner: self, source: source, size: size) { return control }
         if let control = ChatLoomDrawnAudioLive.live(for: self)?.control(source: source, size: size) { return control }
@@ -1524,7 +1545,7 @@ final class ChatLoomDrawnRows {
                     shareFrame = CGRect(x: x, y: bubble.maxY - side + 3, width: side, height: side)
                 } else {
                     let stamp = item.drawnStampFrame
-                    let y = stacked ? max(34, stamp.maxY) : stamp.maxY
+                    let y = stacked ? stamp.maxY + 34 : stamp.maxY
                     shareFrame = CGRect(x: item.width - 20.0 - side, y: y, width: side, height: side)
                 }
                 let frame = ChatRowGeometry.quickTranslationFrame(shareFrame: shareFrame, stacked: stacked, rowHeight: item.height)

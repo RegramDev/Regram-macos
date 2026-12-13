@@ -1,6 +1,6 @@
 import Cocoa
 import SwiftSignalKit
-import RegramCore
+import RezaCore
 
 struct InputDataIdentifier: Hashable {
     let value: String

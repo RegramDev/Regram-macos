@@ -1,7 +1,10 @@
 import Foundation
+import HTMLBubbles
 import WidgetEngineXPC
 
 func installWidgetEngineService() {
-    let serviceName = WidgetEngineXPC.embeddedServiceName() ?? "app.regram.macos.WidgetService"
-    WidgetEngineXPC.install(serviceName: serviceName)
+    WidgetEngineXPC.install(resolvingServiceName: { WidgetEngineXPC.embeddedServiceName() ?? "app.reza.macos.WidgetService" })
+    HTMLWidgetSnapshot.previewHostFactory = { html, theme, width, options, renderer in
+        WidgetEngineXPC.makePreviewHost(html: html, theme: theme, width: width, options: options, renderer: renderer)
+    }
 }

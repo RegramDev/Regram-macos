@@ -4,14 +4,14 @@ import PackageDescription
 
 let deps: [(String, String)] = [
     ("SharedCore", "../SharedCore"),
-    ("HiddenChats", "../HiddenChats"),
     ("TelegramTheme", "../TelegramTheme"),
     ("TelegramContext", "../TelegramContext"),
     ("TelegramUtils", "../TelegramUtils"),
-    ("QuickSwitcher", "../QuickSwitcher"),
-    ("RegramServices", "../RegramServices"),
+    ("RezaServices", "../RezaServices"),
     ("InlineStickerLayer", "../InlineStickerLayer"),
     ("InputDataUI", "../InputDataUI"),
+    ("FeatureNavigation", "../FeatureNavigation"),
+    ("HiddenChatHooks", "../HiddenChatHooks"),
     ("ShortPeerRow", "../ShortPeerRow"),
 ]
 

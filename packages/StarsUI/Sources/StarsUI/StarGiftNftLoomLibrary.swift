@@ -2,7 +2,7 @@ import ChatHistoryModel
 import Cocoa
 import CoreText
 import Foundation
-import RegramCore
+import RezaCore
 import TGUIKit
 import UniqueGiftBackground
 import TelegramCore
@@ -14,18 +14,16 @@ import InAppSettings
 import TelegramTheme
 import TelegramContext
 import InlineStickers
-import Reactions
 import TelegramUtils
+import FeatureNavigation
 import InputDataUI
 import AvatarUI
-import AlertsUI
+import ModalAlerts
 import TelegramMediaUtils
 import TelegramMedia
-import LocalAnimations
 import CurrencyFormat
-import PremiumStatusUI
+import PremiumStatusViews
 import SceneEffects
-import PremiumUI
 import DateUtils
 import FoundationUtils
 import InputView
@@ -537,7 +535,7 @@ public enum StarGiftNftLoomLibrary {
                 && AppActions.perform(.starsCanManageOnchainGift, context, gift) != true
         }
 
-        func okText(_ context: (any AccountContextProtocol)) -> String {
+        func okText(_ context: (any AccountContextProtocol), localUpgradePurchaseId: UUID? = nil) -> String {
             if isConfirmingOnchainSale {
                 return L.starGift.nftControllerWaitingForConfirmation
             }
@@ -545,7 +543,12 @@ public enum StarGiftNftLoomLibrary {
                 return L.starGift.nftAcceptGift
             }
             switch source {
-            case .preview:
+            case let .preview(_, preview):
+                if localUpgradePurchaseId != nil,
+                   let generic = gift.generic,
+                   let price = regramLocalGiftUpgradePrice(gift: generic, preview: preview, at: context.timestamp) {
+                    return L.gift.upgradePay(L.star.listItemCount(Int(price)))
+                }
                 return L.modal.ok
             case let .quickLook(peer, gift):
                 if let purpose {
@@ -763,7 +766,7 @@ public enum StarGiftNftLoomLibrary {
         private var state: State
 
         var opensWithoutButton: Bool {
-            state.okText(context).isEmpty
+            state.okText(context, localUpgradePurchaseId: localUpgradePurchaseId).isEmpty
         }
         private var started = false
         private var observers: [UUID: (Value) -> Void] = [:]
@@ -1956,7 +1959,7 @@ public enum StarGiftNftLoomLibrary {
                         case .premiumRequired:
                             showModalText(for: targetWindow, text: L.gift.uniqueNeedsPremium, callback: { [weak self, weak targetWindow] _ in
                                 guard let self, let targetWindow, self.wearAction.isActive, canPresent() else { return }
-                                prem(with: PremiumBoardingController(context: self.context, source: .emoji_status, openFeatures: true), for: targetWindow)
+                                StarsHooks.shared.openPremiumEmojiStatus(self.context, targetWindow)
                             })
                         case let .boostRequired(channel, stats, myStatus):
                             ModalMorphContextSource.withSource(morphSource) {
@@ -2450,7 +2453,7 @@ public enum StarGiftNftLoomLibrary {
                     _ = localDetails.wear(false, window: window)
                     return
                 }
-                context.reactions.setStatus(file, peer: owner._asPeer(), timestamp: context.timestamp, timeout: nil, fromRect: nil, starGift: gift)
+                StarsHooks.shared.setReactionStatus(context, file, owner._asPeer(), context.timestamp, gift)
             } else if let owner {
                 updateState { current in
                     switch current.source {
@@ -2579,16 +2582,16 @@ public enum StarGiftNftLoomLibrary {
                 }
                 items.append(ContextMenuItem(peer._asPeer().displayTitle, handler: { [weak self] in
                     self?.openPeer(peer, toChat: true)
-                }, itemImage: MenuAnimation.menu_open_profile.value))
+                }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_open_profile")))
                 if let username = peer.addressName {
                     items.append(ContextMenuItem("\(username)", handler: { [weak self] in
                         self?.openPeer(peer, toChat: true)
-                    }, itemImage: MenuAnimation.menu_atsign.value))
+                    }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_atsign")))
                 }
                 if case let .known(about) = result.1, let about, !about.isEmpty {
                     items.append(ContextMenuItem(about, handler: { [weak self] in
                         self?.openPeer(peer, toChat: true)
-                    }, itemImage: MenuAnimation.menu_bio.value, removeTail: false, overrideWidth: 200))
+                    }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_bio"), removeTail: false, overrideWidth: 200))
                 }
                 screen.showMenu(items)
             })
@@ -2719,7 +2722,7 @@ public enum StarGiftNftLoomLibrary {
 
         func buildStateValue() -> Value {
             let modalWidth: CGFloat = 340
-            let okText = state.okText(context)
+            let okText = state.okText(context, localUpgradePurchaseId: localUpgradePurchaseId)
             let okHidden = okText.isEmpty
             let uniqueGift = state.gift.unique
             let canManageListing = uniqueGift.map {
@@ -2896,7 +2899,7 @@ public enum StarGiftNftLoomLibrary {
                 wearTooltip = ""
             }
 
-            let headerValue: Value = .record([
+            let headerFields: [String: Value] = [
                 "height": .double(Double(headerHeight)),
                 "titleSpans": StarGiftLoomFormat.spans(titleAttr, defaultColor: .white, emojiFiles: &emojiFiles),
                 "titleHostSpans": titleHostSpans,
@@ -2926,7 +2929,8 @@ public enum StarGiftNftLoomLibrary {
                 "showCraftButton": .bool(showCraftButton),
                 "actions": .list(actionsList),
                 "menuItems": .list(menuItems),
-            ])
+            ]
+            let headerValue: Value = .record(headerFields)
 
             let showTopBlockchainInfo = !state.source.isCrafting && state.gift.unique?.giftAddress != nil && state.gift.unique?.hostPeerId != nil
             let visibility = state.profileVisibility
@@ -2940,17 +2944,6 @@ public enum StarGiftNftLoomLibrary {
 
             let tableValue = state.converted && !state.source.isCrafting ? buildTableValue(modalWidth: modalWidth) : .record(["leftWidth": .double(80), "rows": .list([])])
 
-            let wearTitle: String
-            let wearInfo: String
-            if case let .previewWear(_, gift) = state.source {
-                wearTitle = L.star.nftWearTitle("\(gift.title) #\(gift.number)")
-                wearInfo = L.star.nftWearInfo
-            } else {
-                wearTitle = ""
-                wearInfo = ""
-            }
-
-            let optionsList = (!state.converted && !state.source.isCrafting) ? buildOptionsList() : []
             let hasToggle: Bool = {
                 switch state.source {
                 case .giftUpgrade: return false
@@ -2984,9 +2977,6 @@ public enum StarGiftNftLoomLibrary {
                 "showProfileVisibility": .bool(showProfileVisibility),
                 "profileSaved": .bool(visibility?.saved ?? false),
                 "table": tableValue,
-                "wearTitle": .string(wearTitle),
-                "wearInfo": .string(wearInfo),
-                "options": .list(optionsList),
             ])
         }
 
@@ -3007,38 +2997,38 @@ public enum StarGiftNftLoomLibrary {
         private func buildMenuItems(uniqueGift: StarGift.UniqueGift?) -> [Value] {
             guard let uniqueGift, !state.source.isWearing else { return [] }
             var items: [Value] = []
-            func item(id: String, title: String, icon: LocalAnimatedSticker?, destructive: Bool = false) -> Value {
+            func item(id: String, title: String, icon: String?, destructive: Bool = false) -> Value {
                 var r: [String: Value] = ["id": .string(id), "title": .string(title)]
-                if let icon { r["icon"] = .string(icon.rawValue) }
+                if let icon { r["icon"] = .string(icon) }
                 if destructive { r["destructive"] = .bool(true) }
                 return .record(r)
             }
             let owner = state.owner?._asPeer()
             let visibility = state.profileVisibility
             if let purchase = state.localPurchase, purchase.savedToProfile {
-                items.append(item(id: "pin", title: purchase.pinnedToTop ? L.message.contextUnpin : L.message.contextPin, icon: purchase.pinnedToTop ? .menu_unpin : .menu_pin))
+                items.append(item(id: "pin", title: purchase.pinnedToTop ? L.message.contextUnpin : L.message.contextPin, icon: purchase.pinnedToTop ? "menu_unpin" : "menu_pin"))
             } else if case let .peerId(peerId) = uniqueGift.owner,
                peerId == context.peerId || owner?.groupAccess.isCreator == true,
                let pinnedInfo = state.pinnedInfo, visibility?.saved != false {
-                items.append(item(id: "pin", title: pinnedInfo.pinnedInfo ? L.message.contextUnpin : L.message.contextPin, icon: pinnedInfo.pinnedInfo ? .menu_unpin : .menu_pin))
+                items.append(item(id: "pin", title: pinnedInfo.pinnedInfo ? L.message.contextUnpin : L.message.contextPin, icon: pinnedInfo.pinnedInfo ? "menu_unpin" : "menu_pin"))
             }
             if !state.isLocalGift {
-                items.append(item(id: "copyLink", title: L.modal.copyLink, icon: .menu_copy_link))
-                items.append(item(id: "share", title: L.story.myInputShare, icon: .menu_share))
+                items.append(item(id: "copyLink", title: L.modal.copyLink, icon: "menu_copy_link"))
+                items.append(item(id: "share", title: L.story.myInputShare, icon: "menu_share"))
             }
 
             if case let .peerId(peerId) = uniqueGift.owner, peerId == context.peerId,
                (uniqueGift.flags.contains(.isThemeAvailable) || (state.isLocalGift && uniqueGift.peerColor != nil)) {
-                items.append(item(id: "setAsTheme", title: state.isLocalGift ? translate(key: "SelectColor.UseGift.Title", []) : L.gift.contextMenuSetAsTheme, icon: .menu_change_colors))
+                items.append(item(id: "setAsTheme", title: state.isLocalGift ? translate(key: "SelectColor.UseGift.Title", []) : L.gift.contextMenuSetAsTheme, icon: "menu_change_colors"))
             }
             if !uniqueGift.isMySale, case let .peerId(peerId) = uniqueGift.owner, peerId == context.peerId || owner?.groupAccess.isCreator == true {
                 if let visibility, !state.acceptsOnchainGift {
-                    items.append(item(id: "toggleVisibility", title: visibility.saved ? L.gift.viewContextHideFromProfile : L.gift.viewContextShowOnProfile, icon: visibility.saved ? .menu_eye_slash : .menu_eye))
+                    items.append(item(id: "toggleVisibility", title: visibility.saved ? L.gift.viewContextHideFromProfile : L.gift.viewContextShowOnProfile, icon: visibility.saved ? "menu_eye_slash" : "menu_eye"))
                 }
                 if !state.isLocalGift {
-                    items.append(item(id: "transfer", title: L.gift.transferConfirmationTransferFree, icon: .menu_replace))
+                    items.append(item(id: "transfer", title: L.gift.transferConfirmationTransferFree, icon: "menu_replace"))
                     if uniqueGift.craftChancePermille != nil {
-                        items.append(item(id: "craft", title: L.starGift.craftMenuItem, icon: .menu_craft))
+                        items.append(item(id: "craft", title: L.starGift.craftMenuItem, icon: "menu_craft"))
                     }
                 }
             }
@@ -3046,30 +3036,30 @@ public enum StarGiftNftLoomLibrary {
             if !state.isLocalGift, !state.isConfirmingOnchainSale, !onchainSale || !StarsHooks.shared.restrictGiftResaleToStars, AppActions.perform(.starsCanManageOnchainGift, context, uniqueGift) == true {
                 if !onchainSale {
                     let isListed = uniqueGift.resell != nil
-                    items.append(item(id: isListed ? "unlist" : "sell", title: isListed ? L.star.nftUnlist : L.star.nftSell, icon: .menu_fragment_list))
+                    items.append(item(id: isListed ? "unlist" : "sell", title: isListed ? L.star.nftUnlist : L.star.nftSell, icon: "menu_fragment_list"))
                     if isListed {
-                        items.append(item(id: "editPrice", title: L.star.nftPriceEdit, icon: .menu_edit))
+                        items.append(item(id: "editPrice", title: L.star.nftPriceEdit, icon: "menu_edit"))
                     }
                 } else if uniqueGift.isListedOnchain {
                     let fixedSale = uniqueGift.canChangeOnchainSalePrice
                     let changeTitle = fixedSale ? L.starGift.nftControllerChangePrice : L.starGift.nftControllerChangeFragmentPrice
                     let removeTitle = fixedSale ? L.starGift.nftControllerRemoveListing : L.starGift.nftControllerRemoveFromFragment
-                    items.append(item(id: "editPrice", title: changeTitle, icon: .menu_edit))
-                    items.append(item(id: "unlist", title: removeTitle, icon: .menu_fragment_list))
+                    items.append(item(id: "editPrice", title: changeTitle, icon: "menu_edit"))
+                    items.append(item(id: "unlist", title: removeTitle, icon: "menu_fragment_list"))
                 } else if !uniqueGift.isMySale {
-                    items.append(item(id: "sell", title: L.starGift.nftControllerListOnBlockchain, icon: .menu_fragment_list))
+                    items.append(item(id: "sell", title: L.starGift.nftControllerListOnBlockchain, icon: "menu_fragment_list"))
                 }
             }
             if !state.isLocalGift, !onchainSale, !StarsHooks.shared.restrictGiftResaleToStars, (AppActions.perform(.starsGiftMoveToGiftsAction, context, (context.window, uniqueGift)) ?? nil) != nil {
-                items.append(item(id: "moveToGifts", title: L.gift.transferMoveToGifts, icon: .menu_replace))
+                items.append(item(id: "moveToGifts", title: L.gift.transferMoveToGifts, icon: "menu_replace"))
             }
             if !state.isLocalGift, !StarsHooks.shared.restrictGiftResaleToStars, AppActions.perform(.starsCanMakeOnchainGiftOffer, context, uniqueGift) == true {
-                items.append(item(id: "makeOffer", title: L.starGift.nftOfferToBuy, icon: .menu_paid))
+                items.append(item(id: "makeOffer", title: L.starGift.nftOfferToBuy, icon: "menu_paid"))
             } else if !state.isLocalGift, !uniqueGift.isMySale, !state.canManage, state.owner != nil {
-                items.append(item(id: "makeOffer", title: L.starGift.nftOfferToBuy, icon: .menu_paid))
+                items.append(item(id: "makeOffer", title: L.starGift.nftOfferToBuy, icon: "menu_paid"))
             }
             if state.localPurchase != nil {
-                items.append(item(id: "deleteLocalGift", title: L.gift.viewContextDelete, icon: .menu_delete, destructive: true))
+                items.append(item(id: "deleteLocalGift", title: L.gift.viewContextDelete, icon: "menu_delete", destructive: true))
             }
             return items
         }
@@ -3222,22 +3212,6 @@ public enum StarGiftNftLoomLibrary {
                 "leftWidth": .double(Double(maxLeft)),
                 "rows": .list(rows),
             ])
-        }
-
-        private func buildOptionsList() -> [Value] {
-            if case .previewWear = state.source {
-                return [
-                    .record(["image": .string("starGiftNftIcon:wearBadge"), "title": .string(L.gift.wearBadgeTitle), "text": .string(L.gift.wearBadgeText)]),
-                    .record(["image": .string("starGiftNftIcon:wearDesign"), "title": .string(L.gift.wearDesignTitle), "text": .string(L.gift.wearDesignText)]),
-                    .record(["image": .string("starGiftNftIcon:wearProof"), "title": .string(L.gift.wearProofTitle), "text": .string(L.gift.wearProofText)]),
-                ]
-            }
-            let isPreview = state.isPreview
-            return [
-                .record(["image": .string("icon.giftUnique"), "title": .string(L.gift.upgradeUniqueTitle), "text": .string(isPreview ? L.gift.upgradeUniqueIncludeDescription : L.gift.upgradeUniqueDescription)]),
-                .record(["image": .string("icon.giftTransferable"), "title": .string(L.gift.upgradeTransferableTitle), "text": .string(isPreview ? L.gift.upgradeTransferableIncludeDescription : L.gift.upgradeTransferableDescription)]),
-                .record(["image": .string("icon.giftTradable"), "title": .string(L.gift.upgradeTradableTitle), "text": .string(isPreview ? L.gift.upgradeUniqueIncludeDescription : L.gift.upgradeUniqueDescription)]),
-            ]
         }
 
         func makeCraftingData() -> GiftCraftingAreaData {
@@ -3636,9 +3610,9 @@ public enum StarGiftSellLoomLibrary {
         let layers: LoomHostedLayerFactory = { element in
             switch element.style.image {
             case "starGiftSell:star":
-                return GiftStickerHost(account: context.account, file: LocalAnimatedSticker.star_currency_new.file, playPolicy: .loop)
+                return GiftStickerHost(account: context.account, file: starsBundleStickerFile("star_currency_new"), playPolicy: .loop)
             case "starGiftSell:ton":
-                return GiftStickerHost(account: context.account, file: LocalAnimatedSticker.ton_logo.file, playPolicy: .loop)
+                return GiftStickerHost(account: context.account, file: starsBundleStickerFile("ton_logo"), playPolicy: .loop)
             default:
                 return nil
             }
@@ -3718,17 +3692,17 @@ public enum StarGiftSellLoomLibrary {
         let usd = value > 0 && usdValue.isFinite ? "~$\("\(usdValue)".prettyCurrencyNumberUsd)" : ""
         let commission = context.marketComission(currency)
         let projectedAmount = value * commission * (currency == .ton ? 1_000_000_000 : 1)
-        let receiveText: String
+        let proceedsText: String
         if value > 0, let proceeds = Int64(exactly: projectedAmount.rounded(.towardZero)) {
             let amount = StarsAmount(value: proceeds, nanos: 0)
-            receiveText = L.star.nftSellInfo(CurrencyAmount(amount: amount, currency: currency).fullyFormatted)
+            proceedsText = CurrencyAmount(amount: amount, currency: currency).fullyFormatted
         } else {
-            receiveText = L.star.nftSellInfo("\(commission * 100.0)%")
+            proceedsText = "\(commission * 100.0)%"
         }
         return .record([
             "amount": valid ? amount.map { .int(Int($0)) } ?? .null : .null,
             "usd": .string(usd),
-            "receiveText": .string(receiveText),
+            "proceeds": .string(proceedsText),
         ])
     }
 }

@@ -59,6 +59,8 @@ final class WalletTransactionFlowTests: XCTestCase {
                 self.heroCalls.append(args)
                 return .record(["hero": .string("diamond"), "pending": .bool(false), "amount": .list([.record(["text": .string("10")])]), "amountFontSize": .double(48), "amountMax": .double(300), "amountY": .double(74), "fiat": .string(""), "fiatY": .double(0), "status": .string(""), "statusColor": .string("accent"), "height": .double(140), "label": .string("10 GRAM"), "value": .string("")])
             }
+            libraries.implement("walletStaking.formatAmount") { _ in .string("0.025") }
+            libraries.implement("walletStaking.formatFeeFiat") { _ in .string("$0.0145") }
             libraries.implement("walletDetails.table") { args in
                 let rows = args.first?.asList?.map { value -> Value in
                     guard case var .record(row) = value else { return value }
@@ -74,17 +76,14 @@ final class WalletTransactionFlowTests: XCTestCase {
                 self.calls.append("beginIntro")
             }
             libraries.implementSource("walletHero.artwork") { _, _, update in
-                update(.record(["rev": .int(1), "styled": .bool(true), "tint": .string("#267cde"), "pill": .string("#1e61ac")]))
+                update(.record(["rev": 1, "gift": true, "styled": true, "tint": "#267cde", "pill": "#1e61ac"]))
                 return {}
             }
-            libraries.implement("walletDetails.hero") { args in
-                guard let fields = args.first, case let .record(fields) = fields else { return .null }
-                return .record(fields.merging([
-                    "title": .list([.record(["text": fields["name"] ?? .string("")])]), "height": .int(222),
-                    "side": .int(122), "centerY": .int(83), "mediaY": .int(22), "titleY": .int(155),
-                    "textWidth": .int(272), "subtitleY": .int(180), "subtitleHeight": .int(20),
-                    "subtitleSize": .int(12), "subtitleWeight": .string("medium"), "subtitleColor": .string("white"),
-                ], uniquingKeysWith: { _, measured in measured }))
+            libraries.implement("walletHero.titleParts") { args in
+                .record(["prefix": args.first ?? "", "suffix": ""])
+            }
+            libraries.implement("walletHero.textMetrics") { _ in
+                .record(["scale": 2, "titleHeight": 24, "subtitleTextHeight": 14])
             }
             libraries.implement("walletTransaction.filterComment") { args in
                 let text = args.first?.text ?? ""
@@ -152,7 +151,6 @@ final class WalletTransactionFlowTests: XCTestCase {
             "usesGiftReceipt": .bool(false),
             "usesCollectibleModalHeader": .bool(false),
             "isKeyChange": .bool(false),
-            "headerTitle": .string("Transaction"),
             "modalBackground": .string("card"),
             "contentWidth": .int(360),
             "showsTopGap": .bool(true),
@@ -237,12 +235,10 @@ final class WalletTransactionFlowTests: XCTestCase {
             "comment": .string(""),
             "encryptComment": .bool(false),
             "lockEnabled": .bool(false),
-            "lockDescription": .string(""),
             "footerGapHeight": .int(3),
             "showsWhatsGramLink": .bool(true),
             "explorerUrl": .string("https://tonscan.org/transaction/abc"),
             "showsWhatIsGramMenu": .bool(true),
-            "primaryButtonTitle": .string("OK"),
             "primaryButtonEnabled": .bool(true),
             "openWalletOnFinish": .bool(false),
         ]
@@ -254,7 +250,20 @@ final class WalletTransactionFlowTests: XCTestCase {
 
     private func makeRuntime(_ harness: Harness) throws -> LoomRuntime {
         let doc = try Document(data: LoomCompiler.compile(try source(), prelude: LoomPrelude.telegram, libraries: harness.libraries, trust: .app).encoded())
-        let runtime = LoomRuntime(document: doc, libraries: harness.libraries, trust: .app)
+        let environment = DefaultEnvironment(strings: [
+            "Wallet.Staking.Reason": "Reason",
+            "Wallet.Staking.DepositReason": "Staking Deposit",
+            "Wallet.Staking.WithdrawalReason": "Staking Withdrawal",
+            "Wallet.TransactionController.NetworkFee": "Network Fee",
+
+            "Wallet.TransactionController.Transaction": "Transaction", "Wallet.TransactionController.Confirmation": "Confirmation",
+            "Wallet.TransactionController.Ok": "OK", "Wallet.TransactionController.OpenMyMoney": "Open My Money",
+            "Wallet.TransactionController.SendCollectible": "Send Collectible", "Wallet.TransactionController.SendAmount": "Send %@",
+            "Wallet.TransactionRowItem.Purchased": "Purchased",
+            "Wallet.TransactionController.Send": "Send", "TonAmountFormat.Gram": "%@ Gram", "TonAmountFormat.Grams": "%@ Grams",
+            "Wallet.TransactionController.CommentPublicPrivacy": "The comment is visible to everyone.",
+        ])
+        let runtime = LoomRuntime(document: doc, environment: environment, libraries: harness.libraries, trust: .app)
         runtime.activateSources()
         _ = runtime.flush()
         return runtime
@@ -311,8 +320,29 @@ final class WalletTransactionFlowTests: XCTestCase {
         XCTAssertEqual(address(), "UQAD DR")
     }
 
+    func testStakingDetailsShowReasonAndNetworkFeeWithoutCounterpartyActions() throws {
+        let harness = Harness(baseRecord(["stakingAction": .int(0), "stakingAmount": .int(-20_000_000_000),
+                                         "stakingFee": .int(25_000_000), "stakingFiatRate": .double(0.58), "stakingFiatCurrency": "$"]))
+        let runtime = try makeRuntime(harness)
+        let contents = elements(runtime, { $0.kind == .text }).map { $0.style.text }
+        XCTAssertTrue(contents.contains("Staking Deposit"))
+        XCTAssertTrue(contents.contains("Network Fee"))
+        XCTAssertTrue(contents.contains("0.025"))
+        XCTAssertTrue(contents.contains("~ $0.0145"))
+        XCTAssertFalse(contents.contains("Alice"))
+        XCTAssertTrue(elements(runtime, { $0.style.id == "detail_action_counterparty" }).isEmpty)
+        guard case let .record(amount) = harness.heroCalls.last?.first else { return XCTFail("Missing amount fields") }
+        XCTAssertEqual(amount["direction"]?.text, "outgoing")
+        harness.push?(baseRecord(["stakingAction": .int(1), "stakingAmount": .int(5_000_000_000), "stakingFee": .int(0)]))
+        let withdrawal = elements(runtime, { $0.kind == .text }).map { $0.style.text }
+        XCTAssertTrue(withdrawal.contains("Staking Withdrawal"))
+        XCTAssertFalse(withdrawal.contains("Network Fee"))
+        guard case let .record(withdrawn) = harness.heroCalls.last?.first else { return XCTFail("Missing amount fields") }
+        XCTAssertEqual(withdrawn["direction"]?.text, "incoming")
+    }
+
     func testTransactionDetailsHeaderMenuAndPrimaryFinish() throws {
-        let harness = Harness(baseRecord(["openWalletOnFinish": .bool(true), "primaryButtonTitle": .string("Open My Money")]))
+        let harness = Harness(baseRecord(["openWalletOnFinish": .bool(true)]))
         let runtime = try makeRuntime(harness)
         XCTAssertTrue(runtime.handle("appear"))
         XCTAssertEqual(runtime.value(of: "headerTitle")?.text, "Transaction")
@@ -436,13 +466,15 @@ final class WalletTransactionFlowTests: XCTestCase {
                 "gift": .bool(true),
                 "pill": .bool(true),
                 "close": .bool(true),
-                "subtitle": .string("Purchased"),
+                "operation": .record(["kind": "purchased"]),
+                "collectionName": "",
                 "description": .string(""),
                 "subtitleTap": .bool(false),
                 "collectionUrl": .string(""),
             ]),
         ]))
         let giftRuntime = try makeRuntime(giftHarness)
+        XCTAssertEqual(elements(giftRuntime, { $0.style.text == "Purchased" }).count, 1)
         XCTAssertEqual(elements(giftRuntime, { $0.style.id == "collectible_hero" }).count, 1)
         XCTAssertEqual(elements(giftRuntime, { $0.style.image == "walletHero:backdrop:1:83" }).count, 1)
         XCTAssertEqual(elements(giftRuntime, { $0.style.id == "whats_gram" }).count, 0)
@@ -478,7 +510,7 @@ final class WalletTransactionFlowTests: XCTestCase {
             "lockEnabled": .bool(false),
             "explorerUrl": .string(""),
             "showsWhatIsGramMenu": .bool(false),
-            "primaryButtonTitle": .string("Send 10 Grams"),
+            "previewAmount": .string("10"),
             "primaryButtonEnabled": .bool(false),
         ]))
         let runtime = try makeRuntime(harness)
@@ -493,7 +525,6 @@ final class WalletTransactionFlowTests: XCTestCase {
 
         harness.calls.removeAll()
         harness.push?(baseRecord([
-            "primaryButtonTitle": .string("OK"),
             "primaryButtonEnabled": .bool(true),
             "openWalletOnFinish": .bool(false),
         ]))
@@ -509,14 +540,12 @@ final class WalletTransactionFlowTests: XCTestCase {
         let harness = Harness(baseRecord([
             "isPreview": .bool(true),
             "isTerminal": .bool(false),
-            "headerTitle": .string("Confirmation"),
             "showsCommentInput": .bool(true),
             "hasCollectible": .bool(false),
             "comment": .string("Dinner"),
             "encryptComment": .bool(false),
             "lockEnabled": .bool(true),
-            "lockDescription": .string("The comment is visible to everyone."),
-            "primaryButtonTitle": .string("Send 10 Grams"),
+            "previewAmount": .string("10"),
             "primaryButtonEnabled": .bool(true),
         ]))
         let runtime = try makeRuntime(harness)
@@ -559,7 +588,6 @@ final class WalletTransactionFlowTests: XCTestCase {
             "isPreview": .bool(true),
             "isTerminal": .bool(true),
             "showsCommentInput": .bool(false),
-            "primaryButtonTitle": .string("OK"),
             "primaryButtonEnabled": .bool(true),
         ]))
         _ = runtime.flush()
@@ -573,12 +601,10 @@ final class WalletTransactionFlowTests: XCTestCase {
         let harness = Harness(baseRecord([
             "isPreview": .bool(true),
             "isTerminal": .bool(false),
-            "headerTitle": .string("Confirmation"),
             "showsCommentInput": .bool(true),
             "hasCollectible": .bool(true),
             "explorerUrl": .string(""),
             "showsWhatIsGramMenu": .bool(false),
-            "primaryButtonTitle": .string("Send Collectible"),
             "primaryButtonEnabled": .bool(true),
         ]))
         let runtime = try makeRuntime(harness)

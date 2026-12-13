@@ -1,6 +1,6 @@
 import Postbox
 import TelegramCore
-import RegramSignals
+import RezaSignals
 import SwiftSignalKit
 
 public func regramMessageFilterChanges(accountId: Int64) -> Signal<Void, NoError> {

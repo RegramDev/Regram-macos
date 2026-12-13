@@ -15,7 +15,7 @@ class ShareObject {
     let context: AccountContext
     let shareContext: NSExtensionContext
 
-    var threadIds: [PeerId: Int32] = [:]
+    var threadIds: [PeerId: Int64] = [:]
 
     init(_ context: AccountContext, _ shareContext: NSExtensionContext) {
         self.context = context
@@ -160,13 +160,13 @@ class ShareObject {
         } |> runOn(queue)
     }
 
-    private func sendMedia(_ path: URL?, _ data: Data? = nil, to peerId: PeerId, threadId: Int32?) -> Signal<Float, NoError> {
+    private func sendMedia(_ path: URL?, _ data: Data? = nil, to peerId: PeerId, threadId: Int64?) -> Signal<Float, NoError> {
         return Signal<Float, NoError>.single(0) |> then(prepareMedia(path, data) |> mapToSignal { media -> Signal<Float, NoError> in
             return standaloneSendMessage(account: self.context.account, peerId: peerId, text: "", attributes: [], media: media, replyToMessageId: nil, threadId: threadId) |> `catch` { _ in return .complete() }
         })
     }
 
-    private func sendText(_ text: String, to peerId: PeerId, threadId: Int32?) -> Signal<Float, NoError> {
+    private func sendText(_ text: String, to peerId: PeerId, threadId: Int64?) -> Signal<Float, NoError> {
         return Signal<Float, NoError>.single(0) |> then(standaloneSendMessage(account: context.account, peerId: peerId, text: text, attributes: [], media: nil, replyToMessageId: nil, threadId: threadId) |> `catch` { _ in return .complete() } |> map { _ in return 1 })
     }
 

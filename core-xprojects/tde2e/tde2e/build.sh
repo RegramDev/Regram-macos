@@ -53,10 +53,16 @@ X86_64_DIR="$BUILD_DIR/x86_64"
 mkdir -p "$X86_64_DIR"
 pushd "$X86_64_DIR"
 
+CROSS_OPTS=""
+if [ "$(uname -m)" != "x86_64" ]; then
+    CROSS_OPTS="-DCMAKE_CROSSCOMPILING=ON -DCMAKE_SYSTEM_NAME=Darwin"
+fi
+
 cmake "$SOURCE_DIR" \
     -DCMAKE_OSX_ARCHITECTURES=x86_64 \
     -DCMAKE_C_FLAGS="$PATH_PREFIX_MAP" \
     -DCMAKE_CXX_FLAGS="$PATH_PREFIX_MAP" \
+    $CROSS_OPTS \
     $options
 
 cmake --build . --target tde2e -j$(sysctl -n hw.ncpu)

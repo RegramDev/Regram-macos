@@ -9,7 +9,7 @@ from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
-SPEC = importlib.util.spec_from_file_location("regram_packages", ROOT / "scripts/package-regram-release.py")
+SPEC = importlib.util.spec_from_file_location("reza_packages", ROOT / "scripts/package-reza-release.py")
 PACKAGES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PACKAGES)
 
@@ -32,8 +32,10 @@ class ReleasePackageTests(unittest.TestCase):
     def app(self, name):
         app = self.root / name
         (app / "Contents/MacOS").mkdir(parents=True)
-        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.regram.macos", "CFBundleExecutable": "Regram", "SOURCE": "STABLE"}))
-        shutil.copy2(self.universal, app / "Contents/MacOS/Regram")
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.reza.macos", "CFBundleExecutable": "Reza", "SOURCE": "STABLE"}))
+        shutil.copy2(self.universal, app / "Contents/MacOS/Reza")
+        (app / "Contents/Frameworks/Sparkle.framework/Versions/B").mkdir(parents=True)
+        shutil.copy2(self.universal, app / "Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle")
         return app
 
     def test_each_package_contains_only_its_architecture_and_preserves_the_source(self):
@@ -45,15 +47,15 @@ class ReleasePackageTests(unittest.TestCase):
             helper.parent.mkdir(parents=True)
             shutil.copy2(self.universal, helper)
             (helper.parents[2] / "Helper").symlink_to("Versions/A/Helper")
-            self.assertEqual(PACKAGES.thin_application(staged, architecture), 2)
-            for binary in [staged / "Contents/MacOS/Regram", helper]:
+            self.assertEqual(PACKAGES.thin_application(staged, architecture), 3)
+            for binary in [staged / "Contents/MacOS/Reza", helper]:
                 self.assertEqual(subprocess.check_output(["lipo", "-archs", str(binary)], text=True).strip(), architecture)
                 self.assertTrue(binary.stat().st_mode & 0o111)
-        self.assertEqual(set(subprocess.check_output(["lipo", "-archs", str(original / "Contents/MacOS/Regram")], text=True).split()), set(PACKAGES.ARCHITECTURES))
+        self.assertEqual(set(subprocess.check_output(["lipo", "-archs", str(original / "Contents/MacOS/Reza")], text=True).split()), set(PACKAGES.ARCHITECTURES))
 
     def test_missing_architecture_is_rejected(self):
         app = self.app("missing.app")
-        shutil.copy2(self.binaries["arm64"], app / "Contents/MacOS/Regram")
+        shutil.copy2(self.binaries["arm64"], app / "Contents/MacOS/Reza")
         with self.assertRaisesRegex(ValueError, "Missing x86_64"):
             PACKAGES.thin_application(app, "x86_64")
 

@@ -12,6 +12,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../Loom"),
+        .package(path: "../LoomDeveloperBridge"),
         .package(path: "../LoomPlugins"),
         .package(path: "../LoomCompilerXPC"),
         .package(path: "../LoomWidgets"),
@@ -21,6 +22,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "AssistantStudio", dependencies: [
+            .product(name: "LoomDeveloperBridge", package: "LoomDeveloperBridge"),
             .product(name: "LoomCore", package: "Loom"),
             .product(name: "LoomCompiler", package: "Loom"),
             .product(name: "LoomUI", package: "Loom"),
@@ -31,7 +33,8 @@ let package = Package(
             .product(name: "LoomWidgets", package: "LoomWidgets"),
             .product(name: "LoomStore", package: "LoomStore"),
             .product(name: "LoomTelegramAPI", package: "LoomTelegramAPI"),
-            .product(name: "LoomTelegram", package: "LoomTelegram")
+            .product(name: "LoomTelegram", package: "LoomTelegram"),
+            .product(name: "LoomTelegramAddons", package: "LoomCompilerXPC")
         ], exclude: ["Loom"], plugins: [.plugin(name: "LoomScreensPlugin", package: "LoomTelegram")]),
         .executableTarget(name: "AssistantStudioGuide", dependencies: ["AssistantStudio"]),
         .target(name: "AssistantStudioLab", dependencies: [

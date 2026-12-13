@@ -1,6 +1,6 @@
 import Cocoa
 import TGUIKit
-import RegramCore
+import RezaCore
 
 extension ContextMenuItem {
     func regramAction(_ id: RGContextMenuItemId) -> ContextMenuItem {
@@ -25,7 +25,13 @@ func regramOrderedMessageMenu(_ items: [ContextMenuItem], accountId: Int64) -> [
     }
     let configuration = RegramContextMenuConfiguration(settings: RegramPreferences.shared.settings(accountId: accountId))
     RegramMessageMenuInventory.shared.record(Set(generated.map { $0.0 }))
-    remaining.insert(contentsOf: configuration.orderedItems(generated), at: min(anchor ?? remaining.count, remaining.count))
+    let ordered = configuration.orderedItems(generated)
+    let insertAt = min(anchor ?? remaining.count, remaining.count)
+    var insertion = ordered
+    if !ordered.isEmpty, insertAt < remaining.count, !remaining[insertAt].isSeparatorItem {
+        insertion.append(ContextSeparatorItem())
+    }
+    remaining.insert(contentsOf: insertion, at: insertAt)
     var result: [ContextMenuItem] = []
     for item in remaining {
         if item.isSeparatorItem && (result.isEmpty || result.last?.isSeparatorItem == true) { continue }

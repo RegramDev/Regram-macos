@@ -1,17 +1,15 @@
-import AlertsUI
+import ModalAlerts
 import FoundationUtils
 import Cocoa
-import HiddenChats
-import InAppSettings
+import HiddenChatHooks
+import PeerAvatarHooks
 import InputDataUI
-import InputTextView
 import LocalAnimations
 import Localization
 import LoomCore
 import LoomTelegram
 import LoomUI
 import Postbox
-import ShortPeerRow
 import SwiftSignalKit
 import TGUIKit
 import TelegramContext
@@ -19,112 +17,53 @@ import TelegramCore
 import TelegramTheme
 import TelegramUtils
 
-private let folderColorNames = ["Red", "Orange", "Violet", "Green", "Cyan", "Blue", "Pink"]
-
 private struct FolderSelection {
     let filter: ChatListFilter
     let environment: SidebarUIEnvironment
     var data: ChatListFilterData? { filter.data }
 
+    private static let includeCategories: [ChatListFilterPeerCategories] = [.contacts, .nonContacts, .groups, .channels, .bots]
+    private static let excludeCategories: [ChatListFilterPeerCategories] = [.excludeMuted, .excludeRead, .excludeArchived]
+
+    func contains(_ category: ChatListFilterPeerCategories) -> Bool {
+        guard let data else { return false }
+        switch category {
+        case .excludeMuted: return data.excludeMuted
+        case .excludeRead: return data.excludeRead
+        case .excludeArchived: return data.excludeArchived
+        default: return data.categories.contains(category)
+        }
+    }
+
     var additionIncludeItems: [Peer] {
-        var items: [Peer] = []
-        if data?.isShared == false {
-            items.append(environment.categoryPeer(.contacts))
-            items.append(environment.categoryPeer(.nonContacts))
-            items.append(environment.categoryPeer(.groups))
-            items.append(environment.categoryPeer(.channels))
-            items.append(environment.categoryPeer(.bots))
-        }
-        return items
-    }
-
-    var includeCustom: [PeerId] {
-        var items: [PeerId] = []
-        if let data = data {
-            if data.categories.contains(.contacts) {
-                items.append(environment.categoryPeer(.contacts).id)
-            }
-            if data.categories.contains(.nonContacts) {
-                items.append(environment.categoryPeer(.nonContacts).id)
-            }
-            if data.categories.contains(.groups) {
-                items.append(environment.categoryPeer(.groups).id)
-            }
-            if data.categories.contains(.channels) {
-                items.append(environment.categoryPeer(.channels).id)
-            }
-            if data.categories.contains(.bots) {
-                items.append(environment.categoryPeer(.bots).id)
-            }
-        }
-        return items
-    }
-
-    var excludeAllPeers: [PeerId] {
-        var items: [PeerId] = []
-        if let data = data {
-            if data.excludeMuted {
-                items.append(environment.categoryPeer(.excludeMuted).id)
-            }
-            if data.excludeRead {
-                items.append(environment.categoryPeer(.excludeRead).id)
-            }
-            if data.excludeArchived {
-                items.append(environment.categoryPeer(.excludeArchived).id)
-            }
-            items.append(contentsOf: data.excludePeers)
-        }
-        return items
+        data?.isShared == false ? Self.includeCategories.map(environment.categoryPeer) : []
     }
 
     var selectedIncludeItems: [Peer] {
-        var items: [Peer] = []
-        if case let .filter(_, _, _, data) = filter {
-            if data.categories.contains(.contacts) {
-                items.append(environment.categoryPeer(.contacts))
-            }
-            if data.categories.contains(.nonContacts) {
-                items.append(environment.categoryPeer(.nonContacts))
-            }
-            if data.categories.contains(.groups) {
-                items.append(environment.categoryPeer(.groups))
-            }
-            if data.categories.contains(.channels) {
-                items.append(environment.categoryPeer(.channels))
-            }
-            if data.categories.contains(.bots) {
-                items.append(environment.categoryPeer(.bots))
-            }
-        }
-        return items
+        Self.includeCategories.filter(contains).map(environment.categoryPeer)
     }
 
     var additionExcludeItems: [Peer] {
-        [
-            environment.categoryPeer(.excludeMuted),
-            environment.categoryPeer(.excludeRead),
-            environment.categoryPeer(.excludeArchived),
-        ]
+        Self.excludeCategories.map(environment.categoryPeer)
     }
 
     var selectedExcludeItems: [Peer] {
-        var items: [Peer] = []
-        if case let .filter(_, _, _, data) = filter {
-            if data.excludeMuted {
-                items.append(environment.categoryPeer(.excludeMuted))
-            }
-            if data.excludeRead {
-                items.append(environment.categoryPeer(.excludeRead))
-            }
-            if data.excludeArchived {
-                items.append(environment.categoryPeer(.excludeArchived))
-            }
-        }
-        return items
+        Self.excludeCategories.filter(contains).map(environment.categoryPeer)
     }
 }
 
 enum ChatListFilterLoomLibrary {
+    private static let categoryNames: [ChatListFilterPeerCategories: String] = [
+        .groups: "groups",
+        .channels: "channels",
+        .contacts: "contacts",
+        .nonContacts: "nonContacts",
+        .bots: "bots",
+        .excludeMuted: "excludeMuted",
+        .excludeRead: "excludeRead",
+        .excludeArchived: "excludeArchived",
+    ]
+
     static func make(context: any AccountContextProtocol, environment: SidebarUIEnvironment, filter: ChatListFilter, isNew: Bool) -> (libraries: LoomLibraries, images: ChatListFilterImages) {
         let images = ChatListFilterImages(account: context.account, environment: environment, fallback: (context as? LoomUIContextProviding)?.loomImages)
         let store = ChatListFilterStore(context: context, environment: environment, images: images, filter: filter, isNew: isNew)
@@ -226,111 +165,75 @@ enum ChatListFilterLoomLibrary {
         inviteLinks: [ExportedChatFolderLink]?,
         creatingLink: Bool,
         linkSaving: String?,
-        visibility: HiddenChatsVisibility,
+        visibility: FeatureHiddenChatsVisibility,
         environment: SidebarUIEnvironment,
         images: ChatListFilterImages,
         changed: Bool = false
     ) -> Value {
-        let maximumPeers = isPremium ? environment.limits.dialog_filters_chats_limit_premium : environment.limits.dialog_filters_chats_limit_default
-        var fullInclude = includePeers
-        var fullExclude = excludePeers
-        let isShared = filter.data?.isShared ?? false
-        let hasAddInclude: Bool
-        let hasAddExclude: Bool
-        let hasIncludePeers: Bool
-        if case let .filter(_, _, _, data) = filter {
-            if data.categories.contains(.groups) {
-                fullInclude.insert(environment.categoryPeer(.groups), at: 0)
+        let data = filter.data
+        func peerRecord(_ peer: Peer) -> Value {
+            let id = Value.string(String(peer.id.toInt64()))
+            if let category = peer as? TelegramFilterCategory, let name = categoryNames[category.category] {
+                return .record(["id": id, "categoryName": .string(name)])
             }
-            if data.categories.contains(.channels) {
-                fullInclude.insert(environment.categoryPeer(.channels), at: 0)
-            }
-            if data.categories.contains(.contacts) {
-                fullInclude.insert(environment.categoryPeer(.contacts), at: 0)
-            }
-            if data.categories.contains(.nonContacts) {
-                fullInclude.insert(environment.categoryPeer(.nonContacts), at: 0)
-            }
-            if data.categories.contains(.bots) {
-                fullInclude.insert(environment.categoryPeer(.bots), at: 0)
-            }
-            if data.excludeMuted {
-                fullExclude.insert(environment.categoryPeer(.excludeMuted), at: 0)
-            }
-            if data.excludeRead {
-                fullExclude.insert(environment.categoryPeer(.excludeRead), at: 0)
-            }
-            if data.excludeArchived {
-                fullExclude.insert(environment.categoryPeer(.excludeArchived), at: 0)
-            }
-            hasAddInclude = data.includePeers.peers.count < maximumPeers || data.categories != .all
-            hasAddExclude = data.excludePeers.count < maximumPeers || !data.excludeRead || !data.excludeMuted || !data.excludeArchived
-            hasIncludePeers = !data.includePeers.peers.isEmpty
-        } else {
-            hasAddInclude = false
-            hasAddExclude = false
-            hasIncludePeers = false
+            return .record(["id": id, "title": .string(peer.displayTitle)])
         }
-        images.avatars.update(fullInclude + fullExclude)
         let selection = FolderSelection(filter: filter, environment: environment)
-        let palette = (0 ..< 7).map { theme.colors.peerColors($0).bottom }
-        let colorIndex = filter.data?.color.map { abs(Int($0.rawValue)) % palette.count }
-        let colorHex = colorIndex.map { palette[$0].hexString } ?? ""
+        var categoryPeers: [String: Value] = [:]
+        for (category, name) in categoryNames where selection.contains(category) {
+            let peer = environment.categoryPeer(category)
+            images.avatars.update([peer])
+            categoryPeers[name] = peerRecord(peer)
+        }
+        images.avatars.update(includePeers)
+        images.avatars.update(excludePeers)
         let swatches: [Value] = (0 ..< 7).map { index in
             let pair = images.colorSwatch(index)
             return .record([
                 "index": .int(index),
-                "name": .string(folderColorNames[index]),
+                "hex": .string(theme.colors.peerColors(index).bottom.hexString),
                 "fill": .string(pair.fill),
                 "ring": .string(pair.ring),
             ])
         }
-        let linkRecords: [Value] = (inviteLinks ?? []).map { link in
+        let linkRecords: [Value]? = inviteLinks?.map { link in
             .record([
-                "slug": .string(link.slug),
                 "url": .string(link.link),
                 "title": .string(link.title),
                 "chatCount": .int(link.peerIds.filter { visibility.allowsActivity(from: $0) }.count),
                 "revoked": .bool(link.isRevoked),
             ])
         }
-        func peerRecord(_ peer: Peer) -> Value {
-            .record([
-                "id": .string(String(peer.id.toInt64())),
-                "title": .string(peer.displayTitle),
-                "avatar": .string(LoomPeerAvatars.name(peer.id)),
-                "category": .bool(environment.category(for: peer.id) != nil),
-            ])
-        }
-        return .record([
+        let title = filter.customTitle
+        let fields: [String: Value] = [
             "ready": .bool(true),
             "isNew": .bool(isNew),
             "changed": .bool(changed),
             "isPremium": .bool(isPremium),
-            "isShared": .bool(isShared),
-            "isEmpty": .bool(filter.isEmpty),
-            "isFullfilled": .bool(filter.isFullfilled),
-            "hasAddInclude": .bool(hasAddInclude),
-            "hasAddExclude": .bool(hasAddExclude),
-            "hasIncludePeers": .bool(hasIncludePeers),
-            "title": .string(filter.title),
-            "titleEntities": LoomRichText.records(filter.entities),
-            "titleSpans": ChatListFiltersLoomLibrary.spans(filter.title, filter.entities),
+            "isShared": .bool(data?.isShared ?? false),
+            "categoryMask": .int(Int(data?.categories.rawValue ?? 0)),
+            "allCategoryMask": .int(Int(ChatListFilterPeerCategories.all.rawValue)),
+            "categoryPeers": .record(categoryPeers),
+            "includePeerCount": .int(data?.includePeers.peers.count ?? 0),
+            "excludePeerIds": .list((data?.excludePeers ?? []).map { .string(String($0.toInt64())) }),
+            "defaultLimit": .int(environment.limits.dialog_filters_chats_limit_default),
+            "premiumLimit": .int(environment.limits.dialog_filters_chats_limit_premium),
+            "isAllChats": .bool(filter.isAllChats),
+            "title": title.map { .string($0.text) } ?? .null,
+            "titleEntities": LoomInputRichText.records(title?.entities ?? []),
+            "titleSpans": title.map { ChatListFiltersLoomLibrary.spans($0.text, $0.entities) } ?? .list([]),
             "titleRevision": .int(titleRevision),
             "nameAnimation": .bool(nameAnimation),
             "icon": .string(images.icon(FolderIcon(filter))),
-            "includePeers": .list(fullInclude.map(peerRecord)),
-            "excludePeers": .list(fullExclude.map(peerRecord)),
-            "includeCategoryIds": .list(selection.includeCustom.map { .string(String($0.toInt64())) }),
-            "excludeAllIds": .list(selection.excludeAllPeers.map { .string(String($0.toInt64())) }),
-            "color": colorIndex.map { .int($0) } ?? .null,
-            "colorHex": .string(colorHex),
+            "includePeers": .list(includePeers.map(peerRecord)),
+            "excludePeers": .list(excludePeers.map(peerRecord)),
+            "color": data?.color.map { .int(Int($0.rawValue)) } ?? .null,
             "colors": .list(swatches),
-            "inviteLinksLoaded": .bool(inviteLinks != nil),
-            "inviteLinks": .list(linkRecords),
+            "inviteLinks": linkRecords.map(Value.list) ?? .null,
             "creatingLink": .bool(creatingLink),
-            "linkSaving": .string(linkSaving ?? ""),
-        ])
+            "linkSaving": linkSaving.map(Value.string) ?? .null,
+        ]
+        return .record(fields)
     }
 }
 
@@ -423,8 +326,8 @@ private final class ChatListFilterStore {
             }
         }
         let context = self.context
-        let signal = combineLatest(queue: prepareQueue, appearanceSignal, statePromise.get(), HiddenChatsContext.context(for: context.account).visibility)
-        |> mapToSignal { appearance, draft, visibility -> Signal<(Appearance, Draft, HiddenChatsVisibility, [Peer], [Peer]), NoError> in
+        let signal = combineLatest(queue: prepareQueue, appearanceSignal, statePromise.get(), FeatureHiddenChatsHooks.context(for: context.account).visibility)
+        |> mapToSignal { appearance, draft, visibility -> Signal<(Appearance, Draft, FeatureHiddenChatsVisibility, [Peer], [Peer]), NoError> in
             return context.account.postbox.transaction { transaction -> ([Peer], [Peer]) in
                 switch draft.filter {
                 case .allChats:
@@ -474,7 +377,7 @@ private final class ChatListFilterStore {
 
     private static func applyDefaultTitleIfNeeded(_ draft: inout Draft) {
         guard !draft.changedName, let name = defaultTitle(for: chatListFilterType(draft.filter)) else { return }
-        let updated = draft.filter.withUpdatedTitle(string: name, entities: [], enableAnimations: false)
+        let updated = draft.filter.withUpdatedTitle(string: name, entities: [], enableAnimations: draft.nameAnimation)
         if updated != draft.filter {
             draft.filter = updated
             draft.titleRevision += 1
@@ -482,7 +385,7 @@ private final class ChatListFilterStore {
     }
 
     func setTitle(_ text: String, entities: Value) {
-        let parsed = LoomRichText.messageEntities(text, entities)
+        let parsed = LoomInputRichText.messageEntities(text, entities)
         updateDraft { current in
             var current = current
             current.changedName = true
@@ -516,12 +419,12 @@ private final class ChatListFilterStore {
         let maximumPeers = self.maximumPeers
         let selection = stateValue.with { FolderSelection(filter: $0.filter, environment: environment) }
         guard let data = selection.data else { return }
-        let includeVisibility = HiddenChatsContext.context(for: context.account).current
+        let includeVisibility = FeatureHiddenChatsHooks.context(for: context.account).current
         let defaultSelected = Set(data.includePeers.peers.filter { includeVisibility.allowsActivity(from: $0) } + selection.selectedIncludeItems.map { $0.id })
         environment.selectPeers(defaultSelectedIds: defaultSelected, categories: selection.additionIncludeItems, limit: Int(maximumPeers), limitReachedText: L.chatList.filterIncludeLimitReachedNew(Int(maximumPeers)), callback: { [weak self] peerIds in
             self?.updateDraft { current in
                 var current = current
-                let visibility = HiddenChatsContext.context(for: context.account).current
+                let visibility = FeatureHiddenChatsHooks.context(for: context.account).current
                 current.filter = sidebarFilterIncluding(current.filter, peerIds: peerIds, maximumPeers: maximumPeers, categoryForPeer: environment.category, keepsUnlisted: { !visibility.isVisible($0) })
                 Self.applyDefaultTitleIfNeeded(&current)
                 return current
@@ -536,12 +439,12 @@ private final class ChatListFilterStore {
         let maximumPeers = self.maximumPeers
         let selection = stateValue.with { FolderSelection(filter: $0.filter, environment: environment) }
         guard let data = selection.data else { return }
-        let excludeVisibility = HiddenChatsContext.context(for: context.account).current
+        let excludeVisibility = FeatureHiddenChatsHooks.context(for: context.account).current
         let defaultSelected = Set(data.excludePeers.filter { excludeVisibility.allowsActivity(from: $0) } + selection.selectedExcludeItems.map { $0.id })
         environment.selectPeers(defaultSelectedIds: defaultSelected, categories: selection.additionExcludeItems, limit: Int(maximumPeers), limitReachedText: L.chatList.filterExcludeLimitReachedNew(Int(maximumPeers)), callback: { [weak self] peerIds in
             self?.updateDraft { current in
                 var current = current
-                let visibility = HiddenChatsContext.context(for: context.account).current
+                let visibility = FeatureHiddenChatsHooks.context(for: context.account).current
                 current.filter = sidebarFilterExcluding(current.filter, peerIds: peerIds, maximumPeers: maximumPeers, categoryForPeer: environment.category, keepsUnlisted: { !visibility.isVisible($0) })
                 Self.applyDefaultTitleIfNeeded(&current)
                 return current
@@ -835,14 +738,14 @@ private final class ChatListFilterStore {
 }
 
 final class ChatListFilterImages: LoomImageSource {
-    let avatars: LoomPeerAvatars
+    let avatars: any FeaturePeerAvatarSource
     private let environment: SidebarUIEnvironment
     private var cache: [String: CGImage] = [:]
     private var generation = 0
     private weak var presentation: TelegramPresentationTheme?
 
     init(account: Account, environment: SidebarUIEnvironment, fallback: LoomImageSource?) {
-        self.avatars = LoomPeerAvatars(account: account, fallback: fallback)
+        self.avatars = FeaturePeerAvatars.make(account: account, fallback: fallback)
         self.environment = environment
     }
 

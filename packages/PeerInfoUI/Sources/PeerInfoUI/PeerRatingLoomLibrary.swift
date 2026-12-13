@@ -1,9 +1,7 @@
 import Cocoa
 import TGUIKit
 import TelegramCore
-import TelegramUtils
 import TelegramTheme
-import SceneEffects
 import LoomCore
 import LoomUI
 
@@ -13,51 +11,65 @@ enum PeerRatingLoomLibrary {
 
     static func state(peer: EnginePeer, own: Bool, rating: TelegramStarRating, pendingRating: TelegramStarPendingRating?,
                       badgeInk: NSColor, badgeText: LoomHostText, badgeArt: PeerRatingBadgeArt) -> Value {
-        var pending = 0
-        if rating.level >= 0, let pendingRating {
-            pending = Int(max(0, pendingRating.rating.stars - rating.stars))
-        }
+        let formattedStars = rating.stars.prettyNumber
+        let formattedNextLevelStars = rating.nextLevelStars.map { $0.prettyNumber }
         return .record([
-            "negative": .bool(rating.level < 0),
             "own": .bool(own),
-            "title": .string(peer._asPeer().displayTitle),
-            "compactTitle": .string(peer._asPeer().compactDisplayTitle),
-            "stars": .int(Int(abs(rating.stars))),
-            "pending": .int(pending),
-            "level": level(rating: rating, own: own, badgeInk: badgeInk, badgeText: badgeText, badgeArt: badgeArt),
+            "peer": peerRecord(peer),
+            "level": .int(Int(rating.level < 0 ? -1 : rating.level)),
+            "stars": .int(Int(rating.stars)),
+            "nextLevelStars": rating.nextLevelStars.map { .int(Int($0)) } ?? .null,
+            "pendingStars": pendingRating.map { .int(Int($0.rating.stars)) } ?? .null,
+            "formattedStars": .string(formattedStars),
+            "formattedNextLevelStars": formattedNextLevelStars.map { .string($0) } ?? .null,
+            "badge": badge(rating: rating, own: own, formattedStars: formattedStars, formattedNextLevelStars: formattedNextLevelStars,
+                           badgeInk: badgeInk, badgeText: badgeText, badgeArt: badgeArt),
         ])
     }
 
-    static func makeImages() -> LoomImageSource {
-        let icons = LoomImagePipeline()
-        for (name, icon) in [("peerRating:gift", TelegramThemeImage.iconChannelGift), ("peerRating:stars", .iconGiftStars), ("peerRating:refund", .iconStarRefund)] {
-            icons.register(name) { _, _, _, update in
-                update(TelegramThemeHooks.shared.image(icon).precomposed(theme.colors.accent), true)
-                return nil
-            }
+    private static func peerRecord(_ peer: EnginePeer) -> Value {
+        let title: String?
+        switch peer {
+        case let .user(user):
+            return .record([
+                "user": .bool(true),
+                "anonymous": .bool(user.id.isAnonymousSavedMessages),
+                "firstName": user.firstName.map { .string($0) } ?? .null,
+                "lastName": user.lastName.map { .string($0) } ?? .null,
+                "phone": user.phone.map { .string($0) } ?? .null,
+            ])
+        case let .legacyGroup(group):
+            title = group.title
+        case let .channel(channel):
+            title = channel.title
+        case let .community(community):
+            title = community.title
+        case .secretChat:
+            title = nil
         }
-        return icons
+        return .record(["title": title.map { .string($0) } ?? .null])
     }
 
-    static func level(rating: TelegramStarRating, own: Bool, badgeInk: NSColor, badgeText: LoomHostText, badgeArt: PeerRatingBadgeArt) -> Value {
+    private static func badge(rating: TelegramStarRating, own: Bool, formattedStars: String, formattedNextLevelStars: String?,
+                              badgeInk: NSColor, badgeText: LoomHostText, badgeArt: PeerRatingBadgeArt) -> Value {
+        let isNegative = rating.level < 0 || rating.stars < 0
         var progress: CGFloat
-        if rating.stars < 0 {
+        if isNegative {
             progress = 0.5
         } else if let nextLevelStars = rating.nextLevelStars {
-            progress = CGFloat(rating.stars - rating.currentLevelStars) / CGFloat(nextLevelStars - rating.currentLevelStars)
+            let span = nextLevelStars - rating.currentLevelStars
+            progress = span > 0 ? CGFloat(rating.stars - rating.currentLevelStars) / CGFloat(span) : 1.0
         } else {
             progress = 1.0
         }
-        progress = max(0, progress)
+        progress = min(1.0, max(0, progress))
 
-        let value = rating.stars > 0 || own ? rating.stars.prettyNumber : ""
-        let next = rating.nextLevelStars.map { " / " + $0.prettyNumber } ?? ""
         let attr = NSMutableAttributedString()
-        if !value.isEmpty {
-            attr.append(string: value, color: badgeInk, font: .medium(16))
+        if rating.stars > 0 || own {
+            attr.append(string: formattedStars, color: badgeInk, font: .medium(16))
         }
-        if !next.isEmpty {
-            attr.append(string: next, color: badgeInk.withAlphaComponent(0.6), font: .normal(14))
+        if let formattedNextLevelStars {
+            attr.append(string: " / " + formattedNextLevelStars, color: badgeInk.withAlphaComponent(0.6), font: .normal(14))
         }
         let textLayout = TextSystem.shapeAttributedText(attr, maxWidth: .greatestFiniteMagnitude, alignment: .natural, lineLimit: 1)
         let text: Value
@@ -72,27 +84,31 @@ enum PeerRatingLoomLibrary {
             badgeText.unregister("rating")
             text = .null
         }
-        let crown = TelegramThemeHooks.shared.image(rating.level >= 0 && rating.stars >= 0 ? .iconRatingCrown : .iconRatingAlert)
+        let crown = TelegramThemeHooks.shared.image(!isNegative ? .iconRatingCrown : .iconRatingAlert)
         let badgeWidth = crown.size.width + (textLayout?.size.width ?? 0) + 2 + 30
 
         let fillX = 20 + floorToScreenPixels(progress * barWidth)
         let badgeX = max(20, min(20 + barWidth - badgeWidth, floorToScreenPixels(fillX - badgeWidth / 2)))
 
-        badgeArt.update(crown: crown, ink: badgeInk, red: rating.level < 0 || rating.stars <= 0, tailOffset: fillX - badgeX)
-        var a11yValue = rating.stars.prettyNumber
-        if let nextLevelStars = rating.nextLevelStars {
-            a11yValue = "\(rating.stars.prettyNumber) / \(nextLevelStars.prettyNumber)"
-        }
+        badgeArt.update(crown: crown, ink: badgeInk, red: isNegative, tailOffset: fillX - badgeX)
         return .record([
             "progress": .double(Double(progress)),
-            "level": .int(Int(rating.level)),
-            "hasNext": .bool(rating.nextLevelStars != nil),
             "caption": text,
             "crownWidth": .double(Double(crown.size.width)),
-            "badgeX": .double(Double(badgeX)),
-            "badgeWidth": .double(Double(ceil(badgeWidth))),
-            "a11yValue": .string(a11yValue),
+            "x": .double(Double(badgeX)),
+            "width": .double(Double(badgeWidth)),
         ])
+    }
+
+    static func makeImages() -> LoomImageSource {
+        let icons = LoomImagePipeline()
+        for (name, icon) in [("peerRating:gift", TelegramThemeImage.iconChannelGift), ("peerRating:stars", .iconGiftStars), ("peerRating:refund", .iconStarRefund)] {
+            icons.register(name) { _, _, _, update in
+                update(TelegramThemeHooks.shared.image(icon).precomposed(theme.colors.accent), true)
+                return nil
+            }
+        }
+        return icons
     }
 
 }

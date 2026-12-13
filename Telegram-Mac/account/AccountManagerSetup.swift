@@ -52,10 +52,127 @@ func databaseDeviceKeyAccess(bundleURL: URL) -> AnyObject? {
         applications.append(application)
     }
     var access: SecAccess?
-    guard SecAccessCreate("Telegram" as CFString, applications as CFArray, &access) == errSecSuccess, let access else {
+    guard SecAccessCreate("Reza" as CFString, applications as CFArray, &access) == errSecSuccess, let access else {
         return nil
     }
     return access
+}
+
+private let databaseDeviceLocalKeyFileName = ".device-key.v1"
+
+func databaseDeviceLocalKeyURL(rootPath: String) -> URL {
+    return URL(fileURLWithPath: rootPath, isDirectory: true).appendingPathComponent(databaseDeviceLocalKeyFileName)
+}
+
+func databaseDeviceKeyProcessIsAdhocSigned() -> Bool {
+    var code: SecCode?
+    guard SecCodeCopySelf([], &code) == errSecSuccess, let code else {
+        return false
+    }
+    var staticCode: SecStaticCode?
+    guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else {
+        return false
+    }
+    var info: CFDictionary?
+    guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+          let dictionary = info as NSDictionary?,
+          let flags = dictionary[kSecCodeInfoFlags as String] as? UInt32 else {
+        return false
+    }
+    return (flags & SecCodeSignatureFlags.adhoc.rawValue) != 0
+}
+
+private func readLocalDatabaseDeviceKey(at url: URL) -> DatabaseDeviceKeyLookup {
+    var attributes = stat()
+    guard lstat(url.path, &attributes) == 0 else {
+        return errno == ENOENT ? .notFound : .failed(errSecIO)
+    }
+    guard (attributes.st_mode & S_IFMT) == S_IFREG, attributes.st_nlink == 1 else {
+        return .damaged
+    }
+    guard let data = try? Data(contentsOf: url) else {
+        return .failed(errSecIO)
+    }
+    guard data.count == 32 else {
+        return .damaged
+    }
+    return .found(data)
+}
+
+private func writeLocalDatabaseDeviceKey(_ key: Data, to url: URL) -> Bool {
+    let directory = url.deletingLastPathComponent()
+    do {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    } catch {
+        return false
+    }
+    let tempURL = directory.appendingPathComponent(".device-key.tmp." + UUID().uuidString)
+    let descriptor = open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
+    guard descriptor >= 0 else {
+        return false
+    }
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    handle.write(key)
+    _ = fsync(descriptor)
+    _ = fchmod(descriptor, S_IRUSR | S_IWUSR)
+    if rename(tempURL.path, url.path) != 0 {
+        _ = unlink(tempURL.path)
+        return false
+    }
+    return true
+}
+
+final class DatabaseDeviceKeyCache {
+    struct EntryKey: Hashable {
+        let service: String
+        let account: String
+    }
+
+    private let lock = NSLock()
+    private var keys: [EntryKey: Data] = [:]
+    private var deniedUntil: [EntryKey: Date] = [:]
+
+    func get(service: String, account: String) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        return keys[EntryKey(service: service, account: account)]
+    }
+
+    func set(_ key: Data, service: String, account: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let entry = EntryKey(service: service, account: account)
+        keys[entry] = key
+        deniedUntil.removeValue(forKey: entry)
+    }
+
+    func isRecentlyDenied(service: String, account: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let entry = EntryKey(service: service, account: account)
+        guard let until = deniedUntil[entry] else {
+            return false
+        }
+        if until > Date() {
+            return true
+        }
+        deniedUntil.removeValue(forKey: entry)
+        return false
+    }
+
+    func markDenied(service: String, account: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        deniedUntil[EntryKey(service: service, account: account)] = Date().addingTimeInterval(5)
+    }
+
+    func remove(service: String, account: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let entry = EntryKey(service: service, account: account)
+        keys.removeValue(forKey: entry)
+        deniedUntil.removeValue(forKey: entry)
+    }
 }
 
 func databaseDeviceKeyDataProtectionEntitled(accessGroup: String, entitlement: (String) throws -> Any?) rethrows -> Bool {
@@ -85,10 +202,13 @@ func databaseDeviceKeyProcessEntitlement(_ name: String) throws -> Any? {
 
 struct DatabaseDeviceKeychain {
     var copy: ([String: Any]) -> (OSStatus, Data?)
+    var exists: ([String: Any]) -> OSStatus = { _ in errSecItemNotFound }
     var add: ([String: Any]) -> OSStatus
     var random: () -> Data?
     var access: () -> AnyObject?
     var dataProtectionEntitled: (String) throws -> Bool = { _ in true }
+    var isAdhocSigned: () -> Bool = { false }
+    var cache: DatabaseDeviceKeyCache? = nil
 
     private final class Entitlements {
         private let lock = NSLock()
@@ -109,12 +229,20 @@ struct DatabaseDeviceKeychain {
     }
 
     private static let entitlements = Entitlements()
+    private static let sharedCache = DatabaseDeviceKeyCache()
+    private static let adhocSigned = databaseDeviceKeyProcessIsAdhocSigned()
 
     static func system(bundleURL: URL = Bundle.main.bundleURL) -> DatabaseDeviceKeychain {
         return DatabaseDeviceKeychain(copy: { query in
             var result: CFTypeRef?
             let status = SecItemCopyMatching(query as CFDictionary, &result)
             return (status, result as? Data)
+        }, exists: { query in
+            var search = query
+            search[kSecReturnAttributes as String] = true
+            search[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            return SecItemCopyMatching(search as CFDictionary, &result)
         }, add: { query in
             return SecItemAdd(query as CFDictionary, nil)
         }, random: {
@@ -125,7 +253,9 @@ struct DatabaseDeviceKeychain {
             return databaseDeviceKeyAccess(bundleURL: bundleURL)
         }, dataProtectionEntitled: { accessGroup in
             return try entitlements.entitled(accessGroup)
-        })
+        }, isAdhocSigned: {
+            return adhocSigned
+        }, cache: sharedCache)
     }
 }
 
@@ -134,7 +264,7 @@ private enum DatabaseDeviceKeyLookup {
     case damaged
     case notFound
     case missingEntitlement
-    case failed
+    case failed(OSStatus)
 }
 
 @available(macOS 10.15, *)
@@ -164,12 +294,15 @@ private func lookupDatabaseDeviceKey(_ query: [String: Any], keychain: DatabaseD
     case errSecMissingEntitlement:
         return .missingEntitlement
     default:
-        return .failed
+        return .failed(status)
     }
 }
 
 @available(macOS 10.15, *)
-func readDatabaseDeviceKey(service: String, account: String, accessGroup: String, create: Bool, keychain: DatabaseDeviceKeychain) -> DatabaseDeviceKey {
+func readDatabaseDeviceKey(service: String, account: String, accessGroup: String, create: Bool, localKeyURL: URL? = nil, keychain: DatabaseDeviceKeychain) -> DatabaseDeviceKey {
+    if let cached = keychain.cache?.get(service: service, account: account) {
+        return DatabaseDeviceKey.available(cached)
+    }
     let base: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: service,
@@ -184,13 +317,66 @@ func readDatabaseDeviceKey(service: String, account: String, accessGroup: String
     guard let entitled = try? keychain.dataProtectionEntitled(accessGroup) else {
         return DatabaseDeviceKey.unavailable()
     }
+    if !entitled, let localKeyURL, keychain.isAdhocSigned() {
+        switch readLocalDatabaseDeviceKey(at: localKeyURL) {
+        case let .found(key):
+            keychain.cache?.set(key, service: service, account: account)
+            return DatabaseDeviceKey.available(key)
+        case .damaged:
+            return DatabaseDeviceKey.damaged()
+        case .notFound:
+            break
+        default:
+            return DatabaseDeviceKey.unavailable()
+        }
+        let existingStatus = keychain.exists(fileQuery)
+        if existingStatus == errSecSuccess {
+            if keychain.cache?.isRecentlyDenied(service: service, account: account) == true {
+                return DatabaseDeviceKey.unavailable()
+            }
+            switch lookupDatabaseDeviceKey(fileQuery, keychain: keychain) {
+            case let .found(key):
+                _ = writeLocalDatabaseDeviceKey(key, to: localKeyURL)
+                keychain.cache?.set(key, service: service, account: account)
+                return DatabaseDeviceKey.available(key)
+            case .damaged:
+                return DatabaseDeviceKey.damaged()
+            case let .failed(status):
+                if status == errSecUserCanceled || status == errSecAuthFailed {
+                    keychain.cache?.markDenied(service: service, account: account)
+                }
+                return DatabaseDeviceKey.unavailable()
+            default:
+                break
+            }
+        } else if existingStatus != errSecItemNotFound && existingStatus != errSecNoSuchKeychain {
+            logDatabaseDeviceKeyStatus(existingStatus, operation: "exists", query: fileQuery)
+            return DatabaseDeviceKey.unavailable()
+        }
+        guard create else {
+            return DatabaseDeviceKey.missing()
+        }
+        guard let key = keychain.random(), writeLocalDatabaseDeviceKey(key, to: localKeyURL) else {
+            return DatabaseDeviceKey.unavailable()
+        }
+        keychain.cache?.set(key, service: service, account: account)
+        return DatabaseDeviceKey.available(key)
+    }
     let dataProtection: DatabaseDeviceKeyLookup = entitled ? lookupDatabaseDeviceKey(dataProtectionQuery, keychain: keychain) : .notFound
     if case let .found(key) = dataProtection {
+        keychain.cache?.set(key, service: service, account: account)
         return DatabaseDeviceKey.available(key)
+    }
+    if keychain.cache?.isRecentlyDenied(service: service, account: account) == true {
+        return DatabaseDeviceKey.unavailable()
     }
     let file = lookupDatabaseDeviceKey(fileQuery, keychain: keychain)
     if case let .found(key) = file {
+        keychain.cache?.set(key, service: service, account: account)
         return DatabaseDeviceKey.available(key)
+    }
+    if case let .failed(status) = file, status == errSecUserCanceled || status == errSecAuthFailed {
+        keychain.cache?.markDenied(service: service, account: account)
     }
     for lookup in [dataProtection, file] {
         if case .damaged = lookup {
@@ -223,7 +409,7 @@ func readDatabaseDeviceKey(service: String, account: String, accessGroup: String
     guard added == errSecSuccess || added == errSecDuplicateItem else {
         return DatabaseDeviceKey.unavailable()
     }
-    return readDatabaseDeviceKey(service: service, account: account, accessGroup: accessGroup, create: false, keychain: keychain)
+    return readDatabaseDeviceKey(service: service, account: account, accessGroup: accessGroup, create: false, localKeyURL: localKeyURL, keychain: keychain)
 }
 
 @available(macOS 10.15, *)
@@ -232,7 +418,7 @@ func readDatabaseDeviceKey(rootPath: String, create: Bool, environment: Passcode
         Logger.shared.log("DatabaseKey", "shared access group unavailable")
         return DatabaseDeviceKey.unavailable()
     }
-    return readDatabaseDeviceKey(service: PasscodeKeychainScope.service(databaseDeviceKeyService, environment: environment), account: databaseDeviceKeyAccount(rootPath: rootPath), accessGroup: group, create: create, keychain: keychain)
+    return readDatabaseDeviceKey(service: PasscodeKeychainScope.service(databaseDeviceKeyService, environment: environment), account: databaseDeviceKeyAccount(rootPath: rootPath), accessGroup: group, create: create, localKeyURL: databaseDeviceLocalKeyURL(rootPath: rootPath), keychain: keychain)
 }
 
 #if !SHARE
@@ -248,7 +434,13 @@ private func deleteDatabaseDeviceKeyItems(_ query: [String: Any], delete: ([Stri
 }
 
 @available(macOS 10.15, *)
-func deleteDatabaseDeviceKey(service: String, account: String, accessGroup: String, keychain: DatabaseDeviceKeychain, delete: ([String: Any]) -> OSStatus) -> Bool {
+func deleteDatabaseDeviceKey(service: String, account: String, accessGroup: String, localKeyURL: URL? = nil, keychain: DatabaseDeviceKeychain, delete: ([String: Any]) -> OSStatus) -> Bool {
+    keychain.cache?.remove(service: service, account: account)
+    if let localKeyURL {
+        guard unlink(localKeyURL.path) == 0 || errno == ENOENT else {
+            return false
+        }
+    }
     let base: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: service,
@@ -284,7 +476,7 @@ func deleteDatabaseDeviceKey(rootPath: String, environment: PasscodeEnvironment 
     guard let group = try? environment.sharedAccessGroup() else {
         return false
     }
-    return deleteDatabaseDeviceKey(service: PasscodeKeychainScope.service(databaseDeviceKeyService, environment: environment), account: databaseDeviceKeyAccount(rootPath: rootPath), accessGroup: group, keychain: keychain, delete: delete)
+    return deleteDatabaseDeviceKey(service: PasscodeKeychainScope.service(databaseDeviceKeyService, environment: environment), account: databaseDeviceKeyAccount(rootPath: rootPath), accessGroup: group, localKeyURL: databaseDeviceLocalKeyURL(rootPath: rootPath), keychain: keychain, delete: delete)
 }
 #endif
 

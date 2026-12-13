@@ -2,27 +2,25 @@ import ChatHistoryModel
 import Cocoa
 import Foundation
 import QuartzCore
-import RegramCore
+import RezaCore
 import TGUIKit
 import TelegramCore
 import Postbox
 import SwiftSignalKit
-import Localization
 import ColorPalette
 import InAppSettings
 import TelegramTheme
 import TelegramContext
 import TelegramUtils
+import FeatureNavigation
 import InputDataUI
 import AvatarUI
-import AlertsUI
+import ModalAlerts
 import TelegramMediaUtils
 import TelegramMedia
-import LocalAnimations
 import CurrencyFormat
 import SceneEffects
 import InAppPurchaseManager
-import PremiumUI
 import DateUtils
 import FoundationUtils
 import InputView
@@ -55,7 +53,7 @@ public enum PreviewStarGiftLoomLibrary {
         let myPeer = context.myPeer.map(EnginePeer.init) ?? peer
         let session = GiftPreviewSession(context: context, option: option, peer: peer, myPeer: myPeer, profile: profile, localPurchaseOnly: localPurchaseOnly)
 
-        let customImages = PreviewStarGiftImages(context: context, option: option)
+        let customImages = PreviewStarGiftImages(context: context, previewText: session.previewText)
         let avatars = LoomPeerAvatars(account: context.account, fallback: PreviewStarGiftFallbackImages(primary: customImages, secondary: (context as? LoomUIContextProviding)?.loomImages))
         avatars.update([myPeer._asPeer()])
 
@@ -66,11 +64,8 @@ public enum PreviewStarGiftLoomLibrary {
             return filterMessage(text: args[0].text, entities: args[1])
         }
 
-        libraries.implement("giftPreview.appendEmoji") { args in
-            guard args.count >= 5 else { return .record(["text": .string(""), "entities": .list([])]) }
-            let fileId = args[3].asString
-            let limit = args[4].asInt ?? 0
-            return appendEmoji(text: args[0].text, entities: args[1], emoji: args[2].text, fileId: fileId, limit: limit)
+        libraries.implement("giftPreview.isEmojiFileId") { args in
+            .bool(args.first?.asString.flatMap(Int64.init) != nil)
         }
 
         libraries.implement("giftPreview.wishPreview") { [weak context] args in
@@ -88,22 +83,22 @@ public enum PreviewStarGiftLoomLibrary {
         }
 
         libraries.implement("giftPreview.upgradeInfoSpans") { args in
-            let title = args.first?.text ?? ""
-            return makeUpgradeInfoSpans(peerTitle: title)
+            guard args.count == 2 else { return .list([]) }
+            return makeUpgradeInfoSpans(args[0].text, peerTitle: args[1].text)
         }
 
         libraries.implement("giftPreview.auctionDroppedSpans") { args in
-            guard args.count >= 2 else { return .list([]) }
-            return makeAuctionDroppedSpans(giftsLeft: args[0].asInt ?? 0, dropSize: args[1].asInt ?? 0)
+            return makeAuctionDroppedSpans(args.first?.text ?? "")
         }
 
         libraries.implement("giftPreview.balanceSpans") { args in
-            return makeBalanceSpans(balanceText: args.first?.text ?? "")
+            return makeBalanceSpans(args.first?.text ?? "")
         }
 
-        libraries.implement("giftPreview.formatTimer") { args in
-            let seconds = max(0, args.first?.asInt ?? 0)
-            return .string(timerText(seconds))
+        libraries.implement("giftPreview.captions") { args in
+            guard args.count == 6 else { return .null }
+            return session.previewText.captions(view: args[0].text, upgrade: args[1].text, limited: args[2].text,
+                                                remaining: args[3].asString, total: args[4].asString, ribbon: args[5].asString)
         }
 
         let badgeShapeCache = GiftBadgeShapeCache()
@@ -173,8 +168,7 @@ public enum PreviewStarGiftLoomLibrary {
                     sendMessagePaid: sendMessagePaid,
                     authorPeer: authorPeer,
                     auctionState: auctionState,
-                    appearanceRev: rev,
-                    previewText: session.previewText
+                    appearanceRev: rev
                 ))
             }
 
@@ -218,8 +212,8 @@ public enum PreviewStarGiftLoomLibrary {
         libraries.implementAction("giftPreview.buyStars") { [weak context, weak session] args, call in
             guard let context else { return }
             let window = resolveWindow(call, fallback: context.window)
-            if let session, session.isLocalGiftMode, case let .starGift(starOption) = option {
-                regramPresentLocalGiftPurchase(context: context, gift: starOption.native, price: starOption.native.generic?.price ?? starOption.stars, window: window)
+            if let session, session.isLocalGiftMode {
+                alert(for: window, info: regramGiftError(.insufficientStars))
                 return
             }
             let amount = args.first?.asInt.map(Int64.init)
@@ -252,12 +246,12 @@ public enum PreviewStarGiftLoomLibrary {
                 if let avatarItem = AppActions.perform(.starsMakeAvatarMenuItem, context, peer._asPeer()) ?? nil {
                     items.append(avatarItem)
                 }
-                items.append(ContextMenuItem(peer._asPeer().displayTitle, handler: openPeer, itemImage: MenuAnimation.menu_open_profile.value))
+                items.append(ContextMenuItem(peer._asPeer().displayTitle, handler: openPeer, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_open_profile")))
                 if let username = peer.addressName {
-                    items.append(ContextMenuItem("\(username)", handler: openPeer, itemImage: MenuAnimation.menu_atsign.value))
+                    items.append(ContextMenuItem("\(username)", handler: openPeer, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_atsign")))
                 }
                 if case let .known(about) = data.1, let about, !about.isEmpty {
-                    items.append(ContextMenuItem(about, handler: openPeer, itemImage: MenuAnimation.menu_bio.value, removeTail: false, overrideWidth: 200))
+                    items.append(ContextMenuItem(about, handler: openPeer, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_bio"), removeTail: false, overrideWidth: 200))
                 }
                 let menu = ContextMenu()
                 for item in items {
@@ -518,9 +512,9 @@ public enum PreviewStarGiftLoomLibrary {
             stickerFile = starOption.media
         case let .premium(premiumOption, _):
             switch premiumOption.months {
-            case 3: stickerFile = LocalAnimatedSticker.premium_gift_3.file
-            case 6: stickerFile = LocalAnimatedSticker.premium_gift_6.file
-            default: stickerFile = LocalAnimatedSticker.premium_gift_12.file
+            case 3: stickerFile = starsBundleStickerFile("premium_gift_3")
+            case 6: stickerFile = starsBundleStickerFile("premium_gift_6")
+            default: stickerFile = starsBundleStickerFile("premium_gift_12")
             }
         }
 
@@ -539,7 +533,7 @@ public enum PreviewStarGiftLoomLibrary {
         }
 
         return Configuration(
-            initialState: ["anonymous": .bool(peer.id == context.peerId)],
+            initialState: ["recipientIsAccount": .bool(peer.id == context.peerId)],
             libraries: libraries,
             layers: layers,
             images: GiftLoomImages(owner: session, fallback: avatars, handles: { _, _ in false }, load: { _, _, _, _ in nil },
@@ -605,156 +599,75 @@ public enum PreviewStarGiftLoomLibrary {
         sendMessagePaid: StarsAmount?,
         authorPeer: EnginePeer?,
         auctionState: GiftAuctionContext.State?,
-        appearanceRev: Int,
-        previewText: GiftPreviewText
+        appearanceRev: Int
     ) -> Value {
         let presentation = theme.withUpdatedChatMode(true)
-        let isSelf = peer.id == myPeer.id
-        let isChannel = peer._asPeer().isChannel
-        let isDark = presentation.colors.isDark
-        let showButtonStars = !context.isLite(.animations) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let effectiveHasBalance = isLocalGift || localState?.enabled == true || starsState != nil
-        let effectiveBalance = localState?.enabled == true ? (localState?.balance ?? 0) : (starsState?.balance.value ?? 0)
-        let effectiveBalanceText = localState?.enabled == true ? StarsAmount(value: effectiveBalance, nanos: 0).stringValue : (starsState?.balance.stringValue ?? "")
-
+        let messageLimit = context.appConfiguration.data?["stargifts_message_length_max"] as? Double
+        let effectiveHasBalance = isLocalGift || starsState != nil
+        let effectiveBalance: Int64? = effectiveHasBalance ? (isLocalGift ? (localState?.balance ?? 0) : (starsState?.balance.value ?? 0)) : nil
+        let effectiveBalanceTotal: Double? = effectiveHasBalance ? (isLocalGift ? Double(localState?.balance ?? 0) : (starsState?.balance.totalValue ?? 0)) : nil
         var fields: [String: Value] = [
-            "isSelf": .bool(isSelf),
-            "isChannel": .bool(isChannel),
+            "peerId": .string(String(peer.id.toInt64())),
+            "myPeerId": .string(String(myPeer.id.toInt64())),
+            "isChannel": .bool(peer._asPeer().isChannel),
             "peerTitle": .string(peer._asPeer().displayTitle),
             "peerCompactTitle": .string(peer._asPeer().compactDisplayTitle),
             "myName": .string(myPeer._asPeer().compactDisplayTitle),
-            "myAvatar": .string(LoomPeerAvatars.name(myPeer.id)),
-            "hasBalance": .bool(effectiveHasBalance),
-            "starsBalance": .int(Int(effectiveBalance)),
-            "starsBalanceText": .string(effectiveBalanceText),
-            "showButtonStars": .bool(showButtonStars),
-            "viewButton": previewText.record(L.chat.serviceGiftView, color: presentation.chatServiceItemTextColor, id: "view"),
-            "upgradeButton": previewText.record(L.gift.upgradeUpgrade, color: presentation.chatServiceItemTextColor, id: "upgrade"),
-            "reduceMotion": .bool(reduceMotion),
-            "isDark": .bool(isDark),
+            "starsBalance": effectiveBalance.map { .int(Int($0)) } ?? .null,
+            "balanceTotal": effectiveBalanceTotal.map { .double($0) } ?? .null,
+            "paidMessageStars": sendMessagePaid.map { .int(Int($0.value)) } ?? .null,
+            "messageLimit": messageLimit.map { .int(Int(Int32($0))) } ?? .null,
+            "liteAnimations": .bool(context.isLite(.animations)),
+            "reduceMotion": .bool(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion),
+            "isDark": .bool(presentation.colors.isDark),
             "serviceTextColor": .string(hex(presentation.chatServiceItemTextColor)),
             "serviceBlurTint": .string(hex(presentation.blurServiceColor)),
             "barTrackColor": .string(hex(theme.colors.grayForeground)),
             "appearanceRev": .int(appearanceRev),
-            "emojiIcon": .string("giftPreviewEmojiIcon:\(appearanceRev)"),
             "timeDifference": .int(Int(context.timestamp) - Int(Date().timeIntervalSince1970)),
         ]
 
         switch option {
         case let .starGift(starOption):
             let generic = starOption.native.generic
-            let availability = generic?.availability
-            let isAuction = !isLocalGift && generic?.isAuction == true
-            let limited = availability != nil && !isAuction
-            let remains = Int(availability?.remains ?? 0)
-            let total = Int(availability?.total ?? 0)
-            let totalText = availability.map { $0.total.formattedWithSeparator } ?? ""
-            let remainingBadge = limited
-                ? previewText.record(remains.formattedWithSeparator, color: theme.colors.underSelectedColor,
-                                     id: "remaining", font: .medium(16), alignment: .leading, padding: 32)
-                : Value.null
-            let upgradeStars: Value = {
-                if let upgraded = generic?.upgradeStars, !isSelf, !disallowedGifts.contains(.unique) {
-                    return .int(Int(upgraded))
-                }
-                return .null
-            }()
-            let hasRibbon = availability != nil
-            let ribbonSpoken = availability.map { L.star.transactionAvailabilityOf(1, Int($0.total).prettyNumber) } ?? ""
-            let canMultiBuy = !isLocalGift && availability != nil && generic?.flags.contains(.requiresPremium) != true && !isAuction
-
-            var auctionFinished = false
-            var auctionOngoing = false
-            var auctionGiftsLeft = 0
-            var auctionTotalGifts = 0
-            let auctionDropSize = Int(generic?.auctionGiftsPerRound ?? 0)
-            var auctionDropsLeft = 0
-            var auctionNextDropDate = 0
-            if let auctionState {
-                switch auctionState.auctionState {
-                case .finished:
-                    auctionFinished = true
-                case let .ongoing(_, _, _, _, _, _, nextDropDate, giftsLeft, currentRound, dropsTotal, _, _):
-                    auctionOngoing = true
-                    auctionGiftsLeft = Int(giftsLeft)
-                    auctionTotalGifts = auctionDropSize * Int(dropsTotal)
-                    auctionDropsLeft = Int(dropsTotal - currentRound)
-                    auctionNextDropDate = Int(nextDropDate)
-                }
-            }
-
             fields["kind"] = .string("starGift")
             fields["giftStars"] = .int(Int(starOption.stars))
             fields["convertStars"] = .int(Int(generic?.convertStars ?? 0))
-            fields["upgradeStars"] = upgradeStars
-            fields["limited"] = .bool(limited)
-            fields["remains"] = .int(remains)
-            fields["total"] = .int(total)
-            fields["availabilityValue"] = .string(L.star.transactionAvailabilityOf(remains, total.prettyNumber))
-            fields["remainingBadge"] = remainingBadge
-            fields["limitedLabels"] = limited ? .record([
-                "left": previewText.record(L.gifting.starGiftLimited, color: .white, id: "limitedLabel", alignment: .natural, padding: 0, lineLimit: nil),
-                "right": previewText.record(totalText, color: .white, id: "availabilityTotal", alignment: .natural, padding: 0, lineLimit: nil)
-            ]) : .null
-            fields["hasResale"] = .bool(limited && availability?.minResaleStars != nil)
-            fields["resaleCount"] = .int(Int(availability?.resale ?? 0))
-            fields["canMultiBuy"] = .bool(canMultiBuy)
+            fields["upgradeStars"] = isLocalGift ? .null : (generic?.upgradeStars.map { .int(Int($0)) } ?? .null)
+            fields["upgradeMarker"] = .string(upgradeMarker)
+            fields["disallowsUnique"] = .bool(disallowedGifts.contains(.unique))
+            fields["requiresPremium"] = .bool(isLocalGift || generic?.flags.contains(.requiresPremium) == true)
             fields["perUserRemains"] = generic?.perUserLimit.map { .int(Int($0.remains)) } ?? .null
-            fields["hasRibbon"] = .bool(hasRibbon)
-            fields["ribbonArt"] = .string(hasRibbon ? "giftPreviewRibbon:\(isDark ? "dark" : "light"):\(System.liquidGlass ? "1" : "0")" : "")
-            fields["ribbonText"] = .string(hasRibbon ? "giftPreviewLettering:\(total)" : "")
+            if let availability = generic?.availability {
+                fields["availability"] = .record([
+                    "remains": .int(Int(availability.remains)),
+                    "total": .int(Int(availability.total)),
+                    "minResaleStars": availability.minResaleStars.map { .int(Int($0)) } ?? .null,
+                    "resale": .int(Int(availability.resale)),
+                ])
+                fields["decimalSeparator"] = .string(Locale.current.decimalSeparator ?? ".")
+            }
             fields["ribbonGlass"] = .bool(System.liquidGlass)
-            fields["ribbonSpoken"] = .string(ribbonSpoken)
-            fields["canComment"] = .bool(sendMessagePaid == nil)
-            fields["maxTextLength"] = .int(Int(context.appConfiguration.getGeneralValue("stargifts_message_length_max", orElse: 200)))
-            fields["hasAuthor"] = .bool(authorPeer != nil)
-            fields["authorUsername"] = .string(authorPeer?.addressName ?? "")
-            fields["isAuction"] = .bool(isAuction)
-            fields["auctionFinished"] = .bool(auctionFinished)
-            fields["auctionOngoing"] = .bool(auctionOngoing)
-            fields["auctionGiftsLeft"] = .int(auctionGiftsLeft)
-            fields["auctionTotalGifts"] = .int(auctionTotalGifts)
-            fields["auctionDropSize"] = .int(auctionDropSize)
-            fields["auctionDropsLeft"] = .int(auctionDropsLeft)
-            fields["auctionNextDropDate"] = .int(auctionNextDropDate)
-            fields["premiumPeriod"] = .string("")
-            fields["premiumPrice"] = .string("")
-            fields["premiumStarAmount"] = .null
-            fields["premiumStarOptionAmount"] = .null
+            fields["authorUsername"] = authorPeer.map { .string($0.addressName ?? "") } ?? .null
+            fields["isAuction"] = .bool(!isLocalGift && generic?.isAuction == true)
+            fields["auctionDropSize"] = .int(Int(generic?.auctionGiftsPerRound ?? 0))
+            if let auctionState {
+                switch auctionState.auctionState {
+                case .finished:
+                    fields["auction"] = .record(["phase": .string("finished")])
+                case let .ongoing(_, _, _, _, _, _, date, left, round, total, _, _):
+                    fields["auction"] = .record([
+                        "phase": .string("ongoing"),
+                        "nextDropDate": .int(Int(date)),
+                        "giftsLeft": .int(Int(left)),
+                        "currentRound": .int(Int(round)),
+                        "totalRounds": .int(Int(total)),
+                    ])
+                }
+            }
         case let .premium(premiumOption, starOption):
             fields["kind"] = .string("premium")
-            fields["giftStars"] = .int(0)
-            fields["convertStars"] = .int(0)
-            fields["upgradeStars"] = .null
-            fields["limited"] = .bool(false)
-            fields["remains"] = .int(0)
-            fields["total"] = .int(0)
-            fields["availabilityValue"] = .string("")
-            fields["remainingBadge"] = .null
-            fields["limitedLabels"] = .null
-            fields["hasResale"] = .bool(false)
-            fields["resaleCount"] = .int(0)
-            fields["canMultiBuy"] = .bool(false)
-            fields["perUserRemains"] = .null
-            fields["hasRibbon"] = .bool(false)
-            fields["ribbonArt"] = .string("")
-            fields["ribbonText"] = .string("")
-            fields["ribbonGlass"] = .bool(false)
-            fields["ribbonSpoken"] = .string("")
-            fields["canComment"] = .bool(true)
-            fields["maxTextLength"] = .int(Int(context.appConfiguration.getGeneralValue("stargifts_message_length_max", orElse: 256)))
-            fields["hasAuthor"] = .bool(false)
-            fields["authorUsername"] = .string("")
-            fields["isAuction"] = .bool(false)
-            fields["auctionFinished"] = .bool(false)
-            fields["auctionOngoing"] = .bool(false)
-            fields["auctionGiftsLeft"] = .int(0)
-            fields["auctionTotalGifts"] = .int(0)
-            fields["auctionDropSize"] = .int(0)
-            fields["auctionDropsLeft"] = .int(0)
-            fields["auctionNextDropDate"] = .int(0)
-            fields["premiumPeriod"] = .string(timeIntervalString(Int(premiumOption.months) * 30 * 60 * 60 * 24))
+            fields["premiumMonths"] = .int(Int(premiumOption.months))
             fields["premiumPrice"] = .string(premiumOption.price)
             fields["premiumStarAmount"] = starOption.map { .int(Int($0.priceCurrencyAndAmount.amount)) } ?? .null
             fields["premiumStarOptionAmount"] = starOption.map { .int(Int($0.giftOption.amount)) } ?? .null
@@ -821,31 +734,6 @@ public enum PreviewStarGiftLoomLibrary {
             }
         }
         return .record(["text": .string(filteredText), "entities": .list(updatedEntities)])
-    }
-
-    static func appendEmoji(text: String, entities: Value, emoji: String, fileId: String?, limit: Int) -> Value {
-        guard !emoji.isEmpty else {
-            return .record(["text": .string(text), "entities": entities])
-        }
-        let currentLen = text.utf16.count
-        let insertLen = emoji.utf16.count
-        if limit > 0, currentLen + insertLen > limit {
-            return .record(["text": .string(text), "entities": entities])
-        }
-        var list: [Value] = []
-        if case let .list(existing) = entities {
-            list = existing
-        }
-        if let fileId, !fileId.isEmpty, Int64(fileId) != nil {
-            list.append(.record([
-                "type": .string("customEmoji"),
-                "offset": .int(currentLen),
-                "length": .int(insertLen),
-                "text": .string(emoji),
-                "fileId": .string(fileId),
-            ]))
-        }
-        return .record(["text": .string(text + emoji), "entities": .list(list)])
     }
 
     private static func inputAttributes(from value: Value, maxLength: Int) -> [ChatTextInputAttribute] {
@@ -915,10 +803,12 @@ public enum PreviewStarGiftLoomLibrary {
         return spans(from: attr, defaultColor: baseColor)
     }
 
-    private static func makeUpgradeInfoSpans(peerTitle: String) -> Value {
+    private static let upgradeMarker = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+
+    private static func makeUpgradeInfoSpans(_ markdown: String, peerTitle: String) -> Value {
         let values = MarkdownTemplateValues()
         let attr = values.render(
-            L.gift.sendUpgradeInfo(values.insert(peerTitle)),
+            markdown.replacingOccurrences(of: upgradeMarker, with: values.insert(peerTitle)),
             attributes: MarkdownAttributes(
                 body: MarkdownAttributeSet(font: .normal(11.5), textColor: theme.colors.listGrayText),
                 bold: MarkdownAttributeSet(font: .bold(11.5), textColor: theme.colors.listGrayText),
@@ -930,11 +820,7 @@ public enum PreviewStarGiftLoomLibrary {
         return spans(from: attr, defaultColor: theme.colors.listGrayText)
     }
 
-    private static func makeAuctionDroppedSpans(giftsLeft: Int, dropSize: Int) -> Value {
-        let text = L.star.auctionPreviewGiftsDroppedInfo(
-            giftsLeft,
-            L.star.auctionPreviewTopBiddersOther(dropSize)
-        ) + " [\(L.star.auctionPreviewSendLearnMore)]()"
+    private static func makeAuctionDroppedSpans(_ text: String) -> Value {
         let attr = parseMarkdownIntoAttributedString(
             text,
             attributes: MarkdownAttributes(
@@ -947,8 +833,7 @@ public enum PreviewStarGiftLoomLibrary {
         return spans(from: attr, defaultColor: theme.colors.listGrayText, replaceChevronColor: theme.colors.link)
     }
 
-    private static func makeBalanceSpans(balanceText: String) -> Value {
-        let text = L.gift.premiumYourBalance(clown + " " + balanceText)
+    private static func makeBalanceSpans(_ text: String) -> Value {
         let attr = parseMarkdownIntoAttributedString(
             text,
             attributes: MarkdownAttributes(
@@ -1154,11 +1039,11 @@ private final class PreviewStarGiftFallbackImages: LoomImageSource {
 
 private final class PreviewStarGiftImages: LoomImageSource {
     private weak var context: (any AccountContextProtocol)?
-    private let option: PreviewGiftSource
+    private let previewText: GiftPreviewText
 
-    init(context: any AccountContextProtocol, option: PreviewGiftSource) {
+    init(context: any AccountContextProtocol, previewText: GiftPreviewText) {
         self.context = context
-        self.option = option
+        self.previewText = previewText
     }
 
     func handles(_ name: String) -> Bool {
@@ -1183,8 +1068,7 @@ private final class PreviewStarGiftImages: LoomImageSource {
             return nil
         }
         if name.hasPrefix("giftPreviewLettering:") {
-            let total = Int(name.dropFirst("giftPreviewLettering:".count)) ?? 0
-            let text = L.star.transactionAvailabilityOf(1, total.prettyNumber)
+            guard let text = previewText.ribbonTitle else { update(nil, true); return nil }
             update(GiftRibbonView.letteringImage(text: text, textColor: .white), true)
             return nil
         }
@@ -1195,7 +1079,7 @@ private final class PreviewStarGiftImages: LoomImageSource {
         }
         if name == "emoji:giftPreviewStar" {
             guard let context else { update(nil, true); return nil }
-            let file = LocalAnimatedSticker.star_currency_new.file
+            let file = starsBundleStickerFile("star_currency_new")
             var holder: InlineStickerItemLayer?
             holder = InlineStickerItemLayer(
                 account: context.account,
@@ -1399,8 +1283,26 @@ private final class GiftPreviewText {
     let registry = LoomHostText(limit: 6, keepsTextForRegistration: true)
     private var labels: [String: (text: NSAttributedString, value: Value)] = [:]
 
-    func record(_ title: String, color: NSColor, id: String, font: NSFont = .medium(.text),
-                alignment: TextSystem.AttributedTextAlignment = .center, padding: CGFloat = 38, lineLimit: Int? = 1) -> Value {
+    private(set) var ribbonTitle: String?
+
+    func captions(view: String, upgrade: String, limited: String, remaining: String?, total: String?, ribbon: String?) -> Value {
+        ribbonTitle = ribbon
+        let color = theme.withUpdatedChatMode(true).chatServiceItemTextColor
+        var captions = ["view": record(view, color: color, id: "view"),
+                        "upgrade": record(upgrade, color: color, id: "upgrade")]
+        if let remaining, let total {
+            captions["badge"] = record(remaining, color: theme.colors.underSelectedColor, id: "remaining",
+                                       font: .medium(16), alignment: .leading, padding: 32)
+            captions["labels"] = .record([
+                "left": record(limited, color: .white, id: "limitedLabel", alignment: .natural, padding: 0, lineLimit: nil),
+                "right": record(total, color: .white, id: "availabilityTotal", alignment: .natural, padding: 0, lineLimit: nil),
+            ])
+        }
+        return .record(captions)
+    }
+
+    private func record(_ title: String, color: NSColor, id: String, font: NSFont = .medium(.text),
+                        alignment: TextSystem.AttributedTextAlignment = .center, padding: CGFloat = 38, lineLimit: Int? = 1) -> Value {
         let text = NSAttributedString.initialize(string: title, color: color, font: font)
         if let label = labels[id], label.text.isEqual(to: text) {
             return label.value

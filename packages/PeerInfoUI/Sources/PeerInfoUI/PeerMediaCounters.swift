@@ -6,7 +6,7 @@ import TelegramContext
 import ChatHistoryModel
 import Localization
 import TelegramLinks
-import RegramCore
+import RezaCore
 
 func peerMediaCounters(context: any AccountContextProtocol, peerId: PeerId, threadInfo: ThreadInfo?, storyListContext: StoryListContext, archiveStoryListContext: StoryListContext?) -> Signal<[PeerMediaCollectionMode: Int32], NoError> {
     let storiesCount = storyListContext.state |> map { Int32($0.totalCount) }

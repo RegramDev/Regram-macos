@@ -1,4 +1,4 @@
-# 构建 Regram macOS 版
+# 构建 Reza macOS 版
 
 [English](INSTALL.md) · [中文项目介绍](README.md)
 
@@ -63,21 +63,22 @@ git submodule update --init --recursive
 `third-party/widget-sandbox` 无法访问，可以显式初始化应用所需的依赖：
 
 ```
-git submodule update --init --recursive -- submodules/libtgvoip submodules/Sparkle submodules/telegram-ios submodules/tgcalls submodules/tg_owt submodules/libprisma submodules/regex submodules/tlottie
-bash scripts/prepare-regram-core.sh
+git submodule update --init --recursive -- submodules/libtgvoip submodules/Sparkle submodules/telegram-ios submodules/tgcalls submodules/tg_owt submodules/libprisma submodules/regex submodules/tlottie submodules/nova submodules/tinyasr packages/Loom
+sh scripts/prepare-telegram-ios.sh
+bash scripts/prepare-reza-core.sh
 ```
 
 上述两个 widget 仓库不是原生应用的依赖。打开工作区前先应用[仓库维护的核心补丁](patches/README.md)；
-原生库准备流程也会应用该补丁。Regram 使用独立的应用标识和数据路径，可按当前架构从 GitHub Releases 检查和下载更新，
+原生库准备流程也会应用该补丁。Reza 使用独立的应用标识和数据路径，可按当前架构从 GitHub Releases 检查和下载更新，
 并校验摘要与签名身份，也支持手动安装。
 
-构建 Regram 前，先配置 Telegram API 凭据：
+构建 Reza 前，先配置 Telegram API 凭据：
 
 ```
 cp Telegram-Mac/ApiCredentials.example.xcconfig Telegram-Mac/ApiCredentials.local.xcconfig
 ```
 
-在本地文件中填写 `REGRAM_API_ID` 和 `REGRAM_API_HASH`。该文件已被 Git 忽略，
+在本地文件中填写 `REZA_API_ID` 和 `REZA_API_HASH`。该文件已被 Git 忽略，
 Debug 和 Release 配置都会包含它。主应用与分享扩展分别从各自处理后的 Info.plist
 读取这些值，不会回退到官方客户端的 API 凭据。
 
@@ -156,7 +157,7 @@ xcframework 不纳入版本管理，每台机器自行构建。
 | --- | --- |
 | `Telegram` | 开发工具，使用 Debug 配置（`Telegram-Mac/Debug.xcconfig`） |
 | `TelegramShare` | 单独构建分享扩展 |
-| `Release` | Regram 测试与分发（`Telegram-Mac/Release.xcconfig`） |
+| `Release` | Reza 测试与分发（`Telegram-Mac/Release.xcconfig`） |
 
 命令行构建：
 
@@ -173,15 +174,17 @@ Swift 包从工作区中的本地路径解析，不需要访问网络。
 
 ### Apple Silicon 与 Intel 分别打包
 
-后续发布构建生成两个 DMG：Apple Silicon 使用 `Regram-<版本>-<构建号>-arm64.dmg`，Intel 使用 `Regram-<版本>-<构建号>-x86_64.dmg`。应用和内部可执行组件均只保留对应架构。
+后续发布构建生成两个 DMG：Apple Silicon 使用 `Reza-<版本>-<构建号>-arm64.dmg`，Intel 使用 `Reza-<版本>-<构建号>-x86_64.dmg`。应用和内部可执行组件均只保留对应架构。
 
 ```sh
-python3 scripts/package-regram-release.py --output ~/Downloads/Regram
+python3 scripts/package-reza-release.py --output ~/Downloads/Reza
+# 或无签名（ad-hoc）打包，不依赖开发者证书：
+python3 scripts/package-reza-release.py --unsigned --output ~/Downloads/Reza
 ```
 
-脚本按顺序构建两个架构，每次使用四个构建任务，保留共用编译缓存。打包时检查 Release／STABLE、内部代码签名和 DMG 完整性，并为每个包生成大小与 SHA-256 报告。签名使用本地安装程序配置的固定证书。两包均成功后才清理临时构建应用，已安装的应用和用户数据不变。
+脚本按顺序构建两个架构，每次使用四个构建任务，保留共用编译缓存。打包时检查 Release／STABLE、内部代码签名和 DMG 完整性，并为每个包生成大小与 SHA-256 报告。签名使用本地安装程序配置的固定证书（传 `--unsigned` 时使用 ad-hoc 签名）。两包均成功后才清理临时构建应用，已安装的应用和用户数据不变。
 
-对已有构建单独打包，可使用 `--source-app /path/to/Regram.app --architecture arm64`，Intel 则填写 `x86_64`。操作在副本上进行，不修改源应用。此前 283368 版本仍提供 Universal 下载。
+对已有构建单独打包，可使用 `--source-app /path/to/Reza.app --architecture arm64`，Intel 则填写 `x86_64`。操作在副本上进行，不修改源应用。
 
 ### 生成 TelegramApi 源码
 
@@ -216,28 +219,30 @@ python3 tools/tests/no-paid-messages-token/run.py
 Xcode 检查会使用一份干净的 TelegramApi 副本构建临时命令行应用，
 然后检查增量生成、schema 变化及生成器失败处理，并输出保存构建日志的临时目录。
 
-<a id="local-regram-testing-and-updates"></a>
+<a id="local-reza-testing-and-updates"></a>
 
-### 本地 Regram 测试与更新
+### 本地 Reza 测试与更新
 
-本地 Regram 测试使用 Release 配置，并安装、启动固定路径 `/Applications/Regram.app`。
+本地 Reza 测试使用 Release 配置，并安装、启动固定路径 `/Applications/Reza.app`。
 安装程序默认只为当前 Mac 的架构构建，向 Swift 包传入 `STABLE`，检查调试功能已排除，
-并使用固定证书签名。替换验证通过后才删除旧应用及临时构建的应用包，
+并使用固定证书签名（或传 `--unsigned` 执行本地 ad-hoc 签名）。替换验证通过后才删除旧应用及临时构建的应用包，
 编译缓存与应用数据会保留。
 
 首次使用时，通过 `security find-identity -v -p codesigning` 获取证书的 SHA-1 指纹，
 并配置签名证书：
 
 ```
-python3 scripts/install-regram-release.py --identity YOUR_CERTIFICATE_SHA1
+python3 scripts/install-reza-release.py --identity YOUR_CERTIFICATE_SHA1
+# 或无签名本地构建与安装：
+python3 scripts/install-reza-release.py --unsigned
 ```
 
 指纹保存在被 Git 忽略的 `Telegram-Mac/Signing.local.json`。
-后续更新执行相同命令，但省略 `--identity`，继续使用同一证书。不接受临时签名（ad-hoc signing）。
+后续更新执行相同命令，但省略 `--identity`，继续使用同一证书。
 保持签名要求稳定，可使钥匙串识别更新后的应用；详见 Apple 的
 [代码签名要求说明](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)。
-Regram 为每个渠道使用独立的密码锁与钱包钥匙串作用域，不导入 Telegram 凭据。
-更新应用会保留已有 Regram 登录与本地数据。
+Reza 为每个渠道使用独立的密码锁与钱包钥匙串作用域，不导入 Telegram 凭据。
+更新应用会保留已有 Reza 登录与本地数据。
 
 安装程序会在验证成功前保留旧应用，以便回退。安装后启动已安装的应用。
 安装程序的检查可通过以下命令运行：
@@ -248,7 +253,7 @@ python3 -m unittest discover -s tools/tests/regram-release-install -p 'test_*.py
 
 ### 签名
 
-主应用使用 `app.regram.macos`，分享扩展使用 `app.regram.macos.share`。
+主应用使用 `app.reza.macos`，分享扩展使用 `app.reza.macos.share`。
 源码工程中的开发团队字段留空。如需自行分发，应配置与证书匹配的团队及签名权限。
 本地安装程序使用同一已保存的身份为更新签名，不要复用 Telegram 的应用标识或凭据。
 
@@ -256,7 +261,7 @@ python3 -m unittest discover -s tools/tests/regram-release-install -p 'test_*.py
 
 本节说明从 Telegram 继承的渠道与 CI 脚本，供理解上游构建方式使用。
 部分脚本仍依赖 `Telegram.app` 名称和 Telegram 发布运行器的配置。
-本地 Regram Release 构建与更新请使用[本地安装程序](#local-regram-testing-and-updates)。
+本地 Reza Release 构建与更新请使用[本地安装程序](#local-reza-testing-and-updates)。
 Regram 安装包通过本仓库的
 [GitHub Releases](https://github.com/RegramDev/Regram-macos/releases) 分发。Regram 更新器读取最新正式版，
 按当前架构选择安装包，并在安装前校验 GitHub 提供的 SHA-256 摘要和应用签名身份。
@@ -389,10 +394,10 @@ cd packages/TGUIKit && swift build
 
 1. 先按上述说明构建应用。
 2. 申请自己的 [API ID](https://core.telegram.org/api/obtaining_api_id)。
-3. 在 `Telegram-Mac/ApiCredentials.local.xcconfig` 中设置 `REGRAM_API_ID`
-   和 `REGRAM_API_HASH`。在 Xcode 目标设置与 Regram Info.plist 键中配置应用标识和开发团队。
-4. 在工程设置、entitlements、应用组和 `Regram*` Info.plist 键中保持应用标识与团队一致。
-   Regram 当前的应用标识为 `app.regram.macos`。
+3. 在 `Telegram-Mac/ApiCredentials.local.xcconfig` 中设置 `REZA_API_ID`
+   和 `REZA_API_HASH`。在 Xcode 目标设置与 Reza Info.plist 键中配置应用标识和开发团队。
+4. 在工程设置、entitlements、应用组和 `Reza*` Info.plist 键中保持应用标识与团队一致。
+   Reza 当前的应用标识为 `app.reza.macos`。
 5. 替换或移除 xcconfig 文件中的 `SFEED_URL`、`DSA_PEM_FILE` 和 `APPCENTER_SECRET`。
    它们指向 Telegram 的 Sparkle 更新源和 AppCenter 崩溃收集服务。
 6. 遵循 [README.md](README.md) 中的署名和许可要求：使用自己的品牌，

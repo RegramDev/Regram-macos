@@ -3,17 +3,15 @@ import FoundationUtils
 import Cocoa
 import InAppSettings
 import InlineStickers
+import FeatureNavigation
 import InputDataUI
 import InputView
-import Localization
 import LoomCore
 import LoomTelegram
 import LoomUI
 import Postbox
 import SwiftSignalKit
 import TelegramContext
-import DiceCache
-import Reactions
 import TelegramCore
 import TelegramMediaResources
 import TelegramTheme
@@ -132,9 +130,9 @@ enum PremiumStatusLoomLibrary {
         libraries.implementAction("premiumStatus.setQuick") { args, _ in
             guard !mode.isStatus, let item = session.item(args[0].text) else { return }
             if let emoji = item.file.stickerText {
-                context.reactions.updateQuick(.builtin(emoji))
+                AppActions.perform(.entertainmentUpdateQuickReaction, context, .builtin(emoji))
             } else {
-                context.reactions.updateQuick(.custom(item.file.fileId.id))
+                AppActions.perform(.entertainmentUpdateQuickReaction, context, .custom(item.file.fileId.id))
             }
         }
         libraries.implementAction("premiumStatus.copy") { args, _ in
@@ -196,7 +194,7 @@ enum PremiumStatusLoomLibrary {
             .record([
                 "id": .string(id),
                 "media": .string(media),
-                "label": .string(clear ? L.voiceOver.commonClear : file.customEmojiText ?? file.stickerText ?? L.voiceOver.commonEmoji),
+                "label": (file.customEmojiText ?? file.stickerText).map(Value.string) ?? .null,
                 "selected": .bool(selected),
                 "locked": .bool(locked),
                 "custom": .bool(custom),
@@ -348,7 +346,9 @@ enum PremiumStatusLoomLibrary {
             let reactions: Signal<AvailableReactions?, NoError>
             let pause: Signal<ItemCollectionsView, NoError> = .complete() |> delay(1.0, queue: prepareQueue)
             if mode.isStatus {
-                views = (context.diceCache.emojies_status_small |> take(1)) |> then(pause) |> then(context.diceCache.emojies_status)
+                let small = AppActions.perform(.entertainmentDiceEmojies, context, .statusSmall) ?? .complete()
+                let full = AppActions.perform(.entertainmentDiceEmojies, context, .status) ?? .complete()
+                views = (small |> take(1)) |> then(pause) |> then(full)
                 defaults = context.engine.stickers.loadedStickerPack(reference: .iconStatusEmoji, forceActualized: false)
                 |> map { result in
                     if case let .result(_, items, _) = result { return items.map { $0.file._parse() } }
@@ -357,9 +357,11 @@ enum PremiumStatusLoomLibrary {
                 |> take(1)
                 reactions = .single(nil)
             } else {
-                views = (context.diceCache.emojies_reactions_small(500) |> take(1)) |> then(pause) |> then(context.diceCache.emojies_reactions(8000))
+                let small = AppActions.perform(.entertainmentDiceEmojies, context, .reactionsSmall(500)) ?? .complete()
+                let full = AppActions.perform(.entertainmentDiceEmojies, context, .reactions(8000)) ?? .complete()
+                views = (small |> take(1)) |> then(pause) |> then(full)
                 defaults = .single([])
-                reactions = context.reactions.stateValue
+                reactions = AppActions.perform(.entertainmentReactionsState, context) ?? .single(nil)
             }
             let featured = Signal<[FeaturedStickerPackItem], NoError>.single([])
                 |> then((.complete() |> delay(1.0, queue: prepareQueue)) |> then(context.account.viewTracker.featuredEmojiPacks()))

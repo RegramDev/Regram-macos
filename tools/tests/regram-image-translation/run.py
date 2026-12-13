@@ -37,19 +37,19 @@ def main():
     observer = declaration(source, "settingsObserver = NotificationCenter.default.addObserver").replace("RegramPreferences.shared", "fixturePreferences")
     observer = observer.replace("RegramPreferences.applies(notification, to: accountId)", "(notification.object as? RegramPreferences) === fixturePreferences")
     fixture = (HERE / "LogicChecks.swift").read_text().replace("__GALLERY_METHODS__", methods).replace("__SETTINGS_OBSERVER__", observer)
-    rgg = (ROOT / "packages/RegramServices/Sources/RegramServices/RGGTranslate.swift").read_text()
+    rgg = (ROOT / "packages/RezaServices/Sources/RezaServices/RGGTranslate.swift").read_text()
     sequence = ["let rgTranslateMaxChunkLength = 1200"] + [declaration(rgg, marker) for marker in ["func rgTranslateInChunks(", "public func gtranslateSplitTextBySentences(", "public func regramTranslateSequentially<", "func rgTranslateSequentially("]]
-    sources = [rgg.split("private let rgTranslateSessionConfiguration", 1)[0]] + sequence + [(ROOT / "packages/RegramServices/Sources/RegramServices/RGLLMTranslate.swift").read_text().split("private final class RGTranslationRequestLimiter", 1)[0], (ROOT / "packages/RegramServices/Sources/RegramServices/RegramChatTranslationPolicy.swift").read_text(), (ROOT / "packages/RegramServices/Sources/RegramServices/RegramServiceConfiguration.swift").read_text().split("public func regramSTTConfiguration", 1)[0], (ROOT / "packages/RegramServices/Sources/RegramServices/RegramImageTranslation.swift").read_text()]
-    support = (ROOT / "packages/RegramServices/Sources/RegramServices/RegramTaskSupport.swift").read_text()
+    sources = [rgg.split("private let rgTranslateSessionConfiguration", 1)[0]] + sequence + [(ROOT / "packages/RezaServices/Sources/RezaServices/RGLLMTranslate.swift").read_text().split("private final class RGTranslationRequestLimiter", 1)[0], (ROOT / "packages/RezaServices/Sources/RezaServices/RegramChatTranslationPolicy.swift").read_text(), (ROOT / "packages/RezaServices/Sources/RezaServices/RegramServiceConfiguration.swift").read_text().split("public func regramSTTConfiguration", 1)[0], (ROOT / "packages/RezaServices/Sources/RezaServices/RegramImageTranslation.swift").read_text()]
+    support = (ROOT / "packages/RezaServices/Sources/RezaServices/RegramTaskSupport.swift").read_text()
     sources.append(declaration(support, "public struct RegramLLMContextMessage") + "\n" + declaration(support, "public enum RegramLLMContextPolicy"))
-    sources.append((ROOT / "packages/RegramServices/Sources/RegramServices/RegramChatLanguagePolicy.swift").read_text())
+    sources.append((ROOT / "packages/RezaServices/Sources/RezaServices/RegramChatLanguagePolicy.swift").read_text())
     with tempfile.TemporaryDirectory(prefix="regram-image-translation-checks-") as temporary:
         directory = Path(temporary)
-        shutil.copytree(args.products / "RegramCore_RegramCore.bundle", directory / "RegramCore_RegramCore.bundle")
+        shutil.copytree(args.products / "RezaCore_RezaCore.bundle", directory / "RezaCore_RezaCore.bundle")
         logic = directory / "logic.swift"
         logic.write_text(fixture + "\n" + "\n".join(sources))
         binary = directory / "logic-checks"
-        subprocess.run(["xcrun", "swiftc", "-O", "-D", "STABLE", "-parse-as-library", "-target", "arm64-apple-macos12.0", "-I", str(args.products), str(args.products / "RegramCore.o"), str(args.products / "SwiftSignalKit.o"), str(logic), "-o", str(binary)], check=True)
+        subprocess.run(["xcrun", "swiftc", "-O", "-D", "STABLE", "-parse-as-library", "-target", "arm64-apple-macos12.0", "-I", str(args.products), str(args.products / "RezaCore.o"), str(args.products / "SwiftSignalKit.o"), str(logic), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True, timeout=45)
         types = (ROOT / "packages/TextRecognizing/Sources/TextRecognizing/TextRecognizing.swift").read_text().split("    public static func recognize(", 1)[0] + "}\n"
         types = "\n".join(line for line in types.splitlines() if not line.startswith("import "))

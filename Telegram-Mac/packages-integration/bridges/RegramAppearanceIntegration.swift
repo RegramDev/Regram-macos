@@ -2,8 +2,8 @@ import Cocoa
 import TelegramTheme
 import SwiftSignalKit
 import TGUIKit
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
 import TelegramCore
 import Localization
 import ColorPalette

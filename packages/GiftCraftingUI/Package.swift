@@ -3,14 +3,11 @@
 import PackageDescription
 
 let deps: [(String, String)] = [
-    ("StarsUI", "../StarsUI"),
-    ("CubeUI", "../CubeUI"),
     ("SharedCore", "../SharedCore"),
     ("TelegramTheme", "../TelegramTheme"),
     ("TelegramContext", "../TelegramContext"),
     ("InlineStickers", "../InlineStickers"),
     ("TelegramUtils", "../TelegramUtils"),
-    ("TelegramMediaUtils", "../TelegramMediaUtils"),
     ("InputDataUI", "../InputDataUI"),
     ("InlineStickerLayer", "../InlineStickerLayer"),
     ("UniqueGiftBackground", "../UniqueGiftBackground"),
@@ -32,6 +29,7 @@ let package = Package(
                 .product(name: "LoomCore", package: "Loom"),
                 .product(name: "LoomUI", package: "Loom"),
             ] + deps.map { .product(name: $0.0, package: $0.0, condition: nil) },
-            path: "Sources/GiftCraftingUI"),
+            path: "Sources/GiftCraftingUI",
+            resources: [.process("Resources/Assets.xcassets")]),
     ]
 )

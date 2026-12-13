@@ -1,5 +1,6 @@
 import AppAnalytics
 import Cocoa
+import FeatureNavigation
 import TelegramCore
 import Localization
 import Postbox

@@ -1,4 +1,5 @@
 import Cocoa
+import ChatPermissions
 import FoundationUtils
 import TGUIKit
 import SwiftSignalKit
@@ -694,11 +695,11 @@ final class ShareExtensionLoomLibrary {
     }
 
     private func applyThreadIds(_ value: Value) {
-        var mapped: [PeerId: Int32] = [:]
+        var mapped: [PeerId: Int64] = [:]
         if case let .record(fields) = value {
             for (peerRaw, threadValue) in fields {
                 if let p = Int64(peerRaw), let t = Int64(threadValue.text) {
-                    mapped[PeerId(p)] = Int32(clamping: t)
+                    mapped[PeerId(p)] = t
                 }
             }
         }

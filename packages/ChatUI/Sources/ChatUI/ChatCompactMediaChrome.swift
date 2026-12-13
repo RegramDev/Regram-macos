@@ -2,8 +2,9 @@ import Cocoa
 import Postbox
 import TelegramCore
 import TelegramTheme
+import TelegramUtils
 import TGUIKit
-import PremiumStatusUI
+import PremiumStatusViews
 
 protocol ChatCompactMediaChromeRow: ChatFloatingAvatarRow, ChatCompactVerifiedRow {
     var mediaChrome: ChatCompactChrome.Layout? { get }
@@ -86,6 +87,7 @@ extension ChatCompactMediaChromeRow {
     var nameHide: String? { nil }
     var canHasFloatingPhoto: Bool { !chatInteraction.mode.isSavedMode && (mediaChrome?.avatarInset ?? 0) > 0 }
     var isSharable: Bool { mediaChrome?.channel?.share == true || mediaChrome?.forwardShare == true || mediaChrome?.botShare == true }
+    var hasSource: Bool { mediaChrome?.source != nil }
 
     func openInfo() {
         guard let peer, let message = firstMessage else { return }
@@ -94,6 +96,14 @@ extension ChatCompactMediaChromeRow {
     }
 
     func shareCompactMedia() -> Bool {
+        if let source = mediaChrome?.source, let message = firstMessage {
+            if message.id.peerId == repliesPeerId, let thread = message.replyAttribute?.threadMessageId {
+                chatInteraction.openReplyThread(thread, false, true, .comments(origin: source))
+            } else {
+                chatInteraction.openInfo(source.peerId, true, source, nil)
+            }
+            return true
+        }
         guard isSharable, let message = firstMessage else { return false }
         var origin = chatInteraction.captureAnalyticsContext(sourcePeerId: message.id.peerId)
         let group = messages.count > 1 ? messages : []
@@ -123,6 +133,9 @@ extension ChatCompactMediaChromeRow {
             let y = ChatCompactRowGeometry.topOffset - 1
             let origin = CGPoint(x: chromeContent.minX + chromeHeaderLeading + header.verificationInset, y: y)
             if header.author.layoutSize.width > 0 {
+                if let used = ChatLoomTextBubble.textFamilies(header.author) {
+                    chrome.families.formUnion(used)
+                }
                 let name = add("ln", header.author, at: origin)
                 chrome.regions.append((.senderName, name))
             }
@@ -142,6 +155,9 @@ extension ChatCompactMediaChromeRow {
                 chrome.marks += boostMarks
             }
             if let badge = header.badge {
+                if let used = ChatLoomTextBubble.textFamilies(badge) {
+                    chrome.families.formUnion(used)
+                }
                 let rect = add("lb", badge, at: CGPoint(x: chromeBubble.maxX - ChatCompactRowGeometry.bubbleInset - badge.layoutSize.width - header.boostWidth, y: y))
                 if let color = header.badgeBox {
                     let padding = ChatRowGeometry.adminBadgePadding
@@ -165,8 +181,8 @@ extension ChatCompactMediaChromeRow {
             }
             chrome.families.insert(.status)
         }
-        if isSharable, let share = ChatCompactChrome.shareButton(bubble: chromeBubble, stamp: chromeStamp, presentation: presentation,
-                                                                 scale: presentation.scaleFactor) {
+        if isSharable || mediaChrome.source != nil, let share = ChatCompactChrome.shareButton(bubble: chromeBubble, stamp: chromeStamp, presentation: presentation,
+                                                                                              scale: presentation.scaleFactor, source: mediaChrome.source != nil, isLeftAligned: isLeftAligned) {
             chrome.share = share
             chrome.regions.append((.share, share.frame))
             chrome.families.insert(.share)

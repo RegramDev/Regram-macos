@@ -1,5 +1,5 @@
 import Cocoa
-import RegramCore
+import RezaCore
 import ChatHistoryModel
 import FoundationUtils
 

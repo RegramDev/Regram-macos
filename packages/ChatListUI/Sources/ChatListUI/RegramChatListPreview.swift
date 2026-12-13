@@ -3,7 +3,7 @@ import Postbox
 import TelegramCore
 import ChatHistoryModel
 import TelegramTheme
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 
 final class RegramChatListPreviewCoordinator {

@@ -19,44 +19,25 @@ final class WebappBrowserFlowTests: XCTestCase {
         id: String,
         title: String,
         subtitle: String = "",
-        urlSpans: Value = .null,
-        avatar: String = "peer:1",
-        siteIcon: String = "",
-        isPeer: Bool = true,
-        isLoading: Bool = false,
-        spinnerOverlay: Bool = false,
-        hasError: Bool = false,
+        loadingState: String = "none",
         pageReady: Bool = true,
         isBackButton: Bool = false,
-        needConfirmation: Bool = false,
-        bgColor: String = "card"
-    ) -> Value {
-        .record([
+        needConfirmation: Bool = false
+    ) -> [String: Value] {
+        [
             "id": .string(id),
-            "title": .string(title),
+            "origin": ["kind": "bot", "title": .string(title)],
+            "peer": ["id": "1"],
             "subtitle": .string(subtitle),
-            "urlSpans": urlSpans,
-            "url": .string(""),
-            "avatar": .string(avatar),
-            "siteIcon": .string(siteIcon),
-            "isPeer": .bool(isPeer),
-            "badge": .string(""),
-            "mark": .string(""),
-            "markWidth": .int(16),
-            "leftMark": .string(""),
-            "badgeWidth": .int(0),
-            "isLoading": .bool(isLoading),
-            "spinnerOverlay": .bool(spinnerOverlay),
-            "hasError": .bool(hasError),
+            "loadingState": .string(loadingState),
             "pageReady": .bool(pageReady),
             "isBackButton": .bool(isBackButton),
             "needConfirmation": .bool(needConfirmation),
-            "bgColor": .string(bgColor),
-        ])
+        ]
     }
 
     private func stateRecord(
-        tabs: [Value],
+        tabs: [[String: Value]],
         selectedId: String,
         fullscreen: Bool = false,
         shakeId: String = "",
@@ -64,10 +45,13 @@ final class WebappBrowserFlowTests: XCTestCase {
     ) -> Value {
         .record([
             "fullscreen": .bool(fullscreen),
-            "selectedId": .string(selectedId),
             "shakeId": .string(shakeId),
             "shakeSeq": .int(shakeSeq),
-            "tabs": .list(tabs),
+            "tabs": .list(tabs.map { tab in
+                var fields = tab
+                fields["selected"] = .bool(tab["id"] == .string(selectedId))
+                return .record(fields)
+            }),
         ])
     }
 
@@ -165,7 +149,7 @@ final class WebappBrowserFlowTests: XCTestCase {
             XCTAssertEqual(calls, [expected], name)
             calls.removeAll()
         }
-        for name in ["up", "down", "left", "right", "tab", "escape", "delete", "search", "return", "space", "pageUp", "home", "end"] {
+        for name in ["up", "down", "left", "right", "tab", "escape", "delete", "return", "space", "pageUp", "home", "end", "findReturn"] {
             XCTAssertTrue(runtime.handle("key", [.string(name)]), name)
             XCTAssertEqual(calls, ["pass"], name)
             calls.removeAll()
@@ -213,14 +197,14 @@ final class WebappBrowserFlowTests: XCTestCase {
         XCTAssertEqual(calls, ["closeTab:t2", "moreMenu:fs-more"])
         calls.removeAll()
 
-        let loadingTab = tab(id: "t3", title: "Loading", isLoading: true, spinnerOverlay: true, pageReady: false)
+        let loadingTab = tab(id: "t3", title: "Loading", loadingState: "loading", pageReady: false)
         pushState?(stateRecord(tabs: [loadingTab], selectedId: "t3"))
         _ = runtime.flush()
         XCTAssertNotNil(element("loading", in: runtime.root))
         XCTAssertNil(element("content", in: runtime.root))
         XCTAssertNil(element("error", in: runtime.root))
 
-        let errorTab = tab(id: "t4", title: "Failed", hasError: true, pageReady: false)
+        let errorTab = tab(id: "t4", title: "Failed", loadingState: "error", pageReady: false)
         pushState?(stateRecord(tabs: [errorTab], selectedId: "t4"))
         _ = runtime.flush()
         XCTAssertNotNil(element("error", in: runtime.root))
@@ -229,6 +213,95 @@ final class WebappBrowserFlowTests: XCTestCase {
 
         runtime.stopSources()
         XCTAssertEqual(sourceCount, 0)
+    }
+
+    func testFindBarSearchesTheSelectedWebPageAndClosesWithEscapeOrTabChange() throws {
+        let libraries = LoomTelegramLibraries.registry()
+        var pushState: ((Value) -> Void)?
+        var pushFound: ((Value) -> Void)?
+        var calls: [String] = []
+        libraries.implementSource("webBrowser.state") { _, _, update in
+            pushState = update
+            return {}
+        }
+        libraries.implementSource("webBrowser.findResult") { _, _, update in
+            pushFound = update
+            update(["status": "idle"])
+            return {}
+        }
+        libraries.implementAction("webBrowser.find") { args, _ in calls.append("find:\(args[0].text)") }
+        libraries.implementAction("webBrowser.findNext") { args, _ in calls.append("findNext:\(args[0].isTruthy)") }
+        libraries.implementAction("webBrowser.closeFind") { _, _ in calls.append("closeFind") }
+        libraries.implementAction("ui.focus") { args, _ in calls.append("focus:\(args[0].text)") }
+        libraries.implementAction("ui.pass") { _, _ in calls.append("pass") }
+
+        let document = try Document(data: LoomCompiler.compile(source(), prelude: LoomPrelude.telegram, libraries: libraries, trust: .app).encoded())
+        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        runtime.activateSources()
+        let site = tab(id: "t1", title: "Site")
+        let other = tab(id: "t2", title: "Other")
+        var article = tab(id: "t3", title: "Article")
+        article["origin"] = ["kind": "instantView"]
+        pushState?(stateRecord(tabs: [site, other, article], selectedId: "t1"))
+        _ = runtime.flush()
+        XCTAssertNil(element("findBar", in: runtime.root))
+
+        XCTAssertTrue(runtime.handle("key", [.string("search")]))
+        _ = runtime.flush()
+        XCTAssertEqual(calls, ["focus:findField"])
+        XCTAssertNotNil(element("findBar", in: runtime.root))
+        XCTAssertNotNil(element("content", in: runtime.root))
+        calls.removeAll()
+
+        let field = try XCTUnwrap(element("findField", in: runtime.root))
+        runtime.set("findQuery", .string("pepe"))
+        runtime.perform(action: try XCTUnwrap(field.style.onChange), on: field, arguments: [.string("pepe")])
+        _ = runtime.flush()
+        XCTAssertEqual(calls, ["find:pepe"])
+        calls.removeAll()
+
+        XCTAssertTrue(runtime.handle("key", [.string("findReturn")]))
+        XCTAssertTrue(runtime.handle("findFocus", [.bool(true)]))
+        XCTAssertTrue(runtime.handle("key", [.string("findReturn")]))
+        XCTAssertTrue(runtime.handle("key", [.string("findShiftReturn")]))
+        XCTAssertTrue(runtime.handle("key", [.string("findNext")]))
+        XCTAssertTrue(runtime.handle("key", [.string("findPrevious")]))
+        _ = runtime.flush()
+        XCTAssertEqual(calls, ["pass", "findNext:false", "findNext:true", "findNext:false", "findNext:true"])
+        calls.removeAll()
+
+        pushFound?(["status": "notFound"])
+        _ = runtime.flush()
+        XCTAssertEqual(element("findSummary", in: runtime.root)?.style.text, "PageFind.NoResults")
+        pushFound?(["status": "found"])
+        _ = runtime.flush()
+        XCTAssertNil(element("findSummary", in: runtime.root))
+
+        XCTAssertTrue(runtime.handle("key", [.string("escape")]))
+        _ = runtime.flush()
+        XCTAssertEqual(calls, ["closeFind"])
+        XCTAssertNil(element("findBar", in: runtime.root))
+        XCTAssertEqual(runtime.value(of: "findQuery"), .string(""))
+        calls.removeAll()
+
+        XCTAssertTrue(runtime.handle("key", [.string("findNext")]))
+        _ = runtime.flush()
+        XCTAssertEqual(calls, ["focus:findField"])
+        calls.removeAll()
+        pushState?(stateRecord(tabs: [site, other, article], selectedId: "t2"))
+        _ = runtime.flush()
+        XCTAssertEqual(calls, ["closeFind"])
+        XCTAssertNil(element("findBar", in: runtime.root))
+        calls.removeAll()
+
+        pushState?(stateRecord(tabs: [site, other, article], selectedId: "t3"))
+        _ = runtime.flush()
+        for name in ["search", "findNext", "escape"] {
+            XCTAssertTrue(runtime.handle("key", [.string(name)]))
+        }
+        _ = runtime.flush()
+        XCTAssertEqual(calls, ["pass", "pass", "pass"])
+        XCTAssertNil(element("findBar", in: runtime.root))
     }
 
     func testWebBrowserCapabilitiesRequireAppTrust() throws {

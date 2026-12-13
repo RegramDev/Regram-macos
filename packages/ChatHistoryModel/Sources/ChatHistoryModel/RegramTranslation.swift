@@ -3,8 +3,23 @@ import Postbox
 import TelegramCore
 import SwiftSignalKit
 import MessageUtils
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
+
+public enum ChatHistoryTranslationSource {
+    case richMessage(MessageId?, InstantPage?)
+    case poll(MessageId?)
+    case message(MessageId?)
+    case selectedText
+    case transcription(MessageId?)
+
+    public var messageId: MessageId? {
+        switch self {
+        case let .richMessage(id, _), let .poll(id), let .message(id), let .transcription(id): return id
+        case .selectedText: return nil
+        }
+    }
+}
 
 public func regramSupportsSelectedTranslationProvider(_ message: Message) -> Bool {
     regramSupportsSelectedTranslationProvider(message, cachedData: nil)
@@ -58,6 +73,15 @@ func regramTranslationMatches(_ message: Message, settings: RegramAccountSetting
 
 public func regramQuickTranslationLanguage(_ message: Message, settings: RegramAccountSettings) -> String? {
     RegramTranslationPresentation(settings: settings).quickLanguage(message)
+}
+
+public func regramPanguInstantPage(_ page: InstantPage) -> InstantPage {
+    guard let blocks = try? page.blocks.map({ block in
+        try regramMapInstantPageBlock(block, depth: 0) { RGFeaturePangu.transform($0).text }
+    }) else {
+        return page
+    }
+    return InstantPage(blocks: blocks, media: page.media, isComplete: page.isComplete, rtl: page.rtl, url: page.url, views: page.views)
 }
 
 private enum RegramTranslationPlanError: Error {

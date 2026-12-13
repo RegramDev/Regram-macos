@@ -12,10 +12,9 @@ import AuthenticationServices
 import TelegramTheme
 import TelegramUtils
 import TelegramContext
-import AlertsUI
+import BasicAlerts
 import InputDataUI
 import PhoneNumberUtils
-import ProxyUtils
 import LoomCore
 import LoomTelegram
 import LoomUI
@@ -488,7 +487,10 @@ public final class AuthSession: NSObject {
             }))
         }
 
-        proxyDisposable.set(combineLatest(proxySettings(accountManager: sharedContext.accountManager) |> deliverOnMainQueue, account.network.connectionStatus |> deliverOnMainQueue).start(next: { [weak self] pref, connection in
+        let proxySignal = sharedContext.accountManager.sharedData(keys: [SharedDataKeys.proxySettings]) |> map { view in
+            view.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? ProxySettings.defaultSettings
+        }
+        proxyDisposable.set(combineLatest(proxySignal |> deliverOnMainQueue, account.network.connectionStatus |> deliverOnMainQueue).start(next: { [weak self] pref, connection in
             guard let self else { return }
             self.proxyReady = true
             self.proxyHasServers = !pref.servers.isEmpty

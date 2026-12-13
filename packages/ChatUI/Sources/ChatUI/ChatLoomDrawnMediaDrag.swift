@@ -9,7 +9,7 @@ import TelegramMediaUtils
 import TelegramTheme
 import TGUIKit
 import ChatHistoryModel
-import RegramCore
+import RezaCore
 
 final class ChatLoomDrawnMediaDrag: NSObject, NSDraggingSource {
     private let load = MetaDisposable()

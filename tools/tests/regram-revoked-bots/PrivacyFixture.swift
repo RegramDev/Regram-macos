@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 
 enum GeneralViewType: Equatable {
     case firstItem, innerItem, lastItem, textBottomItem

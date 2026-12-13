@@ -6,7 +6,7 @@ import MessageUtils
 import Postbox
 import TelegramTheme
 import TGUIKit
-import RegramCore
+import RezaCore
 
 extension ChatMediaVoiceLayoutParameters.TranscribeData {
     static func local(_ message: Message, entry: ChatHistoryEntry, interaction: ChatInteraction, theme: TelegramPresentationTheme,

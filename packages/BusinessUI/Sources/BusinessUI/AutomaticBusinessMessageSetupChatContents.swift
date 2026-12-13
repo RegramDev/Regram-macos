@@ -10,15 +10,10 @@ import TelegramTheme
 import TelegramContext
 import TelegramUtils
 import InputDataUI
-import ShortPeerRow
-import AvatarUI
-import AlertsUI
-import TelegramMediaUtils
-import LocalAnimations
+import BasicAlerts
 import ChatModeTypes
 import MapKit
 import FoundationUtils
-import MessageTextUtils
 
 
 final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtocol {

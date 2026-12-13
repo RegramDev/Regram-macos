@@ -5,7 +5,7 @@ import ChatModeTypes
 import DateUtils
 import InputTextView
 import InlineStickerLayer
-import InstantPageUI
+import InstantPageRendering
 import Localization
 import LoomUI
 import Postbox
@@ -16,11 +16,12 @@ import TelegramMediaUtils
 import TelegramTheme
 import TelegramUtils
 import MessageUtils
-import PremiumStatusUI
+import PremiumStatusViews
 import HostedRows
 import TGUIKit
-import RegramCore
-import RegramServices
+import RezaCore
+import RezaServices
+import Quartz.ImageKit
 
 final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompactVerifiedRow, ChatReactionsRow {
     enum Preview {
@@ -86,7 +87,7 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
                                     canApply: { [weak self] in self?.reactionIsEligible ?? false })
     }
     let textLayout: FoldingTextLayout?
-    private let newsBodyLayout: TextViewLayout?
+    let newsBodyLayout: TextViewLayout?
     let dateText: NSAttributedString?
     let mask: (CGImage, NSEdgeInsets)
     let neighbors: MessageBubbleImageNeighbors
@@ -131,6 +132,8 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
     private(set) var richLayout: InstantPageV2Layout?
     private(set) var richTheme: InstantPageTheme?
     private var richLayoutWidth: CGFloat?
+    private(set) var richTrailingTextTop: CGFloat?
+    private var hasRichTrailingText: Bool { richPage != nil && !richStreaming && textLayout == nil && message?.text.isEmpty == false && text.length > 0 }
     private var measuredWidth: CGFloat = 0
     private var measuredSelecting = false
     private var selecting: Bool { isList && chatInteraction.presentation.selectionState != nil }
@@ -356,6 +359,7 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
         let bubbled = !isList
         let replacement = ChatCompactTextEntry.replacementText(message, entry: entry)
         let hasBlocks = message.restrictedText(context.contentSettings) == nil && ChatCompactTextEntry.hasBlocks(message, replacement: replacement)
+        if self.richPage != nil, !isNewsPreview, !message.text.isEmpty, hasBlocks { return nil }
         let openInfo: (PeerId, Bool, MessageId?, ChatInitialAction?) -> Void = { [weak interaction] peerId, toChat, postId, initialAction in
             interaction?.openInfoFromMessage(peerId, toChat, postId, toChat ? (initialAction ?? .source(message.id, nil)) : initialAction, message: message)
         }
@@ -430,7 +434,18 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
         }
 
         let time = TimeInterval(message.timestamp) - context.timeDifference
-        let dateText = isNewsPreview || !ChatCompactTextItem.showsDate(interaction) ? nil : ChatCompactChrome.stampAttributedString(message, interaction: interaction, date: Date(timeIntervalSince1970: time), color: isList ? presentation.colors.grayText : chat.grayText(isIncoming, true), font: isList ? .normal(.short) : .normal(.small), includeBotPrefix: true)
+        let dateText: NSAttributedString?
+        if !isNewsPreview, ChatCompactTextItem.showsDate(interaction) {
+            let dateColor = isList ? presentation.colors.grayText : chat.grayText(isIncoming, true)
+            let dateFont: NSFont = isList ? .normal(.short) : .normal(.small)
+            if message.attributes.contains(where: { $0 is ChatQueuedMessageAttribute }) {
+                dateText = .initialize(string: L.aiAssistant.chatContentsQueuedMessage, color: dateColor, font: dateFont)
+            } else {
+                dateText = ChatCompactChrome.stampAttributedString(message, interaction: interaction, date: Date(timeIntervalSince1970: time), color: dateColor, font: dateFont, includeBotPrefix: true)
+            }
+        } else {
+            dateText = nil
+        }
         self.dateText = typingDraft || hidesTimestamp || thinking ? nil : dateText
         self.hiddenDateWidth = typingDraft ? dateText.map {
             let layout = TextViewLayout($0, maximumNumberOfLines: 1)
@@ -714,6 +729,7 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
                 showMoreLayout = nil
             }
             streamHeightDelta = 0
+            var richContent: ChatCompactRowGeometry.Body
             if richStreaming {
                 let revealed = loomRevealedRichContentSize
                 var bottomInset: CGFloat = 0
@@ -721,13 +737,13 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
                    costMap.revealedItemsMaxY(revealedCount: progress.cursor, layout: layout, draftCursors: progress.draftCursors) > first.frame.maxY {
                     bottomInset = 6
                 }
-                content = .init(size: CGSize(width: min(layout.contentSize.width, revealed.width), height: layout.contentSize.height),
-                                lastLine: nil, forcesLine: false)
+                richContent = .init(size: CGSize(width: min(layout.contentSize.width, revealed.width), height: layout.contentSize.height),
+                                    lastLine: nil, forcesLine: false)
                 streamHeightDelta = revealed.height - layout.contentSize.height - 4 + bottomInset
             } else if let more = showMoreLayout {
-                content = .init(size: CGSize(width: max(layout.contentSize.width, more.layoutSize.width),
-                                             height: layout.contentSize.height + ChatLoomDrawnRichText.showMoreTopInset + more.layoutSize.height + ChatHistoryMetrics.defaultContentInnerInset),
-                                lastLine: (more.layoutSize.width, true), forcesLine: false)
+                richContent = .init(size: CGSize(width: max(layout.contentSize.width, more.layoutSize.width),
+                                                 height: layout.contentSize.height + ChatLoomDrawnRichText.showMoreTopInset + more.layoutSize.height + ChatHistoryMetrics.defaultContentInnerInset),
+                                    lastLine: (more.layoutSize.width, true), forcesLine: false)
             } else {
                 let last = lastTextLineFrameV2IfLastItemIsText(in: layout)
                 var lines = 0
@@ -735,9 +751,30 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
                     if case let .text(text) = item { lines += text.textItem.lines.count }
                 }
                 let separate = !isList && last == nil && dateText != nil
-                content = .init(size: CGSize(width: layout.contentSize.width, height: layout.contentSize.height + (separate ? 0 : ChatHistoryMetrics.defaultContentInnerInset)),
-                                lastLine: last.map { ($0.maxX, lines <= 1) }, forcesLine: last == nil)
+                richContent = .init(size: CGSize(width: layout.contentSize.width, height: layout.contentSize.height + (separate ? 0 : ChatHistoryMetrics.defaultContentInnerInset)),
+                                    lastLine: last.map { ($0.maxX, lines <= 1) }, forcesLine: last == nil)
             }
+            richTrailingTextTop = nil
+            if hasRichTrailingText {
+                guard let host = rich ? richHost(blockWidth) : ChatCompactTextLayout.body(text, maxWidth: blockWidth, decorations: decorations) else {
+                    geometry = nil
+                    body = nil
+                    date = nil
+                    shimmerMask = nil
+                    return
+                }
+                if body?.host.size != host.size || body?.host.origins != host.origins {
+                    body = ChatHostSelectableText(host: host, string: text, interactions: interactions, mayItems: mayItems,
+                                                  alwaysStaticItems: true, selectText: selectText)
+                }
+                let more = showMoreLayout.map { ChatLoomDrawnRichText.showMoreTopInset + $0.layoutSize.height } ?? 0
+                let top = layout.contentSize.height + more + ChatHistoryMetrics.defaultContentInnerInset
+                let trailing = ChatCompactRowGeometry.Body(host)
+                richTrailingTextTop = top
+                richContent = .init(size: CGSize(width: max(richContent.size.width, host.size.width), height: top + host.size.height),
+                                    lastLine: trailing.lastLine, forcesLine: trailing.forcesLine)
+            }
+            content = richContent
         } else if let textLayout {
             guard dateText == nil || dateHost != nil else {
                 geometry = nil
@@ -788,8 +825,8 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
             factCheckLayout?.measure(for: max(content.size.width, 220))
         }
         var rowInsets = rowChrome.insets(forward: compactForward)
-        if isList, regramCanQuickTranslate, isSharable || hasSource {
-            rowInsets.minimumHeight = ChatRowGeometry.translationStackMinimumHeight
+        if isList, regramCanQuickTranslate {
+            rowInsets.minimumHeight = (isSharable || hasSource) ? ChatRowGeometry.translationStackMinimumHeight : ChatRowGeometry.translationSingleMinimumHeight
         }
         if let lead = paid?.lead ?? edit?.lead {
             rowInsets.rightLead = lead
@@ -1117,12 +1154,7 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
             isFailed: isFailed,
             resendFailed: { [weak self] id in
                 guard let self else { return }
-                let account = self.context.account
-                ChatMessageResend.resendFailed(id, interaction: self.chatInteraction, delete: {
-                    _ = account.postbox.transaction { transaction in
-                        transaction.deleteMessages([id], forEachMedia: { _ in })
-                    }.start()
-                })
+                ChatMessageResend.resendFailed(id, interaction: self.chatInteraction)
             },
             reply: { [weak self] in self?.replyAction() ?? false },
             edit: { [weak self] in self?.editAction() ?? false },
@@ -1194,8 +1226,11 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
             let attachment = content.buttons[index]
             guard attachment.isEnabled else { return true }
             let button = ReplyMarkupButton(title: attachment.labelString.string, titleWhenForwarded: nil, action: attachment.button.action, style: nil)
-            chatInteraction.processBotKeyboard(with: message).proccess(button, { _ in })
+            chatInteraction.processRichTextButton(button, in: message)
             return true
+        }
+        if parts.count == 3, parts[0] == "richtext", parts[1] == "code", let index = Int(parts[2]) {
+            return copyRichCode(index)
         }
         if anchor == "richtext:showMore" {
             return showMore()
@@ -1204,6 +1239,16 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
             return ChatLoomDrawnRichActions.webpage(anchor, layout: webpageLayout, morph: morph)
         }
         return ChatCompactChrome.activateMarkup(anchor, markup: markup, message: message, interaction: chatInteraction) ?? false
+    }
+
+    private func copyRichCode(_ index: Int) -> Bool {
+        guard mayItems, let message, let richLayout, let richTheme else { return false }
+        var content = ChatLoomDrawnRichTextContent(theme: richTheme, photo: .init(message: message, account: context.account, copyProtected: false),
+                                                   spoilersRevealed: entry.additionalData.isRevealed == true || chatInteraction.presentation.interfaceState.revealedSpoilers.contains(message.id))
+        guard content.map(richLayout, at: .zero), content.codes.indices.contains(index) else { return false }
+        copyToClipboard(content.codes[index])
+        showModalText(for: context.window, text: localizedString("Share.Link.Copied"))
+        return true
     }
 
     private func showMore() -> Bool {
@@ -1345,6 +1390,12 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
                 }
                 drawn.anchor("richtext:showMore", frame)
             }
+            if let top = richTrailingTextTop, let body {
+                let point = CGPoint(x: content.minX, y: richOrigin.y + top)
+                guard ChatLoomTextBubble.valid(CGRect(origin: point, size: body.host.size)), let used = bodyFamilies(body.host) else { return nil }
+                families.formUnion(used)
+                drawn.extras.parts.append(ChatLoomTextBubble.Part(suffix: "tx", text: ChatLoomTextBubble.Text(body, drawingSize: body.host.size, origin: point)))
+            }
             if richBody == nil, let blank = ChatLoomDrawnRichTextReveal.blank() {
                 richBody = drawn.body(blank, at: richOrigin, drawingSize: CGSize(width: 1, height: 1))
             }
@@ -1428,7 +1479,7 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
             }
         }
         if isSharable || self.chrome.source != nil {
-            guard let share = ChatCompactChrome.shareButton(bubble: geometry.bubbleFrame, stamp: stamp, presentation: presentation, scale: presentation.scaleFactor, listWidth: isList ? width : nil, source: self.chrome.source != nil, quickTranslateStacked: isList && regramCanQuickTranslate) else { return nil }
+            guard let share = ChatCompactChrome.shareButton(bubble: geometry.bubbleFrame, stamp: stamp, presentation: presentation, scale: presentation.scaleFactor, listWidth: isList ? width : nil, source: self.chrome.source != nil, quickTranslateStacked: isList && regramCanQuickTranslate, isLeftAligned: isLeftAligned) else { return nil }
             chrome.share = share
             chrome.regions.append((.share, share.frame))
             chrome.families.insert(.share)

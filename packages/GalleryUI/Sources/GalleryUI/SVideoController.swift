@@ -6,8 +6,8 @@ import SwiftSignalKit
 import Postbox
 import RangeSet
 import IOKit.pwr_mgt
-import TelegramMedia
-import AudioPlayerCore
+import MediaPlayerCore
+import VideoPreload
 import Localization
 import TelegramTheme
 import TelegramContext
@@ -15,30 +15,30 @@ import TelegramUtils
 import ChatModeTypes
 import ChatHistoryModel
 import LocalAnimations
-import TelegramMediaUtils
-import AvatarUI
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaFileSaving
 import MessageUtils
-import InstantPageUI
-import SecureIdUtils
 import ColorPalette
 import InAppSettings
 import FoundationUtils
 import ObjcUtils
 import TelegramMediaResources
+import FeatureNavigation
 import InputDataUI
-import RegramCore
-import RegramSignals
+import RezaCore
+import RezaSignals
 
 
 private func makePlayer(engine: TelegramEngine, reference: FileMediaReference, fetchAutomatically: Bool = false, isProtected: Bool = false) -> (UniversalVideoContentView & NSView) {
     let account = engine.account
     let player: (UniversalVideoContentView & NSView)
-    if isHLSVideo(file: reference.media), let hlsPlayer = HLSVideoNativeContentView(engine: engine, userLocation: reference.userLocation, fileReference: reference, baseRate: FastSettings.playingVideoRate, volume: FastSettings.volumeRate, initialQuality: FastSettings.videoQuality) {
+    if isHLSVideo(file: reference.media), let hlsPlayer = HLSVideoNativeContentView(engine: engine, userLocation: reference.userLocation, fileReference: reference, baseRate: FastSettings.playingVideoRate, volume: FastSettings.volumeRate, initialQuality: FastSettings.videoQuality, preventsCapture: isProtected) {
         player = hlsPlayer
     } else if shouldUseChunkedVideoPlayer(file: reference.media) {
         player = ChunkedNativeMediaPlayer(postbox: account.postbox, reference: reference, fetchAutomatically: fetchAutomatically, preventsCapture: isProtected)
     } else {
-        player = NativeMediaPlayer(postbox: account.postbox, reference: reference, fetchAutomatically: fetchAutomatically)
+        player = NativeMediaPlayer(postbox: account.postbox, reference: reference, fetchAutomatically: fetchAutomatically, preventsCapture: isProtected)
     }
     return player
 }
@@ -152,6 +152,8 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     private let statusDisposable = MetaDisposable()
     private let bufferingDisposable = MetaDisposable()
     private let hideOnIdleDisposable = MetaDisposable()
+    private var isCursorHidden: Bool = false
+    private var cursorFocusObservers: [NSObjectProtocol] = []
     private let hideControlsDisposable = MetaDisposable()
     private let account: Account
     private let context: any AccountContextProtocol
@@ -161,7 +163,7 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     public var togglePictureInPictureImpl:((Bool, PictureInPictureControl)->Void)?
     
     private var isPaused: Bool = true
-    private let mediaControls = MediaPlaybackControlCenter()
+    private let mediaControls = GalleryHooks.shared.makeMediaPlaybackControl()
     private var mediaControlsActive = false
     private var forceHiddenControls: Bool = false
     private var _videoFramePreview: MediaPlayerFramePreview?
@@ -219,17 +221,17 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
         self.context = context
         super.init()
         bar = .init(height: 0)
-        mediaControls.play = { [weak self] in
+        mediaControls?.play = { [weak self] in
             guard let self, self.mediaControlsActive else { return false }
             self.play()
             return true
         }
-        mediaControls.pause = { [weak self] in
+        mediaControls?.pause = { [weak self] in
             guard let self, self.mediaControlsActive else { return false }
             self.pause()
             return true
         }
-        mediaControls.togglePlayPause = { [weak self] in
+        mediaControls?.togglePlayPause = { [weak self] in
             guard let self, self.mediaControlsActive else { return false }
             self.playOrPause()
             return true
@@ -238,16 +240,16 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
 
     private func activateMediaControls() {
         guard mediaControlsActive else { return }
-        mediaControls.activate()
-        mediaControls.updateControlsAvaiability(nextEnabled: false, prevEnabled: false, seekEnabled: false)
+        mediaControls?.activate()
+        mediaControls?.updateControlsAvaiability(nextEnabled: false, prevEnabled: false, seekEnabled: false)
         if let status = genericView.status {
-            mediaControls.setupNowPlaying(videoTitle: L.chat.listVideo, status: status)
+            mediaControls?.setupNowPlaying(videoTitle: L.chat.listVideo, status: status)
         }
     }
 
     func deactivateMediaControls() {
         mediaControlsActive = false
-        mediaControls.clearNowPlaying()
+        mediaControls?.clearNowPlaying()
     }
 
     public var status: Signal<MediaPlayerStatus, NoError> {
@@ -390,15 +392,57 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     
     
     private func updateIdleTimer() {
-        NSCursor.unhide()
+        showCursorIfHidden()
         hideOnIdleDisposable.set((Signal<NoValue, NoError>.complete() |> delay(1.0, queue: Queue.mainQueue())).start(completed: { [weak self] in
             guard let `self` = self else {return}
             let hide = !self.genericView.isInMenu && !self.genericView.insideControls && !contextMenuOnScreen()
             self.hideControls.set(hide)
-            if !self.pictureInPicture, hide {
-                NSCursor.hide()
+            if hide {
+                self.hideCursorIfAllowed()
             }
         }))
+    }
+
+    private func hideCursorIfAllowed() {
+        guard !isCursorHidden, !pictureInPicture, NSApp.isActive else {
+            return
+        }
+        guard let window = genericView.window, window.isKeyWindow, let contentView = window.contentView else {
+            return
+        }
+        let point = contentView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        guard contentView.bounds.contains(point) else {
+            return
+        }
+        NSCursor.hide()
+        isCursorHidden = true
+    }
+
+    private func showCursorIfHidden() {
+        if isCursorHidden {
+            NSCursor.unhide()
+            isCursorHidden = false
+        }
+    }
+
+    private func observeCursorFocus(on window: Window) {
+        stopObservingCursorFocus()
+        let restore: (Notification) -> Void = { [weak self] _ in
+            self?.hideOnIdleDisposable.set(nil)
+            self?.showCursorIfHidden()
+        }
+        let center = NotificationCenter.default
+        cursorFocusObservers = [
+            center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: restore),
+            center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main, using: restore),
+        ]
+    }
+
+    private func stopObservingCursorFocus() {
+        for observer in cursorFocusObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        cursorFocusObservers = []
     }
     
     private func updateControlVisibility(_ isMouseUpOrDown: Bool = false) {
@@ -415,10 +459,8 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
             
             if self.fullScreenWindow != nil && isMouseUpOrDown, !genericView.insideControls {
                 hide = true
-                if !self.isPaused {
-                    if !contextMenuOnScreen() {
-                        NSCursor.hide()
-                    }
+                if !self.isPaused, !contextMenuOnScreen() {
+                    self.hideCursorIfAllowed()
                 }
             }
             if contextMenuOnScreen() {
@@ -434,6 +476,7 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
     
     private func setHandlersOn(window: Window) {
         
+        observeCursorFocus(on: window)
         updateIdleTimer()
         
         _ = self.account
@@ -557,7 +600,8 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
         super.viewDidDisappear(animated)
         hideOnIdleDisposable.set(nil)
         _ = screenSleep.enableScreenSleep()
-        NSCursor.unhide()
+        stopObservingCursorFocus()
+        showCursorIfHidden()
         window?.removeAllHandlers(for: self)
         
     }
@@ -733,7 +777,7 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
            
             self?.genericView.status = status
             if self?.mediaControlsActive == true {
-                self?.mediaControls.setupNowPlaying(videoTitle: L.chat.listVideo, status: status)
+                self?.mediaControls?.setupNowPlaying(videoTitle: L.chat.listVideo, status: status)
             }
         }))
         _ = reference.media.resource.size ?? 0
@@ -764,7 +808,12 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
         genericView.interactions = SVideoInteractions(playOrPause: { [weak self] in
             self?.playOrPause()
         }, rewind: { [weak self] timestamp in
-            self?.mediaPlayer.seek(timestamp)
+            guard let self else { return }
+            self.frameStepTimestamp = timestamp
+            self.frameStepDisposable?.dispose()
+            self.frameStepDisposable = nil
+            self.genericView.hideFrameStepOverlay()
+            self.mediaPlayer.seek(timestamp)
         }, scrobbling: { [weak self] timecode in
             guard let `self` = self else { return }
 
@@ -982,6 +1031,8 @@ public class SVideoController: GenericViewController<SVideoView>, PictureInPictu
             mediaPlayer.removePlaybackCompleted(endPlaybackId)
         }
         _ = screenSleep.enableScreenSleep()
+        stopObservingCursorFocus()
+        showCursorIfHidden()
     }
     
 }

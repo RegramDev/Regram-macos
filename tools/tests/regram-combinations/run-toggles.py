@@ -9,7 +9,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
-UI = ROOT / "packages/RegramUI/Sources/RegramUI"
+UI = ROOT / "packages/RezaUI/Sources/RezaUI"
 
 
 def declaration(source, marker):
@@ -44,7 +44,7 @@ for path in paths:
     source = source.replace("RegramPreferences.shared", "fixturePreferences").replace("RegramMessageMenuInventory.shared", "fixtureInventory")
     source = source.replace("RegramLinkMetadata.shared", "fixtureMetadata").replace("regramPreferenceChanges(", "fixturePreferenceChanges(")
     parts.append(source)
-signal_path = ROOT / "packages/RegramCore/Sources/RegramSignals/RegramSignals.swift"
+signal_path = ROOT / "packages/RezaCore/Sources/RezaSignals/RezaSignals.swift"
 signal = declaration(signal_path.read_text(), "public func regramPreferenceChanges(")
 signal = signal.replace("public func regramPreferenceChanges", "func fixturePreferenceChanges").replace("RegramPreferences.shared", "fixturePreferences")
 signal = signal.replace("RegramPreferences.applies(notification, to: accountId)", "(notification.object as? RegramPreferences) === fixturePreferences || notification.object as? Int64 == accountId")
@@ -59,13 +59,13 @@ bundle = options.output / "ToggleCombinationChecks.app/Contents"
 resources = bundle / "Resources"
 resources.mkdir(exist_ok=True)
 (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "local.regram.ToggleCombinationChecks", "CFBundleExecutable": "toggle-checks", "CFBundlePackageType": "APPL", "LSUIElement": True}))
-shutil.copytree(Path("/Applications/Regram.app/Contents/Resources/RegramCore_RegramCore.bundle"), resources / "RegramCore_RegramCore.bundle", dirs_exist_ok=True)
+shutil.copytree(Path("/Applications/Regram.app/Contents/Resources/RezaCore_RezaCore.bundle"), resources / "RezaCore_RezaCore.bundle", dirs_exist_ok=True)
 executable = bundle / "MacOS/toggle-checks"
 command[command.index("-o") + 1] = str(executable)
 native = ["RegramNativeForm.swift", "RegramNativeRows.swift", "RegramNativeInput.swift", "RegramEmptyRow.swift", "RegramPageBuilder.swift", "RegramSelectionRows.swift"]
 bootstrap = ROOT / "packages/ChatUI/Tests/ChatUITests/UITestBootstrap.swift"
 command += list(map(str, [UI / name for name in native])) + [str(generated), str(bootstrap), str(fixture)]
-manifest = {"productionSources": {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths + [UI / name for name in native] + [signal_path]}, "fixtureSHA256": hashlib.sha256(fixture.read_bytes()).hexdigest(), "boundaries": "Complete link preview, inline bot, context menu, appearance, message/media and showroom controllers, composed-controller declaration, real native form/rows, SSignalKit and Core. Account context/navigation, folder stream, metadata refresh and non-888 phone country lookup are inert fixtures. Preferences, local showroom and menu inventory use a unique UserDefaults suite. Local showroom signal is the real RegramSignals implementation with an explicit isolated store; alerts are assertions. Only hidden own windows and native control actions; no live account, network, credentials or send callbacks."}
+manifest = {"productionSources": {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths + [UI / name for name in native] + [signal_path]}, "fixtureSHA256": hashlib.sha256(fixture.read_bytes()).hexdigest(), "boundaries": "Complete link preview, inline bot, context menu, appearance, message/media and showroom controllers, composed-controller declaration, real native form/rows, SSignalKit and Core. Account context/navigation, folder stream, metadata refresh and non-888 phone country lookup are inert fixtures. Preferences, local showroom and menu inventory use a unique UserDefaults suite. Local showroom signal is the real RezaSignals implementation with an explicit isolated store; alerts are assertions. Only hidden own windows and native control actions; no live account, network, credentials or send callbacks."}
 (options.output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 (options.output / "compile-command.txt").write_text(shlex.join(command))
 with (options.output / "compile.log").open("w") as log:

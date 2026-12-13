@@ -1,13 +1,15 @@
 import Foundation
+import ChatPermissions
 import SwiftSignalKit
 import TGUIKit
 import TelegramCore
 import TelegramMediaUtils
 import Postbox
 import LockdownMode
-import InstantPageUI
+import InstantPageRendering
 import MessageTextUtils
 import MessageUtils
+import TGCurrencyFormatter
 
 func installMessagePermissionsHooks() {
     LockdownChatNavigationHooks.isOpen = { context, peerId in
@@ -28,6 +30,8 @@ func installMessagePermissionsHooks() {
 func installMessageTextUtilsHooks() {
     installMessageTextHooks(.init(currentContext: {
         return appDelegate?.currentContext
+    }, formatAmount: { amount, currency in
+        return TGCurrencyFormatter.shared().formatAmount(amount, currency: currency)
     }))
 }
 

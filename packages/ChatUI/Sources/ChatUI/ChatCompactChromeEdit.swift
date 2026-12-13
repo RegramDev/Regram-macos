@@ -7,18 +7,39 @@ import TelegramCore
 import TelegramTheme
 import TelegramContext
 import TGUIKit
-import RegramCore
+import RezaCore
 
 extension ChatCompactChrome {
-    static func dateFormatter(accountId: Int64) -> DateFormatter {
-        let settings = RegramPreferences.shared.settings(accountId: accountId)
-        let formatter = DateSelectorUtil.chatDateFormatter.copy() as! DateFormatter
-        if settings["secondsInMessages"].bool, !formatter.dateFormat.contains("ss") {
-            if let minutes = formatter.dateFormat.range(of: "mm") {
-                formatter.dateFormat.insert(contentsOf: ":ss", at: minutes.upperBound)
-            }
+    private final class CachedThreadDateFormatter {
+        let key: String
+        let formatter: DateFormatter
+        init(key: String, formatter: DateFormatter) {
+            self.key = key
+            self.formatter = formatter
         }
+    }
+
+    static func dateFormatter(showSeconds: Bool) -> DateFormatter {
+        let locale = Locale.autoupdatingCurrent
+        let timeZone = TimeZone.autoupdatingCurrent
+        let calendar = Calendar.autoupdatingCurrent
+        let cacheKey = showSeconds ? "regram.chatDateFormatter.sec" : "regram.chatDateFormatter"
+        let configKey = "\(locale.identifier)|\(timeZone.identifier)|\(calendar.identifier)|\(showSeconds)"
+        if let entry = Thread.current.threadDictionary[cacheKey] as? CachedThreadDateFormatter, entry.key == configKey {
+            return entry.formatter
+        }
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.calendar = calendar
+        formatter.timeStyle = showSeconds ? .medium : .short
+        formatter.dateStyle = .none
+        Thread.current.threadDictionary[cacheKey] = CachedThreadDateFormatter(key: configKey, formatter: formatter)
         return formatter
+    }
+
+    static func dateFormatter(accountId: Int64) -> DateFormatter {
+        dateFormatter(showSeconds: RegramPreferences.shared.settings(accountId: accountId)["secondsInMessages"].bool)
     }
 
     struct Edit {
@@ -79,7 +100,7 @@ extension ChatCompactChrome {
     static func stampAttributedString(_ message: Message, group: [Message] = [], interaction: ChatInteraction, date: Date, color: NSColor, font: NSFont, includeBotPrefix: Bool = false, processing: Bool = false) -> NSAttributedString {
         let accountId = interaction.interactionContext.peerId.toInt64()
         let settings = RegramPreferences.shared.settings(accountId: accountId)
-        let formatter = dateFormatter(accountId: accountId)
+        let formatter = dateFormatter(showSeconds: settings["secondsInMessages"].bool)
         let base: String
         if processing {
             base = L.chat.videoProccessingMessageTime(formatter.string(from: date))

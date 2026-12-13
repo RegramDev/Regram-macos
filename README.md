@@ -1,8 +1,8 @@
 <div align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Telegram-Mac/Regram.icon/Assets/Regram-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="Telegram-Mac/Regram.icon/Assets/Regram.png">
-    <img src="Telegram-Mac/Regram.icon/Assets/Regram.png" alt="Reza for macOS" width="128" height="128">
+    <source media="(prefers-color-scheme: dark)" srcset="Telegram-Mac/Reza.icon/Assets/Reza-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="Telegram-Mac/Reza.icon/Assets/Reza.png">
+    <img src="Telegram-Mac/Reza.icon/Assets/Reza.png" alt="Reza for macOS" width="128" height="128">
   </picture>
   <h1>Reza for macOS</h1>
   <p>基于 Telegram 原生 Swift / AppKit macOS 客户端，集成离线 AI 广告过滤、多引擎翻译、隐私增强与外观定制。</p>
@@ -25,13 +25,13 @@
 
 ---
 
-**Reza**（原名 **Regram**）是基于 [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) 独立维护的非官方原生客户端，延续 Swift 与 AppKit 原生体验。应用使用独立的包标识（`app.regram.macos`）、独立钥匙串作用域与本地数据目录，可与官方 Telegram 同时安装，互不干扰。
+**Reza**（原名 **Regram**）是基于 [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) 独立维护的非官方原生客户端，延续 Swift 与 AppKit 原生体验。应用使用独立的包标识（`app.reza.macos`）、独立钥匙串作用域与本地数据目录，可与官方 Telegram 同时安装，互不干扰。
 
 ## 核心功能
 
 ### 本机广告过滤（ReSieve）
 
-- **离线语义识别**：内置预编译 Core ML 模型（ReSieve 1.4.0），支持 Apple Silicon 神经网络引擎本机加速，在群组与频道中离线过滤中文广告，并联动更新聊天列表预览、置顶消息、回复引用与富文本消息。
+- **离线语义识别**：内置预编译 Core ML 模型（ReSieve 1.5.0），支持 Apple Silicon 神经网络引擎本机加速，在群组与频道中离线过滤中文广告，并联动更新聊天列表预览、置顶消息、回复引用与富文本消息。
 - **可控与可纠错**：群组与频道资料页提供「ReSieve 过滤记录」，可查看当前会话被过滤的原文、纠正误判或删除记录；在「消息过滤器」中支持管理本机样本以及关键词、正则表达式过滤规则和规则导入。
 
 ### 隐私与消息保留
@@ -108,13 +108,15 @@ cd Regram-macos
 cp Telegram-Mac/ApiCredentials.example.xcconfig Telegram-Mac/ApiCredentials.local.xcconfig
 ```
 
-在本地配置文件中填入自己的 `REGRAM_API_ID` 与 `REGRAM_API_HASH`，完成子模块及原生依赖准备后，使用固定的代码签名证书构建并安装 Release 版本：
+在本地配置文件中填入自己的 `REZA_API_ID` 与 `REZA_API_HASH`，完成子模块及原生依赖准备后，使用固定的代码签名证书构建并安装 Release 版本（或传 `--unsigned` 执行本地无签名 ad-hoc 构建）：
 
 ```sh
-python3 scripts/install-regram-release.py --identity YOUR_CERTIFICATE_SHA1
+python3 scripts/install-reza-release.py --identity YOUR_CERTIFICATE_SHA1
+# 或无签名本地构建与安装：
+python3 scripts/install-reza-release.py --unsigned
 ```
 
-安装脚本默认只构建当前 Mac 架构，向 Swift 包传入 `STABLE`，校验并安装到 `/Applications/Regram.app`。后续更新可省略 `--identity` 沿用同一证书；按 Apple Silicon 与 Intel 分别打包请参阅 [分架构打包说明](INSTALL.zh-CN.md#separate-architecture-packages)。本地 API 凭据与签名配置均由 Git 忽略。
+安装脚本默认只构建当前 Mac 架构，向 Swift 包传入 `STABLE`，校验并安装到 `/Applications/Reza.app`。后续更新可省略 `--identity` 沿用同一证书；按 Apple Silicon 与 Intel 分别打包请参阅 [分架构打包说明](INSTALL.zh-CN.md#separate-architecture-packages)。本地 API 凭据与签名配置均由 Git 忽略。
 
 ## 问题反馈与社区
 
@@ -123,6 +125,6 @@ python3 scripts/install-regram-release.py --identity YOUR_CERTIFICATE_SHA1
 
 ## 来源与许可
 
-感谢 [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) 的所有贡献者。相关代码与资源的署名和来源说明见 [Core](packages/RegramCore/ATTRIBUTION.md)、[Services](packages/RegramServices/ATTRIBUTION.md) 与 [UI](packages/RegramUI/ATTRIBUTION.md)。
+感谢 [Telegram for macOS](https://github.com/TelegramMessenger/telegram-macos) 的所有贡献者。相关代码与资源的署名和来源说明见 [Core](packages/RezaCore/ATTRIBUTION.md)、[Services](packages/RezaServices/ATTRIBUTION.md) 与 [UI](packages/RezaUI/ATTRIBUTION.md)。
 
 本项目沿用 [GNU GPL v2](LICENSE) 许可协议。派生版本应使用各自的 API 凭据、应用名称、图标与签名配置，并保留原作者及第三方资源的署名和许可说明。

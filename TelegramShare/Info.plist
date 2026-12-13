@@ -21,7 +21,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
-	<string>283643</string>
+	<string>283726</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSMinimumSystemVersion</key>
@@ -57,15 +57,15 @@
 	<string>Copyright © 2024 Telegram. All rights reserved.</string>
 	<key>SOURCE</key>
 	<string>${SOURCE}</string>
-	<key>RegramRootBundleIdentifier</key>
-	<string>app.regram.macos</string>
-	<key>RegramApiId</key>
-	<string>$(REGRAM_API_ID)</string>
-	<key>RegramApiHash</key>
-	<string>$(REGRAM_API_HASH)</string>
-	<key>RegramApplicationGroup</key>
-	<string>$(AppIdentifierPrefix)app.regram.macos</string>
-	<key>RegramTeamIdentifier</key>
+	<key>RezaRootBundleIdentifier</key>
+	<string>app.reza.macos</string>
+	<key>RezaApiId</key>
+	<string>$(REZA_API_ID)</string>
+	<key>RezaApiHash</key>
+	<string>$(REZA_API_HASH)</string>
+	<key>RezaApplicationGroup</key>
+	<string>$(AppIdentifierPrefix)app.reza.macos</string>
+	<key>RezaTeamIdentifier</key>
 	<string>$(DEVELOPMENT_TEAM)</string>
 </dict>
 </plist>

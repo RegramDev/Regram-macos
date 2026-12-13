@@ -128,6 +128,13 @@ struct ChatLoomDrawnAudio {
     var stampFrame: CGRect?
     var tracks: [Track] = []
     var textRuns: [ChatLoomDrawnTextRun] = []
+    var inlineKeyboard: InlineKeyboard? = nil
+
+    struct InlineKeyboard {
+        let buttons: [ChatLoomDrawnElement]
+        let textSuffixes: [String]
+        let anchors: [(id: String, frame: CGRect)]
+    }
 
     struct Track {
         let slot: String
@@ -175,7 +182,7 @@ struct ChatLoomDrawnAudio {
         return nil
     }
 
-    private static let textShape = LoomShape.of(sorted: ["k", "s", "sh", "x", "y"])
+    private static let textShape = LoomShape.of(sorted: ["f", "k", "s", "sh", "x", "y"])
     private static let boxShape = LoomShape.of(sorted: ["bh", "bi", "bl", "bw", "bx", "by", "c", "h", "r", "w", "x", "y"])
     private static let rowShape = LoomShape.of(sorted: ["audio", "boxes", "marks", "texts"])
     private static let rowWithBubbleShape = LoomShape.of(sorted: ["audio", "boxes", "bubble", "marks", "texts"])
@@ -195,6 +202,34 @@ struct ChatLoomDrawnAudio {
         guard Self.valid(rect) else { return nil }
         entries.append(Entry(suffix: slotPrefix + suffix, text: ChatLoomTextBubble.Text(layout, drawingSize: layout.layoutSize, origin: origin), placed: placed, isFileAction: isFileAction))
         return rect
+    }
+
+    mutating func addCaption(_ suffix: String, host: ChatHostSelectableText?, layout: ChatCompactCaption.Layout, frame: CGRect) -> Bool {
+        guard Self.valid(frame) else { return false }
+        if let host {
+            guard add(suffix, host, at: frame.origin) != nil else { return false }
+        } else {
+            entries += layout.parts(origin: frame.origin, prefix: suffix + "-").map {
+                .init(suffix: $0.suffix, text: $0.text, placed: true)
+            }
+        }
+        mediaRegions.append((.caption, frame))
+        if !layout.families.isEmpty {
+            let runs = layout.runs(origin: frame.origin, prefix: suffix + "-")
+            textRuns += runs
+            regions += runs.map { (region: $0.region, frame: $0.frame) }
+            families.formUnion(layout.families)
+        }
+        return true
+    }
+
+    mutating func addMarkup(_ markup: ChatCompactChrome.Markup, origin: CGPoint, outer: CGFloat) {
+        var extras = ChatLoomTextBubble.Extras()
+        var families = self.families
+        guard ChatCompactChrome.addMarkup(markup, origin: origin, outer: outer, families: &families, extras: &extras, pressable: true) else { return }
+        self.families = families
+        inlineKeyboard = InlineKeyboard(buttons: extras.rich, textSuffixes: extras.parts.map(\.suffix), anchors: extras.anchors)
+        entries += extras.parts.map { Entry(suffix: $0.suffix, text: $0.text, placed: false) }
     }
 
     mutating func mark(_ image: CGImage, at rect: CGRect) -> Bool {
@@ -406,7 +441,7 @@ struct ChatLoomDrawnAudio {
         var pill = CGPoint(x: 0, y: 0)
         if parameters.transcribeData != nil {
             let s = Self.transcribeSize
-            if presentation.isBubble, !presentation.isIncoming {
+            if presentation.isBubble, !item.isLeftAligned {
                 control = CGRect(x: 0, y: size.height - s.height, width: s.width, height: s.height)
                 pill.x = s.width + 2
             } else {
@@ -452,7 +487,7 @@ struct ChatLoomDrawnAudio {
                 table = ([], [:])
             }
             guard let layout = ChatLoomTextBubble.hostLayout(entry.text.layout, drawingSize: entry.text.drawingSize, paletteIdentity: palette,
-                                                              families: textUse, links: table.ranges) else { return nil }
+                                                              families: textUse, links: table.ranges, fold: entry.text.fold) else { return nil }
             if !entry.isFileAction {
                 links.merge(table.values) { current, _ in current }
             }
@@ -530,6 +565,10 @@ struct ChatLoomDrawnAudio {
         }
         var audio: [String: Value] = ["k": .int(key), "id": .string("\(key)"), "g": .string(prefix)]
         for (name, item) in body.sorted(by: { $0.key < $1.key }) { audio[name] = value(item) }
+        if let inlineKeyboard {
+            audio["mk"] = ChatLoomDrawnElement.values(inlineKeyboard.buttons, names: [String]()[...], key: key)
+            audio["mkt"] = .list(inlineKeyboard.textSuffixes.map { spans[$0] ?? .null })
+        }
         if case let .list(slots)? = audio["slots"] {
             audio["slots"] = .list(slots.enumerated().map { index, slot in
                 guard case var .record(fields) = slot else { return slot }
@@ -545,7 +584,7 @@ struct ChatLoomDrawnAudio {
         }
         let textsValue: Value = .list(entries.filter(\.placed).map { entry in
             .record(LoomRecord(shape: Self.textShape, values: [
-                .string(entry.suffix), spans[entry.suffix] ?? .null, .bool(entry.shimmer),
+                entry.text.flags, .string(entry.suffix), spans[entry.suffix] ?? .null, .bool(entry.shimmer),
                 ChatLoomDrawnRecord.number(entry.text.origin.x), ChatLoomDrawnRecord.number(entry.text.origin.y)
             ]))
         })
@@ -582,9 +621,10 @@ struct ChatLoomDrawnAudio {
                 live?.track(key: key, slot: track.slot, prefix: prefix, kind: track.kind, item: item, parameters: track.parameters, message: track.message, file: track.file)
             }
         }
-        let registered = ChatLoomTextBubble.Registered(verificationSnapshot: nil, value: .record(rowRecord),
+        var registered = ChatLoomTextBubble.Registered(verificationSnapshot: nil, value: .record(rowRecord),
                                                        registrations: registrations, cost: cost + chromeCost, links: links,
                                                        regions: allRegions, families: families, textRuns: textRuns)
+        registered.anchors = inlineKeyboard?.anchors ?? []
         return .registered(Self.usesNativeInteractions ? withInteractiveTexts(registered) : registered)
     }
 }

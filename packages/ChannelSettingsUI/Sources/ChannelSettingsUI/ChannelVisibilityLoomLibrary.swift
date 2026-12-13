@@ -1,8 +1,8 @@
 import Cocoa
-import AlertsUI
+import BasicAlerts
 import AppAnalytics
-import ChatUI
-import HiddenChats
+import HiddenChatHooks
+import FeatureNavigation
 import InputDataUI
 import Localization
 import LoomCore
@@ -181,7 +181,7 @@ enum ChannelVisibilityLoomLibrary {
 
         libraries.implementAction("channelVisibility.fragment") { args, _ in
             let link = "fragment.com/username/\(args[0].text)"
-            ChatHistoryLink.execute(inapp: ChatHistoryLink.inApp(for: link.nsstring))
+            AppActions.perform(.channelSettingsExecuteInAppLink, context, link)
         }
 
         libraries.implementAction("channelVisibility.premium") { _, _ in
@@ -318,7 +318,7 @@ enum ChannelVisibilityLoomLibrary {
                 }
                 return AppActions.perform(.channelVisibilityInvitationImporters, context, (manager, permanent)) ?? .single([])
             }
-        return combineLatest(peerView, admined, importers, HiddenChatsContext.context(for: context.account).visibility)
+        return combineLatest(peerView, admined, importers, FeatureHiddenChatsHooks.context(for: context.account).visibility)
             |> map { view, admined, importers, visibility in
                 let peer = peerViewMainPeer(view)
                 let revoke = admined.map { channels -> [Peer] in
@@ -370,17 +370,22 @@ enum ChannelVisibilityLoomLibrary {
 
     static func validation(_ status: AddressNameValidationStatus, name: String) -> Value {
         let code: String
-        var text = ""
+        var format = ""
         var color = "text"
         switch status {
         case .checking:
             code = "checking"
-        case let .invalidFormat(format):
+        case let .invalidFormat(error):
             code = "invalid"
-            text = format.description
+            switch error {
+            case .startsWithUnderscore: format = "underscoreStart"
+            case .endsWithUnderscore: format = "underscoreEnd"
+            case .startsWithDigit: format = "digitStart"
+            case .invalidCharacters: format = "invalidCharacters"
+            case .tooShort: format = "tooShort"
+            }
             color = "red"
         case let .availability(availability):
-            text = availability.description(for: name, target: .channel)
             switch availability {
             case .available:
                 code = "available"
@@ -396,7 +401,7 @@ enum ChannelVisibilityLoomLibrary {
                 color = "red"
             }
         }
-        return .record(["name": .string(name), "status": .string(code), "text": .string(text), "color": .string(color)])
+        return .record(["name": .string(name), "status": .string(code), "format": .string(format), "color": .string(color)])
     }
 
     static func sortedRevoke(_ peers: [Peer]) -> [Peer] {
@@ -442,7 +447,7 @@ enum ChannelVisibilityLoomLibrary {
         let limits = context.premiumLimits
         let free = snapshot.revoke?.count ?? Int(limits.channels_public_limit_default)
         let premium = Int(limits.channels_public_limit_premium)
-        return .record([
+        let fields: [String: Value] = [
             "ready": .bool(true),
             "kind": .string(channel != nil ? "channel" : "group"),
             "isGroup": .bool(isGroup),
@@ -482,6 +487,7 @@ enum ChannelVisibilityLoomLibrary {
             "joinToSend": .bool(channel?.flags.contains(.joinToSend) == true),
             "requestToJoin": .bool(channel?.flags.contains(.requestToJoin) == true),
             "copyProtected": .bool(copyProtected),
-        ])
+        ]
+        return .record(fields)
     }
 }

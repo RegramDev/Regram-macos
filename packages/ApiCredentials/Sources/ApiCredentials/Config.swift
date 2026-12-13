@@ -2,26 +2,26 @@ import Cocoa
 
 public final class ApiEnvironment {
     public static let apiId: Int32 = {
-        guard let value = Bundle.main.object(forInfoDictionaryKey: "RegramApiId") as? String,
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "RezaApiId") as? String,
               let id = Int32(value), id > 0 else {
-            preconditionFailure("Configure REGRAM_API_ID in Telegram-Mac/ApiCredentials.local.xcconfig")
+            preconditionFailure("Configure REZA_API_ID in Telegram-Mac/ApiCredentials.local.xcconfig")
         }
         return id
     }()
 
     public static let apiHash: String = {
-        guard let value = Bundle.main.object(forInfoDictionaryKey: "RegramApiHash") as? String,
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "RezaApiHash") as? String,
               value.count == 32, value.allSatisfy({ $0.isHexDigit }) else {
-            preconditionFailure("Configure REGRAM_API_HASH in Telegram-Mac/ApiCredentials.local.xcconfig")
+            preconditionFailure("Configure REZA_API_HASH in Telegram-Mac/ApiCredentials.local.xcconfig")
         }
         return value
     }()
     
     public static var bundleId: String {
-        return Bundle.main.object(forInfoDictionaryKey: "RegramRootBundleIdentifier") as? String ?? "app.regram.macos"
+        return Bundle.main.object(forInfoDictionaryKey: "RezaRootBundleIdentifier") as? String ?? "app.reza.macos"
     }
     public static var teamId: String {
-        return Bundle.main.object(forInfoDictionaryKey: "RegramTeamIdentifier") as? String ?? ""
+        return Bundle.main.object(forInfoDictionaryKey: "RezaTeamIdentifier") as? String ?? ""
     }
     
     
@@ -67,7 +67,7 @@ public final class ApiEnvironment {
     public static var legacyContainerURL: URL? { dataRootURL }
     
     public static var group: String {
-        return Bundle.main.object(forInfoDictionaryKey: "RegramApplicationGroup") as? String ?? (teamId.isEmpty ? bundleId : teamId + "." + bundleId)
+        return Bundle.main.object(forInfoDictionaryKey: "RezaApplicationGroup") as? String ?? (teamId.isEmpty ? bundleId : teamId + "." + bundleId)
     }
     
     public static var appData: Data {

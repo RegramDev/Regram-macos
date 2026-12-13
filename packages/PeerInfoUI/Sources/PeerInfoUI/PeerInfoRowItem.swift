@@ -1,3 +1,4 @@
+import IdentifiedEquatable
 import Cocoa
 import HostedRows
 import TGUIKit
@@ -41,7 +42,7 @@ struct PeerInfoRowCorners: OptionSet {
     static let all: PeerInfoRowCorners = [.topLeft, .topRight, .bottomLeft, .bottomRight]
 }
 
-enum PeerInfoRowPosition: Equatable {
+enum PeerInfoRowPosition: String {
     case first
     case last
     case inner
@@ -484,12 +485,13 @@ class PeerInfoActionRowItem: PeerInfoRowItem {
     }
 }
 
-enum PeerInfoRowTextType: Equatable {
+enum PeerInfoRowTextType: ValueEquatable {
     case plain(String)
     case attributed(NSAttributedString)
     case markdown(String, linkHandler: (String) -> Void)
 
-    static func ==(lhs: PeerInfoRowTextType, rhs: PeerInfoRowTextType) -> Bool {
+    func isValueEqual(to rhs: PeerInfoRowTextType) -> Bool {
+        let lhs = self
         switch (lhs, rhs) {
         case let (.plain(l), .plain(r)):
             return l == r

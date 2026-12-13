@@ -8,7 +8,7 @@ public func regramReadIndexIncludingFilteredTail(messages: [Message], visibleRea
     for message in messages.reversed() {
         if let visibleReadIndex, message.index <= visibleReadIndex { break }
         guard isHidden(message) else { return visibleReadIndex }
-        if !message.flags.intersection(.IsIncomingMask).isEmpty, result == nil || result! < message.index { result = message.index }
+        if message.flags.contains(.Incoming), result == nil || result! < message.index { result = message.index }
     }
     return result
 }
@@ -17,7 +17,7 @@ public func regramFilteredMentionIdsToRead(messages: [Message], peerId: PeerId, 
     Set(messages.compactMap { message in
         guard message.id.peerId == peerId, message.id.namespace == Namespaces.Message.Cloud,
               threadId == nil || message.threadId == threadId, message.index <= readThrough,
-              !message.flags.intersection(.IsIncomingMask).isEmpty,
+              message.flags.contains(.Incoming),
               message.attributes.contains(where: { attribute in
                   guard let mention = attribute as? ConsumablePersonalMentionMessageAttribute else { return false }
                   return !mention.consumed && !mention.pending
@@ -33,7 +33,7 @@ public func regramEarliestVisiblePersonalMention(account: Account, peerId: PeerI
             guard remaining > 0, case let .result(id?) = result else { return .single(result) }
             return account.postbox.transaction { $0.getMessage(id) } |> mapToSignal { message in
                 guard let message, message.id.peerId == peerId, message.id.namespace == Namespaces.Message.Cloud,
-                      threadId == nil || message.threadId == threadId, !message.flags.intersection(.IsIncomingMask).isEmpty,
+                      threadId == nil || message.threadId == threadId, message.flags.contains(.Incoming),
                       isHidden(message) else { return .single(result) }
                 account.viewTracker.updateMarkMentionsSeenForMessageIds(messageIds: [id])
                 return next(ignoring: ids.union([id]), remaining: remaining - 1)

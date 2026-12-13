@@ -19,7 +19,7 @@ public func generateGiveawayTypeImage(_ image: NSImage, colorIndex: Int) -> CGIm
        
        ctx.setBlendMode(.normal)
        
-       let icon = image.precomposed(.white, flipVertical: true)
+       let icon = image.precomposed(.white)
        let iconSize = icon.backingSize
        let rect = NSMakeRect((size.width - iconSize.width)/2, (size.height - iconSize.height)/2, iconSize.width, iconSize.height)
        ctx.draw(icon, in: rect)

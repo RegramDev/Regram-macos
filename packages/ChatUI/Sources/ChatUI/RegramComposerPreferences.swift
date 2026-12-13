@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 
 struct RegramComposerRefresh: OptionSet, Equatable {
     let rawValue: Int

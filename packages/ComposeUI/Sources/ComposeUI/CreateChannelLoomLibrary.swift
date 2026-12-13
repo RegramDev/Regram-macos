@@ -1,6 +1,7 @@
 import Cocoa
-import FilePanels
-import HiddenChats
+import FilePanelHooks
+import HiddenChatHooks
+import FeatureNavigation
 import InputDataUI
 import Localization
 import LoomCore
@@ -10,7 +11,7 @@ import ShortPeerRow
 import SwiftSignalKit
 import TelegramContext
 import TelegramCore
-import TelegramMediaUtils
+import TelegramMediaImages
 import TelegramUtils
 import TGUIKit
 
@@ -28,7 +29,7 @@ enum CreateChannelLoomLibrary {
                 availability = .single([]) |> then(context.engine.peers.channelAddressNameAssignmentAvailability(peerId: nil)
                     |> mapToSignal { result -> Signal<[Peer], NoError> in
                         guard case .addressNameLimitReached = result else { return .single([]) }
-                        return combineLatest(context.engine.peers.adminedPublicChannels(), HiddenChatsContext.context(for: context.account).visibility)
+                        return combineLatest(context.engine.peers.adminedPublicChannels(), FeatureHiddenChatsHooks.context(for: context.account).visibility)
                         |> map { channels, visibility in channels.filter { visibility.isVisible($0.peer.id) }.map { $0.peer._asPeer() } }
                     })
             } else {
@@ -78,7 +79,7 @@ enum CreateChannelLoomLibrary {
 
         libraries.implementAction("createChannel.create") { args, call in
             session.create(name: args[1].text, about: args[2].text, username: args[3].text, photo: args[4].text) { peer, error, limit in
-                call.send(args[0].text, [peer.map { .string(String($0.toInt64())) } ?? .null, .string(error), .bool(limit)])
+                call.send(args[0].text, [peer.map { .string(String($0.toInt64())) } ?? .null, error.map(Value.string) ?? .null, .bool(limit)])
             }
         }
 
@@ -113,25 +114,19 @@ enum CreateChannelLoomLibrary {
     }
 
     static func validation(_ status: AddressNameValidationStatus, username: String) -> Value {
-        let text: String
-        let color: String
+        let kind: String
         switch status {
-        case let .invalidFormat(format):
-            text = format.description
-            color = "red"
-        case .checking:
-            text = L.channelVisibility.checking
-            color = "listGray"
-        case let .availability(availability):
-            text = availability.description(for: username, target: .channel)
-            color = availability == .available || availability == .purchaseAvailable ? "listGray" : "red"
+        case .checking: kind = "checking"
+        case .invalidFormat(.startsWithUnderscore): kind = "underscoreStart"
+        case .invalidFormat(.endsWithUnderscore): kind = "underscoreEnd"
+        case .invalidFormat(.startsWithDigit): kind = "digitStart"
+        case .invalidFormat(.tooShort): kind = "tooShort"
+        case .invalidFormat(.invalidCharacters), .availability(.invalid): kind = "invalid"
+        case .availability(.available): kind = "available"
+        case .availability(.taken): kind = "taken"
+        case .availability(.purchaseAvailable): kind = "purchaseAvailable"
         }
-        return .record([
-            "username": .string(username),
-            "available": .bool(status == .availability(.available)),
-            "text": .string(text),
-            "color": .string(color),
-        ])
+        return .record(["username": .string(username), "status": .string(kind)])
     }
 
     private final class TemporaryPhoto {
@@ -187,7 +182,7 @@ enum CreateChannelLoomLibrary {
         func pickPhoto(reply: @escaping (String) -> Void) {
             guard !picking else { return }
             picking = true
-            filePanel(with: photoExts, allowMultiple: false, canChooseDirectories: false, for: context.window, completion: { [weak self] paths in
+            FeatureFilePanelsHooks.filePanel(with: FeatureFilePanelsHooks.photoExts, allowMultiple: false, canChooseDirectories: false, for: context.window, completion: { [weak self] paths in
                 guard let self else { return }
                 guard let path = paths?.first else {
                     self.picking = false
@@ -236,7 +231,7 @@ enum CreateChannelLoomLibrary {
             }))
         }
 
-        func create(name: String, about: String, username: String, photo imageName: String, reply: @escaping (PeerId?, String, Bool) -> Void) {
+        func create(name: String, about: String, username: String, photo imageName: String, reply: @escaping (PeerId?, String?, Bool) -> Void) {
             let selection = photo.flatMap { LoomMediaImages.name($0.key) == imageName ? $0 : nil }
             let engine = context.engine
             let window = context.window
@@ -275,7 +270,7 @@ enum CreateChannelLoomLibrary {
                 case let .serverProvided(text):
                     reply(nil, text, false)
                 default:
-                    reply(nil, L.unscoped.unknownError, false)
+                    reply(nil, nil, false)
                 }
             }))
         }

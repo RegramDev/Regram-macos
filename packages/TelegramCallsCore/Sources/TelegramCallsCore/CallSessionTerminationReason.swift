@@ -1,9 +1,7 @@
 import Foundation
 import TelegramCore
 import AVFoundation
-import TelegramMediaUtils
 import SystemPermissions
-import ProxyUtils
 
 extension CallSessionTerminationReason {
     public var recall: Bool {

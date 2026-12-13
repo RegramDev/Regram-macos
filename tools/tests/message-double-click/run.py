@@ -30,11 +30,11 @@ def main():
     output = options.output or Path("/tmp/regram-message-double-click-" + options.architecture)
     output.mkdir(parents=True, exist_ok=True)
     paths = {
-        "POLICY": "packages/RegramCore/Sources/RegramCore/RegramInputMediaPolicy.swift",
+        "POLICY": "packages/RezaCore/Sources/RezaCore/RegramInputMediaPolicy.swift",
         "HANDLER": "packages/ChatUI/Sources/ChatUI/RegramMessageDoubleClick.swift",
         "ROW": "packages/ChatUI/Sources/ChatUI/ChatRowView.swift",
         "SERVICE": "packages/ChatUI/Sources/ChatUI/ChatServiceItem.swift",
-        "SETTINGS": "packages/RegramUI/Sources/RegramUI/RegramMessageMediaSettingsController.swift",
+        "SETTINGS": "packages/RezaUI/Sources/RezaUI/RegramMessageMediaSettingsController.swift",
         "REPEAT": "packages/ChatUI/Sources/ChatUI/RegramRepeatMessages.swift",
         "MENU": "packages/ChatUI/Sources/ChatUI/RegramMessageMenu.swift",
         "DEFERRED": "packages/ChatUI/Sources/ChatUI/ChatDeferredSendAction.swift",

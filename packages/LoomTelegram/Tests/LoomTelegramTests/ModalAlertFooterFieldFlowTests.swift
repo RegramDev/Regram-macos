@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
@@ -22,10 +23,8 @@ final class ModalAlertFooterFieldFlowTests: XCTestCase {
         return try String(contentsOf: root.appendingPathComponent("AlertsUI/Sources/AlertsUI/Loom/alerts.modal.loom"), encoding: .utf8)
     }
 
-    private func field(revision: Int = 0, text: String = "", entities: [Value] = [], limit: Int = 70) -> Value {
+    private func field(text: String = "", entities: [Value] = [], limit: Int = 70) -> Value {
         .record([
-            "revision": .int(revision),
-            "id": .string("footer1Field"),
             "placeholder": .string("Verification description"),
             "limit": .int(limit),
             "emoji": .bool(true),
@@ -35,35 +34,27 @@ final class ModalAlertFooterFieldFlowTests: XCTestCase {
         ])
     }
 
-    private func record(revision: Int = 1, footerKey: String = "modalAlert:footer:0", field: Value? = nil) -> Value {
+    private func record(revision: Int = 1, footerKey: String = "modalAlert:footer:0", field: Value? = nil, plain: Bool = false, fieldRevision: Int = 0) -> Value {
         var fields: [String: Value] = [
             "ready": .bool(true),
             "revision": .int(revision),
-            "bgColor": .string("background"),
-            "alignment": .string("center"),
-            "infoSpans": .list([.record(["text": .string("Verify this bot?")])]),
-            "infoColor": .string("#333333ff"),
-            "closeOnInfoLink": .bool(true),
+            "alignment": .int(NSTextAlignment.center.rawValue),
+            "markdownInfoSpans": .list([.record(["text": .string("Verify this bot?")])]),
+            "darkGrayText": .string("#333333ff"),
             "options": .list([]),
-            "descSpans": .list([]),
-            "descOnlyWhenEnabled": .bool(false),
             "disclaimer": .string(""),
             "headerKey": .string(""),
             "footerKey": .string(footerKey),
             "footer1Key": .string(""),
             "footerBottomInset": .double(20),
             "ok": .string("Verify"),
-            "okColor": .string("accentText"),
-            "okTint": .string("accent"),
-            "okFitWidth": .double(60),
-            "hasSecond": .bool(true),
-            "second": .string("Cancel"),
-            "secondColor": .string("#333333ff"),
-            "secondFitWidth": .double(70),
-            "isThird": .bool(false),
+            "okTextWidth": .double(40),
+            "confirm": .record(["text": "Cancel", "textWidth": 50, "isThird": false]),
+            "supportsRichField": .bool(true),
+            "fieldRevision": .int(fieldRevision),
             "stacksButtons": .bool(false),
         ]
-        if let field { fields["field"] = field }
+        fields[plain ? "plainField" : "richField"] = field
         return .record(fields)
     }
 
@@ -171,7 +162,7 @@ final class ModalAlertFooterFieldFlowTests: XCTestCase {
         XCTAssertEqual(env.runtime.value(of: "fieldText"), .string("Team 🙂"), Self.behaviours[3])
         XCTAssertEqual(env.runtime.value(of: "fieldEntities"), .list([emoji]), Self.behaviours[3])
 
-        env.push(record(revision: 2, field: field(revision: 1, text: "", entities: [])))
+        env.push(record(revision: 2, field: field(text: "", entities: []), fieldRevision: 1))
         _ = env.runtime.flush()
         XCTAssertEqual(env.runtime.value(of: "fieldText"), .string(""), Self.behaviours[3])
         XCTAssertEqual(env.runtime.value(of: "fieldEntities"), .list([]), Self.behaviours[3])
@@ -219,11 +210,10 @@ final class ModalAlertFooterFieldFlowTests: XCTestCase {
 
     func testPlainFooterRequiresTextAndConfirmsTheEditedTitle() throws {
         let field: Value = .record([
-            "revision": .int(0), "id": .string("footerField"), "plain": .bool(true),
             "placeholder": .string("Collection name"), "limit": .int(16),
             "text": .string("Original"), "entities": .list([]),
         ])
-        let env = try makeRuntime(initial: record(footerKey: "", field: field))
+        let env = try makeRuntime(initial: record(footerKey: "", field: field, plain: true))
         let input = try XCTUnwrap(elementsById(env.runtime)["footerField"])
         XCTAssertNil(elementsById(env.runtime)["footer"])
         XCTAssertEqual(input.style.limit, 16)

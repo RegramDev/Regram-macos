@@ -11,11 +11,13 @@ import TelegramMedia
 import TelegramMediaUtils
 import TelegramUtils
 import InputDataUI
+import LoomCore
+import LoomTelegram
+import LoomUI
 import TGUIKit
-import FilePanels
+import FilePanelHooks
 import Localization
-import RegramCore
-import RegramUI
+import RezaCore
 import SwiftSignalKit
 
 private func mediaDetailsTitle(_ key: String) -> String {
@@ -145,42 +147,66 @@ private func mediaDetailsValue(_ detail: RegramMediaDetail) -> String {
     return detail.value + " · " + mediaDetailsTitle("mediaDetails.source." + detail.source)
 }
 
-func RegramMediaDetailsController(context: any AccountContextProtocol, message: Message) -> InputDataController {
+func RegramMediaDetailsController(context: any AccountContextProtocol, message: Message) -> ViewController? {
+    guard let environment = (context as? LoomUIContextProviding)?.loomUI else { return nil }
     let request = RegramMediaDetailsRequest(message: message, context: context)
-    let read: Signal<[RegramMediaDetail], NoError> = Signal { subscriber in
-        subscriber.putNext(request.read())
-        subscriber.putCompletion()
-        return EmptyDisposable
-    } |> runOn(Queue.concurrentDefaultQueue())
-    let signal = read |> deliverOnPrepareQueue |> map { values -> InputDataSignalValue in
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let json = (try? encoder.encode(values)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        var entries: [InputDataEntry] = [.sectionId(0, type: .normal)]
-        for (index, detail) in values.enumerated() {
-            entries.append(.general(sectionId: 1, index: Int32(index), value: .none, error: nil, identifier: InputDataIdentifier("media_detail_\(index)"), data: .init(name: mediaDetailsTitle("mediaDetails.field." + detail.field), color: theme.colors.text, type: .context(mediaDetailsValue(detail)), viewType: .singleItem, action: {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(mediaDetailsValue(detail), forType: .string)
-            })))
-        }
-        entries.append(.sectionId(2, type: .normal))
-        entries.append(.desc(sectionId: 3, index: 0, text: .plain(mediaDetailsTitle("mediaDetails.notice")), data: .init(color: theme.colors.listGrayText, viewType: .textTopItem)))
-        entries.append(.general(sectionId: 3, index: 1, value: .none, error: nil, identifier: InputDataIdentifier("media_details_copy"), data: .init(name: mediaDetailsTitle("mediaDetails.copy"), color: theme.colors.accent, type: .none, viewType: .firstItem, action: {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(json, forType: .string)
-        })))
-        entries.append(.general(sectionId: 3, index: 2, value: .none, error: nil, identifier: InputDataIdentifier("media_details_export"), data: .init(name: mediaDetailsTitle("mediaDetails.export"), color: theme.colors.accent, type: .none, viewType: .lastItem, action: {
-            let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("Regram-Media-\(UUID().uuidString).json")
-            do {
-                try Data(json.utf8).write(to: url, options: .atomic)
-                savePanel(file: url.path, ext: "json", for: context.window, defaultName: "Regram-Media-Details.json", completion: { _ in try? FileManager.default.removeItem(at: url) })
-            } catch {
-                NSSound.beep()
+    let jsonBox = Atomic<String>(value: "[]")
+    let libraries = LoomLibraries([LoomTelegramLibraries.rezaChatForms])
+    libraries.implementSource("rezaChatForms.mediaDetails") { _, _, update in
+        let read: Signal<[RegramMediaDetail], NoError> = Signal { subscriber in
+            subscriber.putNext(request.read())
+            subscriber.putCompletion()
+            return EmptyDisposable
+        } |> runOn(Queue.concurrentDefaultQueue())
+        let disposable = (combineLatest(read, appearanceSignal) |> deliverOnMainQueue).startStrict(next: { values, _ in
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let json = (try? encoder.encode(values)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            _ = jsonBox.swap(json)
+            let details: [Value] = values.enumerated().map { index, detail in
+                .record([
+                    "id": .string("media_detail_\(index)"),
+                    "label": .string(mediaDetailsTitle("mediaDetails.field." + detail.field)),
+                    "value": .string(mediaDetailsValue(detail))
+                ])
             }
-        })))
-        return InputDataSignalValue(entries: entries)
+            update(.record([
+                "ready": .bool(true),
+                "details": .list(details),
+                "notice": .string(mediaDetailsTitle("mediaDetails.notice")),
+                "copyTitle": .string(mediaDetailsTitle("mediaDetails.copy")),
+                "exportTitle": .string(mediaDetailsTitle("mediaDetails.export")),
+                "copied": .string(L.share.linkCopied)
+            ]))
+        })
+        return { disposable.dispose() }
     }
-    return InputDataController(dataSignal: signal, title: mediaDetailsTitle("mediaDetails.title"), hasDone: false)
+    libraries.implementAction("rezaChatForms.copyDetail") { args, _ in
+        guard let value = args.first?.asString, !value.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+    }
+    libraries.implementAction("rezaChatForms.copyMediaJson") { _, _ in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(jsonBox.with { $0 }, forType: .string)
+    }
+    libraries.implementAction("rezaChatForms.exportMediaJson") { _, _ in
+        let json = jsonBox.with { $0 }
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("Regram-Media-\(UUID().uuidString).json")
+        do {
+            try Data(json.utf8).write(to: url, options: .atomic)
+            FeatureFilePanelsHooks.savePanel(file: url.path, ext: "json", for: context.window, defaultName: "Regram-Media-Details.json", completion: { _ in try? FileManager.default.removeItem(at: url) })
+        } catch {
+            NSSound.beep()
+        }
+    }
+    return LoomScreens.make(
+        .bundled(id: "reza.mediadetails", bundle: .module),
+        environment: environment,
+        account: context,
+        title: mediaDetailsTitle("mediaDetails.title"),
+        libraries: libraries
+    )
 }
 
 func regramMessageWebURL(_ message: Message) -> URL? {

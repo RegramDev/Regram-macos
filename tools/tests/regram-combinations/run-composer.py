@@ -21,14 +21,14 @@ def declaration(source, marker):
 
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--products", type=Path, default=ROOT / "packages/RegramCore/.build/release")
+parser.add_argument("--products", type=Path, default=ROOT / "packages/RezaCore/.build/release")
 parser.add_argument("--output", type=Path, default=Path("/tmp/regram-composer-combinations"))
 parser.add_argument("--controller-source", type=Path, default=ROOT / "packages/ChatUI/Sources/ChatUI/ChatController.swift")
 args = parser.parse_args()
 args.output.mkdir(parents=True, exist_ok=True)
 source = args.controller_source.read_text()
 preference_path = ROOT / "packages/ChatUI/Sources/ChatUI/RegramComposerPreferences.swift"
-signal_path = ROOT / "packages/RegramCore/Sources/RegramSignals/RegramSignals.swift"
+signal_path = ROOT / "packages/RezaCore/Sources/RezaSignals/RezaSignals.swift"
 preference = preference_path.read_text()
 signal = declaration(signal_path.read_text(), "public func regramPreferenceChanges(").replace("regramPreferenceChanges", "fixturePreferenceChanges").replace("RegramPreferences.shared", "fixturePreferences")
 start = "        let composerPreferences = regramPreferenceChanges("
@@ -53,7 +53,7 @@ for marker, value in parts.items():
 generated = args.output / "ComposerBindingChecks.swift"
 generated.write_text(fixture + "\n" + signal + "\n" + preference)
 binary = args.output / "composer-binding-checks"
-command = ["xcrun", "swiftc", "-O", "-D", "STABLE", "-parse-as-library", "-target", platform.machine() + "-apple-macos12.0", "-I", str(args.products), str(args.products / "RegramCore.o"), str(args.products / "SwiftSignalKit.o"), str(generated), "-o", str(binary)]
+command = ["xcrun", "swiftc", "-O", "-D", "STABLE", "-parse-as-library", "-target", platform.machine() + "-apple-macos12.0", "-I", str(args.products), str(args.products / "RezaCore.o"), str(args.products / "SwiftSignalKit.o"), str(generated), "-o", str(binary)]
 (args.output / "manifest.json").write_text(json.dumps({"productionSources": {str(args.controller_source): hashlib.sha256(source.encode()).hexdigest(), str(preference_path): hashlib.sha256(preference.encode()).hexdigest(), str(signal_path): hashlib.sha256(signal_path.read_bytes()).hexdigest()}, "hasScopedBinding": bool(bindings), "boundaries": "Actual controller scoped subscription and cancellation method, query activation/ownership/token expressions, actual preference state helper and SwiftSignalKit/Core. Synthetic query providers/draft/context; preference singleton redirected to unique test suite. Before controller omits absent binding and uses its actual input-only guard. No complete ChatController, account, network or message send."}, indent=2) + "\n")
 with (args.output / "compile.log").open("w") as log:
     result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)

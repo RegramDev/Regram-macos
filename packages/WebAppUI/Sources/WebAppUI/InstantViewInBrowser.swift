@@ -1,7 +1,6 @@
 import Cocoa
 import WebKit
 import InputDataUI
-import InstantPageUI
 import Foundation
 import LoomCore
 import TGUIKit
@@ -9,7 +8,6 @@ import SwiftSignalKit
 import TelegramCore
 import InAppSettings
 import TelegramContext
-import LocalAnimations
 import KeyboardKey
 import Postbox
 import TelegramTheme
@@ -18,14 +16,14 @@ import TelegramUtils
 public final class InstantViewInBrowser: LoomScreenController, BrowserPage {
 
     public let context: any AccountContextProtocol
-    fileprivate let session: InstantViewBrowserSession
+    fileprivate let session: any BrowserInstantViewSession
     private let browser: BrowserLinkManager
 
-    private init(session: InstantViewBrowserSession, context: any AccountContextProtocol, browser: BrowserLinkManager, environment: LoomUIEnvironment) throws {
+    private init(session: any BrowserInstantViewSession, context: any AccountContextProtocol, browser: BrowserLinkManager, environment: LoomUIEnvironment) throws {
         self.session = session
         self.context = context
         self.browser = browser
-        try super.init(InstantViewBrowserSession.source, environment: environment, state: InstantViewBrowserSession.initialState)
+        try super.init(session.source, environment: environment, state: session.initialState)
         account = context
         bar = .init(height: 0)
         titleText = localizedString("Telegram.InstantViewInBrowser")
@@ -42,7 +40,7 @@ public final class InstantViewInBrowser: LoomScreenController, BrowserPage {
 
     public convenience init?(webPage: TelegramMediaWebpage, context: any AccountContextProtocol, url: String, anchor: String?, browser: BrowserLinkManager) {
         guard let environment = (context as? LoomUIContextProviding)?.loomUI,
-              let session = InstantViewBrowserSession(context: context, webPage: webPage, url: url, anchor: anchor) else {
+              let session = BrowserHooks.shared.makeInstantViewSession(context, webPage, url, anchor) else {
             return nil
         }
         do {
@@ -61,13 +59,13 @@ public final class InstantViewInBrowser: LoomScreenController, BrowserPage {
             _ = updateInstantViewAppearanceSettingsInteractively(postbox: context.account.postbox, {
                 $0.withUpdatedFontSerif(false)
             }).start()
-        }, itemImage: serif ? nil : MenuAnimation.menu_check_selected.value))
+        }, itemImage: serif ? nil : BrowserHooks.shared.menuIcon(.checkSelected)))
 
         menu.addItem(ContextMenuItem("Georgia", handler: {
             _ = updateInstantViewAppearanceSettingsInteractively(postbox: context.account.postbox, {
                 $0.withUpdatedFontSerif(true)
             }).start()
-        }, itemImage: serif ? MenuAnimation.menu_check_selected.value : nil))
+        }, itemImage: serif ? BrowserHooks.shared.menuIcon(.checkSelected) : nil))
 
         return menu
     }
@@ -80,7 +78,7 @@ public final class InstantViewInBrowser: LoomScreenController, BrowserPage {
     }
 
     public var externalState: Signal<WebpageModalState, NoError> {
-        return session.chrome.get() |> map {
+        return session.chromeState |> map {
             return .init(isBackButton: $0.isBackButton, isLoading: false, isSite: true, title: $0.title)
         }
     }
@@ -133,9 +131,18 @@ public final class InstantViewInBrowser: LoomScreenController, BrowserPage {
         ]
         for (key, modifiers, priority, name) in keys {
             window?.set(handler: { [weak self] _ in
-                self?.handle("key", [.string(name)]) == true ? .invoked : .rejected
+                if key == .Escape, (self?.window?.firstResponder as? NSTextView)?.hasMarkedText() == true { return .invokeNext }
+                return self?.loomView?.handleTaking("key", [.string(name)]) == true ? .invoked : .rejected
             }, with: self, for: key, priority: priority, modifierFlags: modifiers)
         }
+        window?.set(handler: { [weak self] event in
+            let name = event.modifierFlags.contains(.shift) ? "findPrevious" : "findNext"
+            return self?.loomView?.handleTaking("key", [.string(name)]) == true ? .invoked : .rejected
+        }, with: self, for: .G, priority: .medium, modifierFlags: [.command])
+        window?.set(handler: { [weak self] event in
+            let name = event.modifierFlags.contains(.shift) ? "findShiftReturn" : "findReturn"
+            return self?.loomView?.handleTaking("key", [.string(name)]) == true ? .invoked : .rejected
+        }, with: self, for: .Return, priority: .modal)
     }
 }
 
@@ -149,7 +156,7 @@ extension InstantViewInBrowser: MiniAppAgentPage {
         return isLoaded() ? view : nil
     }
 
-    private var agentPage: InstantPageArticle? {
+    private var agentPage: BrowserInstantViewArticle? {
         return session.currentArticle
     }
 

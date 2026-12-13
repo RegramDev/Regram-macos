@@ -8,12 +8,12 @@ import Localization
 import TelegramContext
 import TelegramTheme
 import TelegramUtils
-import TelegramMediaUtils
+import TelegramMediaImages
+import MediaFetchPolicy
+import MediaSenderTypes
 import MessageUtils
-import MessageTextUtils
-import LocalAnimations
 import InlineStickerLayer
-import RegramSignals
+import RezaSignals
 
 public struct ChatReplyThumbnail {
     static let size = CGSize(width: 30, height: 30)
@@ -331,19 +331,16 @@ public class ReplyModel: ChatAccessoryModel {
             var resetEntities: Bool = true
             
             var text: NSAttributedString
-            if let translate = self.translate, let attr = message.translationAttribute(toLang: translate.toLang) {
-                let translateText = attr.instantPage.map(regramRichPlainText) ?? attr.text
-                if !translateText.isEmpty {
-                    text = .initialize(string: translateText, color: theme.colors.text, font: .normal(.text))
-                } else {
-                    text = chatListText(account: context.account, for: message, isPremium: context.isPremium, isReplied: true, innerSubject: self.innerSubject ?? parent?.replyAttribute?.innerSubject)
-                }
+            if let translate = self.translate, let attr = message.translationAttribute(toLang: translate.toLang),
+               case let translateText = attr.instantPage.map(regramRichPlainText) ?? attr.text,
+               !translateText.isEmpty {
+                text = .initialize(string: translateText, color: theme.colors.text, font: .normal(.text))
             } else {
                 if let quote = quote {
-                    let quoteText = messageReplyQuoteText(quote)
+                    let quoteText = ChatHistoryModelHooks.shared.messageReplyQuoteText(quote)
                     if quoteText.text.isEmpty, let media = quote.media {
                         let message = Message(media, stableId: 0, messageId: replyMessageId)
-                        text = chatListText(account: context.account, for: message, isPremium: context.isPremium, isReplied: true)
+                        text = ChatHistoryModelHooks.shared.replyChatListText(context.account, message, context.isPremium, nil)
                     } else {
                         let textAttr: NSMutableAttributedString
                     
@@ -356,7 +353,7 @@ public class ReplyModel: ChatAccessoryModel {
                     }
                     
                 } else {
-                    text = chatListText(account: context.account, for: message, isPremium: context.isPremium, isReplied: true, innerSubject: self.innerSubject ?? parent?.replyAttribute?.innerSubject)
+                    text = ChatHistoryModelHooks.shared.replyChatListText(context.account, message, context.isPremium, self.innerSubject ?? parent?.replyAttribute?.innerSubject)
                     if message.media.first is TelegramMediaPoll {
                         let subject = self.innerSubject ?? parent?.replyAttribute?.innerSubject
                         let isPollOption: Bool
@@ -667,9 +664,9 @@ public class ExpiredStoryReplyModel: ChatAccessoryModel {
         text.append(string: L.chat.replyExpiredStory, color: presentation.disabledText, font: .normal(.text))
         
 
-        let file = LocalAnimatedSticker.expired_story.monochromeFile
-        
-        text.addAttribute(TextInputAttributes.embedded, value: InlineStickerItem(source: .attribute(.init(fileId: file.fileId.id, file: file, emoji: clown))), range: NSMakeRange(0, 2))
+        if let file = ChatHistoryModelHooks.shared.expiredStoryMonochromeFile() {
+            text.addAttribute(TextInputAttributes.embedded, value: InlineStickerItem(source: .attribute(.init(fileId: file.fileId.id, file: file, emoji: clown))), range: NSMakeRange(0, 2))
+        }
 
 
         

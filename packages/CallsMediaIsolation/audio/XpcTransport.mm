@@ -67,7 +67,7 @@ struct Connection {
             return;
         }
 #endif
-        value = xpc_connection_create("app.regram.macos.calls.RemoteVideo", queue);
+        value = xpc_connection_create("app.reza.macos.calls.RemoteVideo", queue);
     }
     ~Connection() { xpc_connection_cancel(value); }
 };

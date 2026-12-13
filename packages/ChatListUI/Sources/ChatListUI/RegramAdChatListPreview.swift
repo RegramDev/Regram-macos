@@ -1,7 +1,7 @@
 import ChatHistoryModel
 import Foundation
 import Postbox
-import RegramCore
+import RezaCore
 import SwiftSignalKit
 import TelegramCore
 
@@ -99,11 +99,13 @@ final class RegramAdChatListPreview {
         }
         topScope.prepare(chats.flatMap { $0.2 } + groupMessages, accountPeerId: accountPeerId)
         let captured = RegramPreferences.shared.captureFilter(accountId: accountId)
+        let adSettings = RegramPreferences.shared.settings(accountId: accountId)
+        let revealedPeerIds = RegramTemporaryReveal.shared.activeRevealedPeerIds(accountId: accountId)
         func held(_ id: UIChatListEntryId, upperBound: MessageIndex?) -> [Message]? {
             guard let upperBound, let messages = settled[id], !messages.isEmpty else { return nil }
             let originals = messages.map(rgAdOriginalMessage)
             guard originals.allSatisfy({ $0.index <= upperBound }),
-                session.hiddenMessageIds(in: originals, accountPeerId: accountPeerId, scope: topScope.scope).isEmpty,
+                session.evaluateChatList(messages: originals, accountPeerId: accountPeerId, scope: topScope.scope, settings: adSettings, revealedPeerIds: revealedPeerIds).hidden.isEmpty,
                 !originals.contains(where: {
                     regramChatListMessageIsHidden($0, accountId: accountId, filter: captured.filter, revision: captured.revision)
                 })
@@ -116,20 +118,16 @@ final class RegramAdChatListPreview {
         var needed = Set<UIChatListEntryId>()
         for (id, threadId, messages) in chats where !messages.isEmpty {
             let upperBound = regramChatListPreviewUpperBound(messages)
-            let unprepared = messages.contains { !session.isPrepared($0, accountPeerId: accountPeerId, scope: topScope.scope) }
-            if unprepared, let held = held(id, upperBound: upperBound) {
+            let evaluated = session.evaluateChatList(messages: messages, accountPeerId: accountPeerId, scope: topScope.scope, settings: adSettings, revealedPeerIds: revealedPeerIds)
+            if evaluated.unprepared, let held = held(id, upperBound: upperBound) {
                 changes[id] = held
                 shown[id] = held
                 continue
             }
-            let hidden = session.hiddenMessageIds(in: messages, accountPeerId: accountPeerId, scope: topScope.scope)
-            let visible = messages.filter { !hidden.contains($0.id) }
-            if !visible.isEmpty {
-                let displayed = visible.map {
-                    session.display($0, accountPeerId: accountPeerId, scope: topScope.scope, includeReply: false)
-                }
-                if !hidden.isEmpty || zip(displayed, visible).contains(where: { $0.0 !== $0.1 }) { changes[id] = displayed }
-                if !unprepared { shown[id] = displayed }
+            if !evaluated.displayed.isEmpty {
+                let visible = messages.filter { !evaluated.hidden.contains($0.id) }
+                if !evaluated.hidden.isEmpty || zip(evaluated.displayed, visible).contains(where: { $0.0 !== $0.1 }) { changes[id] = evaluated.displayed }
+                if !evaluated.unprepared { shown[id] = evaluated.displayed }
                 continue
             }
             guard let upperBound else { continue }

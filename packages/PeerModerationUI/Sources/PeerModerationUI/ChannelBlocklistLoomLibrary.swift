@@ -1,5 +1,5 @@
 import Cocoa
-import AlertsUI
+import BasicAlerts
 import AppAnalytics
 import InputDataUI
 import Localization
@@ -7,7 +7,6 @@ import LoomCore
 import LoomTelegram
 import LoomUI
 import Postbox
-import SelectPeersUI
 import ShortPeerRow
 import SwiftSignalKit
 import TGUIKit
@@ -82,7 +81,7 @@ enum ChannelBlocklistLoomLibrary {
                             "id": .string(String(participant.peer.id.toInt64())),
                             "title": .string(participant.peer._asPeer().displayTitle),
                             "avatar": .string(LoomPeerAvatars.name(participant.peer.id)),
-                            "status": .string(status(participant, context: context)),
+                            "status": status(participant, context: context),
                             "editable": .bool(editable),
                             "removing": .bool(removingId == participant.peer.id),
                         ])
@@ -132,9 +131,8 @@ enum ChannelBlocklistLoomLibrary {
             AppActions.perform(.peerModerationPushPeerInfo, context, (navigation, PeerId(id)))
         }
         libraries.implementAction("blocklist.add") { _, _ in
-            let behavior = SelectChannelMembersBehavior(peerId: peerId, peerChannelMemberContextsManager: manager, limit: 1)
-            _ = (selectModalPeers(window: context.window, context: context, title: L.channel.blacklistSelectNewUserTitle, limit: 1, behavior: behavior, confirmation: { peerIds in
-                if let selected = peerIds.first, let participant = behavior.participants[selected] {
+            _ = PeerModerationHooks.shared.selectBlocklistMember(context, peerId, manager, L.channel.blacklistSelectNewUserTitle, { _, participant in
+                if let participant {
                     var adminError = false
                     if case let .member(_, _, adminInfo, _, _, _) = participant.participant {
                         if let adminInfo, !adminInfo.canBeEditedByAccountPeer && adminInfo.promotedBy != context.account.peerId {
@@ -149,29 +147,30 @@ enum ChannelBlocklistLoomLibrary {
                     }
                 }
                 return .single(true)
-            }) |> map { $0.first } |> filter { $0 != nil } |> map { $0! }).start(next: { memberId in
+            }).start(next: { memberId in
+                guard let memberId else { return }
                 restrict(memberId, false)
             })
         }
         return libraries
     }
 
-    private static func status(_ participant: RenderedChannelParticipant, context: any AccountContextProtocol) -> String {
-        var string = L.peer.statusRecently
-        if case let .member(_, _, _, banInfo, _, _) = participant.participant {
-            if let banInfo, let peer = participant.peers[banInfo.restrictedBy] {
-                if banInfo.rights.flags.contains(.banReadMessages) {
-                    string = L.channel.blacklistBlockedBy(peer._asPeer().displayTitle)
-                } else {
-                    string = L.channel.blacklistRestrictedBy(peer._asPeer().displayTitle)
-                }
-            } else if let peer = participant.peer._asPeer() as? TelegramUser, let botInfo = peer.botInfo {
-                string = botInfo.flags.contains(.hasAccessToChatHistory) ? L.peerInfo.botStatusHasAccess : L.peerInfo.botStatusHasNoAccess
-            } else if let presence = participant.presences[participant.peer.id] as? TelegramUserPresence {
-                let timestamp = CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970
-                (string, _, _) = userPresenceText(presence, timeDifference: context.timeDifference, relativeTo: Int32(timestamp))
-            }
+    private static func status(_ participant: RenderedChannelParticipant, context: any AccountContextProtocol) -> Value {
+        guard case let .member(_, _, _, banInfo, _, _) = participant.participant else { return .null }
+        if let banInfo, let peer = participant.peers[banInfo.restrictedBy] {
+            return .record([
+                "restrictedBy": .string(peer._asPeer().displayTitle),
+                "blocked": .bool(banInfo.rights.flags.contains(.banReadMessages)),
+            ])
         }
-        return string
+        if let peer = participant.peer._asPeer() as? TelegramUser, let botInfo = peer.botInfo {
+            return .record(["botAccess": .bool(botInfo.flags.contains(.hasAccessToChatHistory))])
+        }
+        if let presence = participant.presences[participant.peer.id] as? TelegramUserPresence {
+            let timestamp = CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970
+            let (text, _, _) = userPresenceText(presence, timeDifference: context.timeDifference, relativeTo: Int32(timestamp))
+            return .record(["presence": .string(text)])
+        }
+        return .null
     }
 }

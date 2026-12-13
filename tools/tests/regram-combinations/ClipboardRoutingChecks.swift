@@ -1,7 +1,7 @@
 import Cocoa
 import TGUIKit
 import Postbox
-import RegramCore
+import RezaCore
 import TelegramTheme
 import TelegramMediaUtils
 import SwiftSignalKit

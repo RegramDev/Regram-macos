@@ -5,24 +5,16 @@ import PackageDescription
 let deps: [(String, String)] = [
     ("AppAnalytics", "../AppAnalytics"),
     ("SharedCore", "../SharedCore"),
+    ("ChatHistoryModel", "../ChatHistoryModel"),
     ("HostedRows", "../HostedRows"),
     ("TelegramTheme", "../TelegramTheme"),
     ("TelegramContext", "../TelegramContext"),
     ("InlineStickers", "../InlineStickers"),
     ("TelegramUtils", "../TelegramUtils"),
     ("InputDataUI", "../InputDataUI"),
-    ("AlertsUI", "../AlertsUI"),
-    ("AvatarUI", "../AvatarUI"),
-    ("LocalAnimations", "../LocalAnimations"),
-    ("ChatHistoryModel", "../ChatHistoryModel"),
-    ("PremiumStatusUI", "../PremiumStatusUI"),
-    ("StarsUI", "../StarsUI"),
-    ("WallpaperUI", "../WallpaperUI"),
-    ("SceneEffects", "../SceneEffects"),
+    ("ModalAlerts", "../ModalAlerts"),
     ("InlineStickerLayer", "../InlineStickerLayer"),
-    ("UniqueGiftBackground", "../UniqueGiftBackground"),
     ("ShortPeerRow", "../ShortPeerRow"),
-    ("LokiRng", "../../submodules/telegram-ios/submodules/Utils/LokiRng"),
 ]
 
 let package = Package(

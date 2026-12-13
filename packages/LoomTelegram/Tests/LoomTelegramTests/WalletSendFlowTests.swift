@@ -35,10 +35,17 @@ final class WalletSendFlowTests: XCTestCase {
         var menuItems: [Value] = []
     }
 
-    private func sendSource() throws -> String {
+    private func sendSource() throws -> URL {
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { root.deleteLastPathComponent() }
-        return try String(contentsOf: root.appendingPathComponent("WalletUI/Sources/WalletUI/Loom/wallet.send.loom"), encoding: .utf8)
+        return root.appendingPathComponent("WalletUI/Sources/WalletUI/Loom/wallet.send.loom")
+    }
+
+    private func compileScreen(libraries: LoomLibraries, trust: LoomTrust = .app) throws -> Document {
+        let file = try sendSource().standardizedFileURL.resolvingSymlinksInPath()
+        return try LoomCompiler.compile(String(contentsOf: file, encoding: .utf8), prelude: LoomPrelude.telegram,
+                                        libraries: libraries, trust: trust, modules: LoomScreenBuild.moduleFiles(root: file.deletingLastPathComponent()),
+                                        sourceID: file.path)
     }
 
     private func commentSource() throws -> String {
@@ -102,57 +109,53 @@ final class WalletSendFlowTests: XCTestCase {
 
     private func sendState(
         isPeerMode: Bool = true,
-        resolvingUnknown: Bool = false,
-        recipientHeight: Int = 60,
+        hasSelectedPeer: Bool = true,
+        hasRecipient: Bool = true,
+        isResolving: Bool = false,
+        recipientHeight: Int? = 60,
         recipientRevision: Int = 0,
         ratePillShown: Bool = true,
         presentationRevision: Int = 0,
         buttonRevision: Int = 0,
-        hasAmountSection: Bool = true,
+        amount: Int = 5_000_000_000,
         amountText: String = "5",
         amountRevision: Int = 0,
-        hasAmount: Bool = true,
-        isInsufficient: Bool = false,
-        showsBalance: Bool = true,
-        showsInlineDeposit: Bool = false,
-        balanceText: String = "Balance: 100 Grams",
+        balance: Int = 100_000_000_000,
+        isLoading: Bool = false,
         comment: String = "",
-        hasComment: Bool? = nil,
-        feeKind: String = "value",
-        feeText: String = "0.0054 Grams",
-        canDeposit: Bool = true,
-        canSend: Bool = true,
+        hasWallet: Bool = true,
         isSending: Bool = false,
-        buttonTitle: String = "Send 5 Grams",
-        buttonSubtitle: String = ""
+        fiatAmount: String? = nil
     ) -> Value {
         .record([
             "ready": .bool(true),
             "themeKey": .string("l-ffffff-000000"),
             "isPeerMode": .bool(isPeerMode),
-            "resolvingUnknown": .bool(resolvingUnknown),
-            "recipientHeight": .int(recipientHeight),
-            "recipient": recipientRecord(height: recipientHeight, revision: recipientRevision),
+            "hasSelectedPeer": .bool(isPeerMode && hasSelectedPeer),
+            "hasRecipient": .bool(hasRecipient),
+            "isResolving": .bool(isResolving),
+            "recipientHeight": recipientHeight.map(Value.int) ?? .null,
+            "recipient": recipientHeight.map { recipientRecord(height: $0, revision: recipientRevision) } ?? .null,
             "ratePill": ratePillRecord(shown: ratePillShown),
             "presentationRevision": .int(presentationRevision),
             "buttonRevision": .int(buttonRevision),
-            "hasAmountSection": .bool(hasAmountSection),
+            "amount": .int(amount),
             "amountText": .string(amountText),
             "amountRevision": .int(amountRevision),
-            "hasAmount": .bool(hasAmount),
-            "isInsufficient": .bool(isInsufficient),
-            "showsBalance": .bool(showsBalance),
-            "showsInlineDeposit": .bool(showsInlineDeposit),
-            "balanceText": .string(balanceText),
+            "gramAmount": .string(amountText),
+            "balance": .int(balance),
+            "balanceAmount": .string(String(balance / 1_000_000_000)),
+            "isLoading": .bool(isLoading),
             "comment": .string(comment),
-            "hasComment": .bool(hasComment ?? !comment.isEmpty),
-            "feeKind": .string(feeKind),
-            "feeText": .string(feeText),
-            "canDeposit": .bool(canDeposit),
-            "canSend": .bool(canSend),
+            "hasWallet": .bool(hasWallet),
+            "isResolvingSigningAccess": false,
             "isSending": .bool(isSending),
-            "buttonTitle": .string(buttonTitle),
-            "buttonSubtitle": .string(buttonSubtitle),
+            "isSelfTransfer": false,
+            "gaslessEligible": false,
+            "hasFeeRequest": .bool(hasWallet && hasRecipient),
+            "feeEstimate": .record(["matchesRequest": true, "amount": "0.0054"]),
+            "fiatAmount": fiatAmount.map(Value.string) ?? .null,
+            "currency": "USD",
         ])
     }
 
@@ -163,6 +166,15 @@ final class WalletSendFlowTests: XCTestCase {
             update(first)
             stubs.update = update
             return {}
+        }
+        libraries.implement("walletStaking.formatAmount") { args in .string(args.first?.text ?? "") }
+        for name in ["setAll", "submit", "help"] {
+            libraries.implementAction("walletStaking." + name) { args, _ in
+                stubs.calls.append(([name] + args.map(\.text)).joined(separator: " "))
+            }
+        }
+        libraries.implementAction("wallet.alert") { args, _ in
+            stubs.calls.append((["alert"] + args.map(\.text)).joined(separator: " "))
         }
         libraries.implement("walletSend.filterComment") { args in
             .string(String(args[0].text.prefix(10)))
@@ -181,7 +193,7 @@ final class WalletSendFlowTests: XCTestCase {
                 stubs.menuItems = items
             }
         }
-        let document = try Document(data: LoomCompiler.compile(try sendSource(), prelude: LoomPrelude.telegram, libraries: libraries, trust: .app).encoded())
+        let document = try Document(data: compileScreen(libraries: libraries, trust: .app).encoded())
         XCTAssertEqual(document.meta["width"], .int(360))
         XCTAssertEqual(document.meta["modalBackground"], .string("card"))
         XCTAssertEqual(document.meta["buttonState"], .string("button"))
@@ -189,7 +201,16 @@ final class WalletSendFlowTests: XCTestCase {
         XCTAssertEqual(document.meta["returnKey"], .string("primary"))
         XCTAssertEqual(document.meta["rightButton"], .string("more"))
         XCTAssertEqual(document.meta["analytics"], .string("wallet.transfer"))
-        let runtime = LoomRuntime(document: document, libraries: libraries, trust: .app)
+        let strings = DefaultEnvironment(strings: [
+            "Wallet.SendController.Continue": "Continue",
+            "Wallet.SendController.Sending": "Sending…",
+            "Wallet.SendController.SendPrefix": "Send ",
+            "Wallet.SendController.Grams": "Grams",
+            "Wallet.SendController.Balance": "Balance: %@",
+            "TonAmountFormat.Gram": "%@ Gram",
+            "TonAmountFormat.Grams": "%@ Grams",
+        ])
+        let runtime = LoomRuntime(document: document, environment: strings, libraries: libraries, trust: .app)
         runtime.activateSources()
         _ = runtime.flush()
         return runtime
@@ -206,6 +227,97 @@ final class WalletSendFlowTests: XCTestCase {
         let row = try XCTUnwrap(element(runtime, id), id)
         runtime.perform(action: try XCTUnwrap(row.style.onTap, id), on: row)
         _ = runtime.flush()
+    }
+
+    private func stakingPool(halted: Bool = false, depositsClosed: Bool = false) -> Value {
+        .record([
+            "balance": .int(20_000_000_000), "depositReserve": .int(1_000_000_000), "separator": ".",
+            "info": .record(["staked": .int(12_000_000_000), "available": .int(3_000_000_000),
+                             "apr": .double(0.042), "halted": .bool(halted), "depositsClosed": .bool(depositsClosed), "closesAt": .int(1800000000)])
+        ])
+    }
+
+    func testStakeAllReservesGasAndAnEditedAmountClearsAll() throws {
+        let stubs = Stubs()
+        let runtime = try makeSendRuntime(stubs)
+        runtime.set("stakingMode", "stake")
+        runtime.set("staking", stakingPool())
+        try tap(runtime, "stakingAll")
+        XCTAssertEqual(stubs.calls.last, "setAll 18940000000")
+        XCTAssertEqual(runtime.value(of: "stakingAll"), .bool(true))
+        XCTAssertTrue(runtime.handle("input", ["amount", "5"]))
+        XCTAssertEqual(runtime.value(of: "stakingAll"), .bool(false))
+
+        XCTAssertTrue(runtime.handle("primary"))
+        XCTAssertEqual(stubs.calls.last, "submit false 5000000000 false stakingResult")
+        XCTAssertEqual(runtime.value(of: "stakingBusy"), .bool(true))
+        XCTAssertTrue(runtime.handle("primary"))
+        XCTAssertEqual(stubs.calls.filter { $0.hasPrefix("submit") }.count, 1)
+        XCTAssertTrue(runtime.handle("stakingResult", ["insufficient", .int(6_000_000_000)]))
+        XCTAssertEqual(runtime.value(of: "stakingBusy"), .bool(false))
+        XCTAssertTrue(stubs.calls.last?.hasPrefix("alert") == true)
+    }
+
+    func testStakingRespectsClosedDepositsAndUnstakingRespectsAHaltedPool() throws {
+        let stubs = Stubs()
+        let runtime = try makeSendRuntime(stubs)
+        runtime.set("stakingMode", "stake")
+        runtime.set("staking", stakingPool(depositsClosed: true))
+        let submit = try XCTUnwrap(element(runtime, "stakingSubmit"))
+        XCTAssertTrue(submit.style.disabled)
+        XCTAssertTrue(runtime.handle("primary"))
+        XCTAssertTrue(stubs.calls.isEmpty)
+
+        runtime.set("stakingMode", "unstake")
+        XCTAssertFalse(try XCTUnwrap(element(runtime, "stakingSubmit")).style.disabled)
+        try tap(runtime, "stakingAll")
+        XCTAssertEqual(stubs.calls.last, "setAll 12000000000")
+        runtime.set("staking", stakingPool(halted: true))
+        XCTAssertTrue(try XCTUnwrap(element(runtime, "stakingSubmit")).style.disabled)
+        XCTAssertTrue(runtime.handle("primary"))
+        XCTAssertFalse(stubs.calls.contains { $0.hasPrefix("submit") })
+    }
+
+    func testStakingAndSendShareFooterInsetsAndAmountControl() throws {
+        let send = try makeSendRuntime(Stubs())
+        let size = CGSize(width: 360, height: 420)
+        let layout = LayoutEngine(measurer: FixedMeasurer())
+        func buttonFrame(_ id: String, in runtime: LoomRuntime) throws -> CGRect {
+            let button = try XCTUnwrap(element(runtime, id))
+            layout.layout(runtime.root, in: size)
+            var frame = button.frame
+            var parent = button.parent
+            while let ancestor = parent {
+                frame.origin.x += ancestor.frame.minX
+                frame.origin.y += ancestor.frame.minY
+                parent = ancestor.parent
+            }
+            return frame
+        }
+
+        let sendFrame = try buttonFrame("sendButton", in: send)
+        XCTAssertEqual(sendFrame, CGRect(x: 20, y: 360, width: 320, height: 40))
+        let sendAmount = try XCTUnwrap(element(send, "amount"))
+        for (mode, title) in [("stake", "StakeGrams"), ("unstake", "UnstakeGrams")] {
+            let stubs = Stubs()
+            let form = try makeSendRuntime(stubs)
+            form.set("stakingMode", .string(mode))
+            form.set("staking", stakingPool())
+            XCTAssertTrue(form.handle("appear"))
+            XCTAssertTrue(form.handle("willAppear"))
+            XCTAssertEqual(stubs.calls, ["presentForm"])
+            XCTAssertEqual(form.document.meta["closeButton"], .bool(true))
+            XCTAssertEqual(form.value(of: "headerTitle"), .string("Wallet.Staking." + title))
+            guard case let .record(more)? = form.value(of: "more") else {
+                XCTFail("Missing staking header controls")
+                continue
+            }
+            XCTAssertEqual(more["hidden"], .bool(true))
+            XCTAssertEqual(element(form, "amount")?.style.image, sendAmount.style.image)
+            XCTAssertEqual(try buttonFrame("stakingSubmit", in: form), sendFrame)
+            try tap(form, "stakingAll")
+            XCTAssertEqual(try buttonFrame("stakingSubmit", in: form), sendFrame)
+        }
     }
 
     func testRecipientAndRatePillAndSubmitActions() throws {
@@ -233,6 +345,8 @@ final class WalletSendFlowTests: XCTestCase {
     func testWalletControlsKeepBetaSlotsAndOpeningLifecycle() throws {
         let stubs = Stubs()
         let runtime = try makeSendRuntime(stubs)
+        XCTAssertTrue(runtime.handle("appear"))
+        XCTAssertEqual(runtime.value(of: "headerTitle"), .null)
         let amountSlot = try XCTUnwrap(element(runtime, "amount"))
         XCTAssertEqual(amountSlot.kind, .media)
         XCTAssertEqual(amountSlot.style.image, "walletSend:amount")
@@ -259,6 +373,7 @@ final class WalletSendFlowTests: XCTestCase {
         runtime.perform(action: try XCTUnwrap(amount.style.onTap), on: amount)
         XCTAssertTrue(runtime.handle("willAppear"))
         XCTAssertTrue(runtime.handle("willDisappear"))
+        _ = runtime.handle("done")
         XCTAssertEqual(stubs.calls, ["updateAmount 0.12", "submit", "presentForm", "dismissForm"])
     }
 
@@ -268,12 +383,12 @@ final class WalletSendFlowTests: XCTestCase {
         func intro(_ recipient: Element) throws -> Element {
             try XCTUnwrap(descendants(runtime, of: recipient, where: { $0.kind == .media }).first)
         }
-        stubs.update?(sendState(amountText: "", hasAmount: false, feeKind: "", canSend: false))
+        stubs.update?(sendState(amount: 0, amountText: ""))
         let recipient = try XCTUnwrap(element(runtime, "linked_recipient"))
         XCTAssertEqual(try intro(recipient).style.value, 0)
         XCTAssertEqual(recipient.style.height, 60)
 
-        stubs.update?(sendState(recipientRevision: 1, presentationRevision: 1, amountText: "", hasAmount: false, feeKind: "", canSend: false))
+        stubs.update?(sendState(recipientRevision: 1, presentationRevision: 1, amount: 0, amountText: ""))
         XCTAssertTrue(element(runtime, "linked_recipient") === recipient)
         XCTAssertEqual(try intro(recipient).style.value, 1)
         XCTAssertEqual(recipient.style.height, 60)
@@ -299,14 +414,18 @@ final class WalletSendFlowTests: XCTestCase {
 
     func testInsufficientFundsCommentAndEmptyBalanceStates() throws {
         let stubs = Stubs()
-        let runtime = try makeSendRuntime(stubs, initial: sendState(isInsufficient: true, showsBalance: true, showsInlineDeposit: true, comment: "Dinner", canSend: false))
+        let runtime = try makeSendRuntime(stubs, initial: sendState(balance: 1_000_000_000, comment: "Dinner"))
         XCTAssertNotNil(element(runtime, "insufficient"))
         XCTAssertNotNil(element(runtime, "comment_bubble"))
         try tap(runtime, "insufficientDeposit")
         try tap(runtime, "comment_bubble")
         XCTAssertEqual(stubs.calls, ["deposit insufficientDeposit", "editComment"])
 
-        stubs.update?(sendState(isInsufficient: false, showsBalance: false, showsInlineDeposit: false, comment: "", feeKind: "", canSend: false))
+        stubs.update?(sendState(balance: 1_000_000_000, isLoading: true, comment: "Dinner"))
+        XCTAssertNil(element(runtime, "insufficient"))
+        XCTAssertNotNil(element(runtime, "balance"))
+
+        stubs.update?(sendState(amount: 0, amountText: "", balance: 0))
         _ = runtime.flush()
         XCTAssertNil(element(runtime, "balance"))
         XCTAssertNotNil(element(runtime, "deposit"))
@@ -316,7 +435,7 @@ final class WalletSendFlowTests: XCTestCase {
 
     func testHeaderMenuAndDismissPaths() throws {
         let stubs = Stubs()
-        let runtime = try makeSendRuntime(stubs, initial: sendState(isPeerMode: true, amountText: "", hasAmount: false, comment: "", canDeposit: true, canSend: false))
+        let runtime = try makeSendRuntime(stubs, initial: sendState(amount: 0, amountText: ""))
         XCTAssertTrue(runtime.handle("rightButton"))
         XCTAssertEqual(stubs.calls.last, "menu moreAction")
         XCTAssertEqual(stubs.menuItems.count, 2)
@@ -336,7 +455,7 @@ final class WalletSendFlowTests: XCTestCase {
         XCTAssertTrue(runtime.handle("discardConfirmed"))
         XCTAssertEqual(stubs.calls.last, "close")
 
-        stubs.update?(sendState(canSend: false, isSending: true, buttonTitle: "Sending…"))
+        stubs.update?(sendState(isSending: true))
         _ = runtime.flush()
         XCTAssertTrue(runtime.handle("close"))
         XCTAssertEqual(Array(stubs.calls.suffix(2)), ["cancelSend", "close"])
@@ -375,22 +494,22 @@ final class WalletSendFlowTests: XCTestCase {
 
     func testMenuVariantsFollowWalletAndPeerMode() throws {
         let depositOnly = Stubs()
-        let runtime1 = try makeSendRuntime(depositOnly, initial: sendState(isPeerMode: false, canDeposit: true))
+        let runtime1 = try makeSendRuntime(depositOnly, initial: sendState(isPeerMode: false, hasWallet: true))
         XCTAssertTrue(runtime1.handle("rightButton"))
         XCTAssertEqual(menuTitles(depositOnly), ["Wallet.SendController.DepositFunds"])
 
         let commentOnly = Stubs()
-        let runtime2 = try makeSendRuntime(commentOnly, initial: sendState(isPeerMode: true, comment: "Dinner", canDeposit: false))
+        let runtime2 = try makeSendRuntime(commentOnly, initial: sendState(isPeerMode: true, comment: "Dinner", hasWallet: false))
         XCTAssertTrue(runtime2.handle("rightButton"))
         XCTAssertEqual(menuTitles(commentOnly), ["Wallet.SendController.EditComment"])
 
         let both = Stubs()
-        let runtime3 = try makeSendRuntime(both, initial: sendState(isPeerMode: true, comment: "", canDeposit: true))
+        let runtime3 = try makeSendRuntime(both, initial: sendState(isPeerMode: true, comment: "", hasWallet: true))
         XCTAssertTrue(runtime3.handle("rightButton"))
         XCTAssertEqual(menuTitles(both), ["Wallet.SendController.DepositFunds", "Wallet.SendController.AddComment"])
 
         let none = Stubs()
-        let runtime4 = try makeSendRuntime(none, initial: sendState(isPeerMode: false, canDeposit: false))
+        let runtime4 = try makeSendRuntime(none, initial: sendState(isPeerMode: false, hasWallet: false))
         XCTAssertTrue(runtime4.handle("rightButton"))
         XCTAssertTrue(none.calls.isEmpty)
     }
@@ -405,11 +524,11 @@ final class WalletSendFlowTests: XCTestCase {
         XCTAssertEqual(title.style.height, 40)
         XCTAssertEqual(title.style.value, 0)
 
-        stubs.update?(sendState(buttonRevision: 3, canSend: false, buttonTitle: "Send Grams", buttonSubtitle: "~ 5 USD"))
+        stubs.update?(sendState(buttonRevision: 3, balance: 0, fiatAmount: "25"))
         _ = runtime.flush()
         let updated = try XCTUnwrap(element(runtime, "sendButton"))
         XCTAssertTrue(updated.style.disabled)
-        XCTAssertEqual(updated.style.accessibilityLabel, "Send Grams, ~ 5 USD")
+        XCTAssertEqual(updated.style.accessibilityLabel, "Send 5 Grams, ~25 USD")
         let retitled = try XCTUnwrap(descendants(runtime, of: updated, where: { $0.kind == .media }).first)
         XCTAssertEqual(retitled.style.value, 3)
     }
@@ -436,15 +555,20 @@ final class WalletSendFlowTests: XCTestCase {
 
     func testResolvingRowAmountSectionAndButtonState() throws {
         let stubs = Stubs()
-        let runtime = try makeSendRuntime(stubs, initial: sendState(resolvingUnknown: true, hasAmountSection: false, amountText: "", hasAmount: false, canSend: false, buttonTitle: "Send Grams"))
+        let runtime = try makeSendRuntime(stubs, initial: sendState(hasSelectedPeer: false, hasRecipient: false, isResolving: true, recipientHeight: nil, amount: 0, amountText: ""))
         XCTAssertNotNil(element(runtime, "recipient"))
         XCTAssertNil(element(runtime, "linked_recipient"))
-        XCTAssertNil(element(runtime, "rate"))
-        XCTAssertNil(element(runtime, "fees"))
+        XCTAssertNotNil(element(runtime, "rate"))
+        XCTAssertNotNil(element(runtime, "fees"))
         XCTAssertEqual(runtime.value(of: "button"), .record(["title": .string("Send Grams"), "enabled": .bool(false)]))
         XCTAssertEqual(try XCTUnwrap(element(runtime, "sendButton")).style.disabled, true)
 
-        stubs.update?(sendState(isPeerMode: false, buttonTitle: "Continue"))
+        stubs.update?(sendState(isPeerMode: false, hasRecipient: false, recipientHeight: nil))
+        XCTAssertNil(element(runtime, "rate"))
+        XCTAssertNil(element(runtime, "fees"))
+        XCTAssertTrue(try XCTUnwrap(element(runtime, "sendButton")).style.disabled)
+
+        stubs.update?(sendState(isPeerMode: false))
         _ = runtime.flush()
         XCTAssertNil(element(runtime, "recipient"))
         XCTAssertNotNil(element(runtime, "linked_recipient"))
@@ -453,26 +577,26 @@ final class WalletSendFlowTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(element(runtime, "sendButton")).style.disabled, false)
         XCTAssertEqual(try XCTUnwrap(element(runtime, "sendButton")).style.accessibilityLabel, "Continue")
 
-        stubs.update?(sendState(canSend: false, isSending: true, buttonTitle: "Sending"))
+        stubs.update?(sendState(isSending: true))
         _ = runtime.flush()
-        XCTAssertEqual(runtime.value(of: "button"), .record(["title": .string("Sending"), "enabled": .bool(false)]))
+        XCTAssertEqual(runtime.value(of: "button"), .record(["title": .string("Sending…"), "enabled": .bool(false)]))
         XCTAssertEqual(try XCTUnwrap(element(runtime, "sendButton")).style.disabled, true)
-        XCTAssertEqual(try XCTUnwrap(element(runtime, "sendButton")).style.accessibilityLabel, "Sending")
+        XCTAssertEqual(try XCTUnwrap(element(runtime, "sendButton")).style.accessibilityLabel, "Sending…")
     }
 
     func testCommentOnlyInputAsksToDiscard() throws {
         let stubs = Stubs()
-        let runtime = try makeSendRuntime(stubs, initial: sendState(amountText: "", hasAmount: false, comment: "Dinner", canSend: false))
+        let runtime = try makeSendRuntime(stubs, initial: sendState(amount: 0, amountText: "", comment: "Dinner"))
         XCTAssertTrue(runtime.handle("close"))
         XCTAssertEqual(stubs.calls.last, "confirmDiscard discardConfirmed discardCancelled")
 
         let addressMode = Stubs()
-        let runtime2 = try makeSendRuntime(addressMode, initial: sendState(isPeerMode: false, amountText: "", hasAmount: false, comment: "", hasComment: true, canSend: false))
+        let runtime2 = try makeSendRuntime(addressMode, initial: sendState(isPeerMode: false, amount: 0, amountText: "", comment: "Transfer link"))
         XCTAssertTrue(runtime2.handle("close"))
         XCTAssertEqual(addressMode.calls.last, "confirmDiscard discardConfirmed discardCancelled")
 
         let empty = Stubs()
-        let runtime3 = try makeSendRuntime(empty, initial: sendState(isPeerMode: false, amountText: "", hasAmount: false, comment: "", hasComment: false, canSend: false))
+        let runtime3 = try makeSendRuntime(empty, initial: sendState(isPeerMode: false, amount: 0, amountText: ""))
         XCTAssertTrue(runtime3.handle("close"))
         XCTAssertFalse(empty.calls.contains { $0.hasPrefix("confirmDiscard") })
     }

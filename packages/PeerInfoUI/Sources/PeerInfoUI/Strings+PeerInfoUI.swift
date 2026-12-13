@@ -15,12 +15,17 @@ enum L {
         static var pickerControllerLoadMoreModels: String { Localization.translate(key: "Agent.PickerController.LoadMoreModels", hash: 0x6351588313a622df) }
         static var pickerControllerLoadingModels: String { Localization.translate(key: "Agent.PickerController.LoadingModels", hash: 0x6b576534e99b462e) }
         static var pickerControllerMedium: String { Localization.translate(key: "Agent.PickerController.Medium", hash: 0xb2e180a14df3edf3) }
+        static var pickerControllerModelUnavailable: String { Localization.translate(key: "Agent.PickerController.ModelUnavailable", hash: 0x966cc1124f311b7c) }
         static var pickerControllerModels: String { Localization.translate(key: "Agent.PickerController.Models", hash: 0xc212dccedb583f03) }
         static var pickerControllerNoModels: String { Localization.translate(key: "Agent.PickerController.NoModels", hash: 0x4e9cf6ed496ae150) }
         static var pickerControllerNoSearchResults: String { Localization.translate(key: "Agent.PickerController.NoSearchResults", hash: 0x878014c60a46ae11) }
+        static var pickerControllerProviderNoResponse: String { Localization.translate(key: "Agent.PickerController.ProviderNoResponse", hash: 0xc2a9216483085082) }
+        static var pickerControllerProviderUnavailable: String { Localization.translate(key: "Agent.PickerController.ProviderUnavailable", hash: 0xacef231b7a9e90cf) }
         static var pickerControllerReasoning: String { Localization.translate(key: "Agent.PickerController.Reasoning", hash: 0xb87c27d63fd4f820) }
         static var pickerControllerReasoningEffort: String { Localization.translate(key: "Agent.PickerController.ReasoningEffort", hash: 0x39eb590c94f311d3) }
+        static var pickerControllerReasoningUnavailable: String { Localization.translate(key: "Agent.PickerController.ReasoningUnavailable", hash: 0x507ba1e50e800d56) }
         static var pickerControllerReasoningUnsupported: String { Localization.translate(key: "Agent.PickerController.ReasoningUnsupported", hash: 0x3f3c8d00907f2ba1) }
+        static var pickerControllerReconnectProvider: String { Localization.translate(key: "Agent.PickerController.ReconnectProvider", hash: 0x58a38584081c6966) }
         static var pickerControllerSearchModels: String { Localization.translate(key: "Agent.PickerController.SearchModels", hash: 0xd8a0e76d64512c3f) }
         static var pickerControllerTryAgain: String { Localization.translate(key: "Agent.PickerController.TryAgain", hash: 0x833bf5b4cf326b62) }
         static var pickerControllerUltra: String { Localization.translate(key: "Agent.PickerController.Ultra", hash: 0x85ff30c917d75c7a) }
@@ -101,7 +106,6 @@ enum L {
         static var verifyChannelTitle: String { Localization.translate(key: "BotVerification.Verify.Channel.Title", hash: 0x14190d644f3215ea) }
         static var verifyGroupText: String { Localization.translate(key: "BotVerification.Verify.Group.Text", hash: 0xc6646baa3a9b1f5e) }
         static var verifyGroupTitle: String { Localization.translate(key: "BotVerification.Verify.Group.Title", hash: 0x06770a137d1d5618) }
-        static var verifyPlaceholder: String { Localization.translate(key: "BotVerification.Verify.Placeholder", hash: 0xe0eb00e6c3330535) }
         static var verifyUserText: String { Localization.translate(key: "BotVerification.Verify.User.Text", hash: 0x1700ba014ac40859) }
         static var verifyUserTitle: String { Localization.translate(key: "BotVerification.Verify.User.Title", hash: 0x51036e26229f9a39) }
         static var verifyVerify: String { Localization.translate(key: "BotVerification.Verify.Verify", hash: 0xe9a964bfd927b76b) }
@@ -114,9 +118,6 @@ enum L {
         static var addBotErrorHaveRights: String { Localization.translate(key: "Channel.AddBotErrorHaveRights", hash: 0xd78d1f5d72e9d34c) }
         static var descriptionHolderDescrpiton: String { Localization.translate(key: "Channel.DescriptionHolderDescrpiton", hash: 0x9e8d4950e8363ba8) }
         static var errorDontHavePermissions: String { Localization.translate(key: "Channel.Error.DontHavePermissions", hash: 0x7480eaa7660288f8) }
-        static var memberEditTag: String { Localization.translate(key: "Channel.Member.EditTag", hash: 0xca7ba0331d563ee4) }
-        static var memberPromote: String { Localization.translate(key: "Channel.Member.Promote", hash: 0x394e37681b077b66) }
-        static var memberRestrict: String { Localization.translate(key: "Channel.Member.Restrict", hash: 0x3a1dfd04d0493312) }
         static func similarPremium(_ p1: Int) -> String { Localization.translate(key: "Channel.Similar.Premium", hash: 0x9b348ed5341329f2, [p1]) }
     }
 
@@ -141,6 +142,7 @@ enum L {
 
     enum chatList {
         static func archiveStoryCount(_ p1: Int) -> String { Localization.translate(key: "ChatList.ArchiveStory.Count_other", pluralHashes: .init(zeroHolder: 0xe46d64d65e554156, zero: 0x408a009cdc397ed4, one: 0xf775a54575a3e18f, two: 0x9a5f9216690b150c, few: 0x88a8b87f4e47d442, many: 0x021dbfbb9347b460, other: 0xeaaa08f0c3324ab8), [p1]) }
+        static var authorHidden: String { Localization.translate(key: "ChatList.AuthorHidden", hash: 0x5ec9c8052bb4b61d) }
     }
 
     enum chatService {
@@ -232,6 +234,7 @@ enum L {
     }
 
     enum peer {
+        static var deletedUser: String { Localization.translate(key: "Peer.DeletedUser", hash: 0x156478dca6a4dab2) }
         static var mediaShareMediaSavedMessages: String { Localization.translate(key: "Peer.Media.ShareMedia.SavedMessages", hash: 0x46f7990f72e47335) }
         static func ratingNegativeOther(_ p1: String) -> String { Localization.translate(key: "Peer.Rating.Negative.Other", hash: 0x3d8482f6eab64111, [p1]) }
         static func ratingNegativeSelf(_ p1: String) -> String { Localization.translate(key: "Peer.Rating.Negative.Self", hash: 0x6eb32aff36e47cc6, [p1]) }
@@ -251,7 +254,6 @@ enum L {
         static var ratingPreviewUsersHeader: String { Localization.translate(key: "Peer.RatingPreview.Users.Header", hash: 0x198ebace9beba3da) }
         static func ratingPreviewUsersText(_ p1: String) -> String { Localization.translate(key: "Peer.RatingPreview.Users.Text", hash: 0x4f7a7e3cb61eeffa, [p1]) }
         static var savedMessages: String { Localization.translate(key: "Peer.SavedMessages", hash: 0xeb9eb149f3bc1707) }
-        static var statusRecently: String { Localization.translate(key: "Peer.Status.recently", hash: 0x99e4acbdcaf99bdc) }
         static var statusShow: String { Localization.translate(key: "Peer.Status.show", hash: 0xcae219299e2eff84) }
         static func statusSubscribers(_ p1: Int) -> String { Localization.translate(key: "Peer.Status.Subscribers_other", pluralHashes: .init(zeroHolder: 0x51ffd89af6903239, zero: 0x34b0744ba286f3b8, one: 0xdcd3e4d5bfc80ef9, two: 0x8cd04b2ea8e06ca4, few: 0xf1b07391d470a8a6, many: 0xea3a47c88d6708be, other: 0xc6b95ad054d0551f), [p1]) }
         static func statusUsers(_ p1: Int) -> String { Localization.translate(key: "Peer.Status.Users_other", pluralHashes: .init(zeroHolder: 0x811a2920e1583954, zero: 0x7bb12544f5d8f83d, one: 0x6bd95f2a21246cea, two: 0x6a5d67ab61afc628, few: 0x0e01d80cbe4d6f85, many: 0x32f6f0e83d290d93, other: 0xe6d688726f9828fd), [p1]) }
@@ -317,8 +319,6 @@ enum L {
         static var botPrivacy: String { Localization.translate(key: "PeerInfo.Bot.Privacy", hash: 0xe0a318714e70cc3c) }
         static var botSettings: String { Localization.translate(key: "PeerInfo.Bot.Settings", hash: 0x6175eb30d325ce19) }
         static var botShare: String { Localization.translate(key: "PeerInfo.Bot.Share", hash: 0xba7c3751ddeecd20) }
-        static var botStatusHasAccess: String { Localization.translate(key: "PeerInfo.BotStatus.HasAccess", hash: 0x3f89c4533f6d5939) }
-        static var botStatusHasNoAccess: String { Localization.translate(key: "PeerInfo.BotStatus.HasNoAccess", hash: 0xf1b6e2d268046a41) }
         static var businessHours: String { Localization.translate(key: "PeerInfo.Business.Hours", hash: 0x2fb1720185b11be5) }
         static var businessHoursClosed: String { Localization.translate(key: "PeerInfo.Business.Hours.Closed", hash: 0xacf9ab7e0298d90b) }
         static var businessHoursCurrentClosed: String { Localization.translate(key: "PeerInfo.Business.Hours.Current.Closed", hash: 0x3ea89f77c5fa98b7) }
@@ -365,7 +365,6 @@ enum L {
         static var forum: String { Localization.translate(key: "PeerInfo.Forum", hash: 0x33ed14c703ced18e) }
         static var forumInfo: String { Localization.translate(key: "PeerInfo.Forum.Info", hash: 0xbf5f4f26d848d1c1) }
         static var groupAutoDeleteMessages: String { Localization.translate(key: "PeerInfo.Group.AutoDeleteMessages", hash: 0x9f13483127ab624e) }
-        static var groupMenuDelete: String { Localization.translate(key: "PeerInfo.Group.Menu.Delete", hash: 0x745583a16029e04c) }
         static var groupTimerNever: String { Localization.translate(key: "PeerInfo.Group.Timer.Never", hash: 0xb14a451276158d82) }
         static var groupTitlePleceholder: String { Localization.translate(key: "PeerInfo.GroupTitle.Pleceholder", hash: 0x5e005bdd21fb0267) }
         static var groupType: String { Localization.translate(key: "PeerInfo.GroupType", hash: 0x9d82b2098bcfc0dd) }

@@ -1,4 +1,4 @@
-import RegramCore
+import RezaCore
 import Cocoa
 import SwiftSignalKit
 import TelegramCore
@@ -8,7 +8,7 @@ import TGUIKit
 import CoreGraphics
 import TelegramVoip
 import TelegramCallsCore
-import AlertsUI
+import BasicAlerts
 import SystemPermissions
 import TelegramUtils
 import Localization

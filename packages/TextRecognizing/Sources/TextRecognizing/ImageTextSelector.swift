@@ -1,4 +1,5 @@
 import Foundation
+import LoomNativeShimmer
 import Cocoa
 import LoomUI
 import LoomNative
@@ -144,7 +145,9 @@ public extension TextRecognizing {
                     var rects = regions.map { $0.1 }
                     let rotations = regions.map { $0.2 }
 
-                    while texts.count > regions.count { texts.removeLast().removeFromSuperlayer() }
+                    while texts.count > regions.count {
+                        performSublayerRemoval(texts.removeLast(), animated: true)
+                    }
                     while texts.count < rects.count {
                         let current = DrawingTextLayer()
                         texts.append(current)

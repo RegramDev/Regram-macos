@@ -8,12 +8,10 @@ import Postbox
 import TelegramCore
 import TelegramUtils
 import Localization
-import LocalAnimations
 import ChatModeTypes
 import InputDataUI
 import LoomCore
 import LoomUI
-import AvatarUI
 
 #if DEBUG || LOOM_BENCH
 func floatDebug(_ text: String) {
@@ -107,17 +105,33 @@ private enum HoverTarget {
     }
 }
 
+public struct AIFloatingPeerDropMatch {
+    public enum Item {
+        case peer(Peer)
+        case message(Message, chat: Peer)
+    }
+
+    public let item: Item
+    public let rect: NSRect
+    public let cornerRadius: CGFloat
+
+    public init(item: Item, rect: NSRect, cornerRadius: CGFloat) {
+        self.item = item
+        self.rect = rect
+        self.cornerRadius = cornerRadius
+    }
+}
+
 public final class AIFloatingAssistant {
     public static var makeChat: ((any AccountContextProtocol, AIAssistantChatContents) -> ViewController?)?
     public static var currentChat: ((any AccountContextProtocol) -> (peer: Peer, title: String, place: String)?)?
     public static var messageTarget: ((any AccountContextProtocol, NSPoint) -> AIFloatingMessageTarget?)?
+    public static var peerDropTarget: ((NSWindow, NSPoint) -> AIFloatingPeerDropMatch?)?
     public static var navigationChanges: ((any AccountContextProtocol) -> Signal<Void, NoError>)?
     public static var selectedMessages: ((any AccountContextProtocol) -> (peer: Peer, ids: [MessageId], clear: () -> Void)?)?
     public static var windowTargets: [(any AccountContextProtocol, NSWindow, NSPoint) -> AIFloatingWindowTarget?] = []
     public static var contextTargetAdapter: ((any AccountContextProtocol, AssistantDropTarget) -> AIFloatingWindowTarget?)?
     public static var makeBusyIndicator: ((NSRect, CGImage?, NSColor) -> AIFloatingBusyIndicator?)?
-    private static let focusDelay: CFTimeInterval = 0.15
-    private static let armDelay: CFTimeInterval = 0.5
     private static let hoverSlack: CGFloat = 16
 
     private static let shownKey = "ai_floating_assistant_shown"
@@ -244,7 +258,7 @@ public final class AIFloatingAssistant {
     private var hoverTimer: Foundation.Timer? {
         didSet { viewportStateChanged() }
     }
-    private var hover: (target: HoverTarget, since: CFTimeInterval)? {
+    private var hover: (target: HoverTarget, dwell: AIFloatingHoverDwell)? {
         didSet { viewportStateChanged() }
     }
     private var highlight: AIFloatingMessageHighlight?
@@ -431,13 +445,17 @@ public final class AIFloatingAssistant {
         bubble.onAttach = { [weak self] in
             self?.scheduleRefresh()
         }
-        let selectionTimer = Foundation.Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
-            self?.refreshSelection()
+        activationObservers += [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSApplication.didHideNotification, NSApplication.didUnhideNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.updateSelectionTimer()
+            }
         }
-        RunLoop.main.add(selectionTimer, forMode: .common)
-        self.selectionTimer = selectionTimer
+        activationObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { [weak self] notification in
+            self?.occlusionChanged(notification.object as? NSWindow)
+        })
         refreshState()
         refreshSelection()
+        updateSelectionTimer()
     }
 
     private func scheduleRefresh() {
@@ -669,6 +687,7 @@ public final class AIFloatingAssistant {
             apply()
             overlay.orderFrontRegardless()
             startPassThrough()
+            updateSelectionTimer()
         } else {
             close(animated: false, reason: "assistant hidden")
             duckBubbleKey = nil
@@ -677,9 +696,48 @@ public final class AIFloatingAssistant {
             bubble.removeFromSuperview()
             passThroughTimer?.invalidate()
             passThroughTimer = nil
+            updateSelectionTimer()
             overlay?.orderOut(nil)
             AIDuckDictationReporter.shared.update(self, nil)
         }
+    }
+
+    private func occlusionChanged(_ changed: NSWindow?) {
+        guard let changed else {
+            return
+        }
+        if changed === overlay {
+            updatePassThroughTimer()
+        } else if changed === window {
+            updateSelectionTimer()
+        }
+    }
+
+    private func updatePassThroughTimer() {
+        guard bubble.superview != nil, duckVisible else {
+            passThroughTimer?.invalidate()
+            passThroughTimer = nil
+            return
+        }
+        startPassThrough()
+    }
+
+    private func updateSelectionTimer() {
+        let windowVisible = window.map { $0.occlusionState.contains(.visible) } ?? true
+        guard bubble.superview != nil, NSApp.isActive, !NSApp.isHidden, windowVisible else {
+            selectionTimer?.invalidate()
+            selectionTimer = nil
+            return
+        }
+        guard selectionTimer == nil else {
+            return
+        }
+        let timer = Foundation.Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            self?.refreshSelection()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        selectionTimer = timer
+        refreshSelection()
     }
 
     private func startPassThrough() {
@@ -1214,6 +1272,17 @@ public final class AIFloatingAssistant {
         event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
     }
 
+    static func placed(_ event: NSEvent, in window: NSWindow) -> NSEvent {
+        guard [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type), let quartz = event.cgEvent?.location, let primary = NSScreen.screens.first else {
+            return event
+        }
+        let screen = AIFloatingClickPolicy.screenPoint(quartz: quartz, primaryHeight: primary.frame.maxY)
+        guard let location = AIFloatingClickPolicy.movedLocation(stored: event.locationInWindow, screen: screen, frame: window.frame) else {
+            return event
+        }
+        return NSEvent.mouseEvent(with: event.type, location: location, modifierFlags: event.modifierFlags, timestamp: event.timestamp, windowNumber: window.windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: event.pressure) ?? event
+    }
+
     private func armForClick(hovering: Bool) {
         guard let overlay, panel == nil, closingPanel == nil else {
             return
@@ -1255,7 +1324,7 @@ public final class AIFloatingAssistant {
     private func showBubbleMenu(_ event: NSEvent) {
         let menu = ContextMenu()
         if AIFloatingBubbleView.usesDuck {
-            let skins = ContextMenuItem(L.aiFloating.assistantSkin, itemImage: MenuAnimation.menu_change_colors.value)
+            let skins = ContextMenuItem(L.aiFloating.assistantSkin, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_change_colors"))
             let submenu = ContextMenu()
             for skin in AIDuckSkin.allCases {
                 submenu.addItem(ContextMenuItem(skin.title, handler: { [weak self] in
@@ -1268,7 +1337,7 @@ public final class AIFloatingAssistant {
         }
         menu.addItem(ContextMenuItem(L.aiFloating.assistantHideFloatingAssistant, handler: {
             AIFloatingAssistant.isShown = false
-        }, itemImage: MenuAnimation.menu_eye_slash.value))
+        }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_eye_slash")))
         AppMenu.show(menu: menu, event: event, for: bubble)
     }
 
@@ -1397,7 +1466,7 @@ public final class AIFloatingAssistant {
     }
 
     private func dropTarget(in window: NSWindow, at point: NSPoint) -> HoverTarget? {
-        guard let target = PeerDropTarget.resolve(in: window, atWindowPoint: point), let content = window.contentView else {
+        guard let target = AIFloatingAssistant.peerDropTarget?(window, point), let content = window.contentView else {
             return nil
         }
         switch target.item {
@@ -1447,7 +1516,7 @@ public final class AIFloatingAssistant {
         let number = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: overlay.windowNumber)
         let ours = number == window.windowNumber ? window : NSApp.window(withWindowNumber: number)
         if ours == nil {
-            advanceHover(externalTarget(number: number))
+            advanceHover(externalTarget(number: number), at: screenPoint)
             return
         }
         guard let hovered = ours, hovered.isVisible, !hovered.isMiniaturized else {
@@ -1466,32 +1535,29 @@ public final class AIFloatingAssistant {
         if allowsSlack, target?.isRow != true, let current = hover?.target, keepsCurrentHover(current, over: target, in: hovered, at: windowPoint) {
             target = current
         }
-        advanceHover(target)
+        advanceHover(target, at: screenPoint)
     }
 
-    private func advanceHover(_ target: HoverTarget?) {
+    private func advanceHover(_ target: HoverTarget?, at point: NSPoint) {
         let now = CACurrentMediaTime()
         guard let target else {
             endHover()
             return
         }
-        if hover?.target.key != target.key || hover?.target.window !== target.window {
+        guard let hover, hover.target.key == target.key, hover.target.window === target.window,
+              let phase = hover.dwell.phase(at: point, now: now, allowsMovement: target.isRow) else {
             endHover()
-            hover = (target, now)
+            self.hover = (target, AIFloatingHoverDwell(origin: point, since: now))
             return
         }
-        guard let since = hover?.since else {
-            return
-        }
-        hover = (target, since)
-        let elapsed = now - since
-        if elapsed >= AIFloatingAssistant.focusDelay, highlight == nil, let highlight = makeHighlight(target) {
+        self.hover = (target, hover.dwell)
+        if phase != .waiting, highlight == nil, let highlight = makeHighlight(target) {
             highlight.show()
             self.highlight = highlight
             bubble.setEagerness(1)
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        if elapsed >= AIFloatingAssistant.armDelay, bubble.eagerness < 2 {
+        if phase == .armed, bubble.eagerness < 2 {
             highlight?.arm()
             bubble.setEagerness(2)
             physics.jolt(CGVector(dx: 0, dy: 7))
@@ -2844,6 +2910,7 @@ public final class AIFloatingAssistant {
             guard event.window === overlay else {
                 return event
             }
+            let event = AIFloatingAssistant.placed(event, in: overlay)
             if event.type == .leftMouseDragged || event.type == .leftMouseUp {
                 if self.resizePress != nil {
                     return self.handleResize(event, panel: panel)
@@ -2934,12 +3001,20 @@ public final class AIFloatingAssistant {
         return NSApp.windows.filter { $0 !== overlay && $0 !== window && $0.isVisible && $0.level.rawValue > overlay.level.rawValue }
     }
 
-    private static func isMenuWindow(_ window: NSWindow) -> Bool {
-        return window.contentView?.subviews.first is LoomMenuSurface
+    private static func menuRects(in window: NSWindow) -> [NSRect] {
+        guard let content = window.contentView else {
+            return []
+        }
+        return content.subviews.compactMap { view in
+            guard view.subviews.first is LoomMenuSurface else {
+                return nil
+            }
+            return window.convertToScreen(view.convert(view.bounds, to: nil))
+        }
     }
 
     private func popupRects() -> [NSRect] {
-        return windowsAbove().filter(AIFloatingAssistant.isMenuWindow).map(\.frame)
+        return windowsAbove().flatMap(AIFloatingAssistant.menuRects(in:))
     }
 
     private func decide(_ source: AIFloatingClickPolicy.Source, at point: NSPoint, hitsPanel: Bool, modal: Bool) -> AIFloatingClickPolicy.Decision {

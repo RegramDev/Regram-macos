@@ -3,7 +3,7 @@ import Postbox
 import TelegramCore
 import TelegramUtils
 import MessageUtils
-import RegramCore
+import RezaCore
 import TGUIKit
 
 func regramHandleMessageDoubleClick(_ item: any ChatHistoryMessageRow, showContextMenu: () -> Void) -> Bool {

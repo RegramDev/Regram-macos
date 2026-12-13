@@ -1,10 +1,36 @@
 import AppAnalytics
+import CoreGraphics
+import Foundation
+import FeatureNavigation
 import InputDataUI
 import LoomCore
+import LoomUI
 import Postbox
 import TGUIKit
 import TelegramContext
 import TelegramCore
+
+public struct StatisticsBoostHooks {
+    public var showGiveaway: (any AccountContextProtocol, PeerId, PrepaidGiveaway?, Bool) -> Void = { _, _, _, _ in }
+    public var showBoostChannel: (any AccountContextProtocol, Peer, ChannelBoostStatus, MyBoostStatus?, Bool) -> Void = { _, _, _, _, _ in }
+    public var counterBadgeWidth: (String) -> CGFloat = { _ in 0 }
+    public var lightningIcon: () -> CGImage? = { nil }
+    public var giveawayTypeImage: (Int) -> CGImage? = { _ in nil }
+    public var pullMessageText: (Message) -> String = { _ in "" }
+    public var makeStoryRingLayer: (Bool) -> (any LoomHostedLayer)? = { _ in nil }
+
+    public init() {}
+
+    private static var installed: StatisticsBoostHooks?
+
+    public static var shared: StatisticsBoostHooks {
+        return installed ?? StatisticsBoostHooks()
+    }
+
+    public static func install(_ hooks: StatisticsBoostHooks) {
+        installed = hooks
+    }
+}
 
 public extension AppAction where Input == PeerId, Output == ViewController? {
     static var statisticsMakeStarMonetizationController: Self { .init("statistics.makeStarMonetizationController") }
@@ -27,7 +53,22 @@ public extension AppAction where Input == String, Output == Void {
     static var statisticsOpenGiftSlug: Self { .init("statistics.openGiftSlug") }
 }
 
-enum StatisticsAppActions {
+public enum StatisticsAppActions {
+    public static func installStoryStatsAction() {
+        AppActions.register(.featureOpenStoryStats) { context, input in
+            let (item, peer, analyticsContext) = input
+            let controller: ViewController?
+            if let analyticsContext {
+                controller = MessageStatsController(context, subject: .story(item, peer), analyticsContext: analyticsContext)
+            } else {
+                controller = MessageStatsController(context, subject: .story(item, peer))
+            }
+            if let controller {
+                context.bindings.rootNavigation().push(controller)
+            }
+        }
+    }
+
     static func openPeerInfo(_ context: any AccountContextProtocol, _ peerId: PeerId, analyticsContext: AnalyticsContext) {
         let origin = Analytics.shared.captureContext(engine: context.engine, peerId: peerId, inherited: analyticsContext)
         let lifetime = origin.beginPresentation()
@@ -86,7 +127,7 @@ public enum StatisticsLoomScreens {
                 return nil
             }
             return LoomScreenConfiguration(
-                state: ["tabs": sections.tabs],
+                libraries: sections.libraries,
                 configure: { controller in
                     guard let screen = controller as? LoomScreenController else { return }
                     screen.sectionControllers = sections.controllers

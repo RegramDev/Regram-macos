@@ -3,9 +3,9 @@ import Postbox
 import TelegramCore
 import TelegramContext
 import SwiftSignalKit
-import AlertsUI
+import ModalAlerts
 import Localization
-import RegramCore
+import RezaCore
 import TGUIKit
 
 private enum RegramStorySaveError: Error {

@@ -1,43 +1,35 @@
 import AVFoundation
-import AlertsUI
+import BasicAlerts
+import NoticeModals
 import AppAnalytics
 import CallCaptions
 import CallVideoLayer
-import CallsUI
-import ChatModeTypes
 import Cocoa
 import ColorPalette
-import EntertainmentUI
 import Foundation
 import HotKey
 import InAppSettings
 import InlineStickerLayer
 import InputDataUI
-import InputTextView
 import InputView
-import LocalAnimations
 import Localization
 import LoomCore
 import LoomTelegram
 import LoomUI
 import ObjcUtils
 import Postbox
-import PremiumStatusUI
 import PushToTalk
-import SceneEffects
 import ShortPeerRow
 import Strings
 import SwiftSignalKit
-import SystemPermissions
 import TGUIKit
 import TelegramCallsCore
 import TelegramContext
-import DiceCache
 import InlineStickers
-import Reactions
 import TelegramCore
-import TelegramMedia
-import TelegramMediaUtils
+import LottiePlayer
+import MessageMedia
+import SoundEffects
 import TelegramTheme
 import TelegramUtils
 import TgVoipWebrtc
@@ -425,26 +417,6 @@ public enum GroupCallLoomLibrary {
         let mainMembers = state.videoActive(.main)
         let hasMainVideo = !mainMembers.isEmpty
 
-        let statusText: String
-        let statusCount: String
-        if isScheduled {
-            statusText = L.voiceChat.titleScheduledSoon
-            statusCount = "0"
-        } else if let summaryState = state.summaryState {
-            if summaryState.participantCount == 0 {
-                statusText = L.voiceChat.statusStream
-                statusCount = "0"
-            } else {
-                statusText = state.isStream
-                    ? L.voiceChat.statusViewers(summaryState.participantCount)
-                    : L.voiceChat.statusMembers(summaryState.participantCount)
-                statusCount = "\(summaryState.participantCount)"
-            }
-        } else {
-            statusText = L.voiceChat.statusLoading
-            statusCount = "0"
-        }
-
         let pinnedEndpoint = state.pinnedData.focused?.id ?? state.pinnedData.permanent
         let speakingTitleMembers = state.memberDatas.filter { member in
             if state.videoActive(.list).isEmpty { return false }
@@ -483,14 +455,7 @@ public enum GroupCallLoomLibrary {
 
         let noStream = !isScheduled && state.isStream && !hasMainVideo && state.peer != nil
         let noStreamTimedOut = noStream && (now - state.initialTimestamp > 10)
-        let noStreamErrorText: String
-        if noStream, let peer = state.peer {
-            noStreamErrorText = !peer.groupAccess.isCreator
-                ? L.voiceChat.rtmpViewerError(peer.displayTitle)
-                : L.voiceChat.rtmpError
-        } else {
-            noStreamErrorText = ""
-        }
+        let streamPeerName = noStream && state.peer?.groupAccess.isCreator == false ? state.peer?.displayTitle : nil
 
         let cantUnmute = state.state.muteState?.canUnmute == false
         let blobState: String
@@ -557,15 +522,12 @@ public enum GroupCallLoomLibrary {
                 sourceDeviceId: screencastDeviceId
             )
             let isPaused = item.member.isVideoPaused(item.endpoint) && !selfPresentation
-            let name = item.member.peer.id == item.member.accountPeerId
-                ? L.voiceChat.statusYou
-                : item.member.peer.displayTitle
             let mutedByYou = item.member.state?.muteState?.mutedByYou == true
             return .record([
                 "key": .string("\(item.member.peer.id.toInt64())_\(item.endpoint)"),
                 "endpoint": .string(item.endpoint),
                 "peerId": .string("\(item.member.peer.id.toInt64())"),
-                "name": .string(name),
+                "name": item.member.peer.id == item.member.accountPeerId ? .null : .string(item.member.peer.displayTitle),
                 "isMuted": .bool(item.member.state?.muteState != nil),
                 "isSpeaking": .bool(item.member.isSpeaking),
                 "mutedByYou": .bool(mutedByYou),
@@ -698,12 +660,14 @@ public enum GroupCallLoomLibrary {
         let conferenceKeyTitleWidth = state.isConference && state.showConferenceKey
             ? (NSAttributedString(string: conferenceKeyTitle, attributes: [.font: NSFont.normal(.text)]).size().width)
             : 0
+        let conferenceKeyWidth = Double(floor((conferenceKeyTitleWidth + 104) * 1.2))
+        let participantCount = state.summaryState.map { Value.int($0.participantCount) } ?? .null
+        let encryptionKeyEmoji = (state.encryptionKeyEmoji ?? []).map(Value.string)
 
-        return .record([
+        let fields: [String: Value] = [
             "ready": .bool(true),
             "title": .string(state.title),
-            "statusText": .string(statusText),
-            "statusCount": .string(statusCount),
+            "participantCount": participantCount,
             "speakingNames": .string(speakingNames),
             "isRecording": .bool(state.state.recordingStartTimestamp != nil),
             "isStream": .bool(state.isStream),
@@ -716,7 +680,7 @@ public enum GroupCallLoomLibrary {
             "subscribedToScheduled": .bool(state.state.subscribedToScheduled),
             "noStream": .bool(noStream),
             "noStreamTimedOut": .bool(noStreamTimedOut),
-            "noStreamErrorText": .string(noStreamErrorText),
+            "streamPeerName": streamPeerName.map(Value.string) ?? .null,
             "mode": .string(state.mode == .video ? "video" : "voice"),
             "networkState": .string(state.state.networkState == .connected ? "connected" : "connecting"),
             "isMuted": .bool(state.isMuted),
@@ -747,8 +711,8 @@ public enum GroupCallLoomLibrary {
             "controlsHidden": .bool(controlsHidden),
             "controlsTooltip": .string(controlsTooltipString),
             "showConferenceKey": .bool(state.showConferenceKey),
-            "conferenceKeyWidth": .double(Double(floor((conferenceKeyTitleWidth + 104) * 1.2))),
-            "encryptionKeyEmoji": .list((state.encryptionKeyEmoji ?? []).map { .string($0) }),
+            "conferenceKeyWidth": .double(conferenceKeyWidth),
+            "encryptionKeyEmoji": .list(encryptionKeyEmoji),
             "blobState": .string(blobState),
             "blobActive": .bool(blobActive),
             "myAudioLevel": .double(Double(myAudioLevel)),
@@ -760,7 +724,8 @@ public enum GroupCallLoomLibrary {
             "members": .list(memberValues),
             "messages": .list(messageValues),
             "captionText": .string(captionText),
-        ])
+        ]
+        return .record(fields)
     }
 
     static func videoContainerSize(for state: GroupCallUIState, windowSize: NSSize) -> NSSize {
@@ -908,10 +873,10 @@ public enum GroupCallLoomLibrary {
         var badge = ""
         var mark = ""
         var markWidth = 16
-        if PremiumStatusControl.hasControl(member.peer, left: false) {
+        if GroupCallScreenUIHooks.shared.hasPremiumStatusControl(member.peer, false) {
             if member.peer.emojiStatus != nil, !member.peer.isScam, !member.peer.isFake {
                 mark = "peerStatus:\(member.peer.id.toInt64())"
-                markWidth = Int(PremiumStatusControl.controlSize(member.peer, false, left: false)?.width ?? 16)
+                markWidth = Int(GroupCallScreenUIHooks.shared.premiumStatusControlSize(member.peer, false, false)?.width ?? 16)
             } else if member.peer.isVerified {
                 badge = "icon.peerVerified"
             } else if member.peer.isScam {
@@ -1144,8 +1109,8 @@ private final class GroupCallReactionsControl: LoomNativeControl {
     private func load() {
         guard let session, let window = session.window else { return }
         let context = session.data.call.accountContext
-        let builtin = context.reactions.stateValue
-        let topReactions: Signal<[RecentReactionItem], NoError> = context.diceCache.emojies_reactions(100) |> map { view in
+        let builtin = GroupCallScreenUIHooks.shared.availableReactionsState(context)
+        let topReactions: Signal<[RecentReactionItem], NoError> = GroupCallScreenUIHooks.shared.emojiesReactions(context, 100) |> map { view in
             var topItems: [RecentReactionItem] = []
             for orderedView in view.orderedItemListsViews where orderedView.collectionId == Namespaces.OrderedItemList.CloudTopReactions {
                 for item in orderedView.items {
@@ -1167,7 +1132,14 @@ private final class GroupCallReactionsControl: LoomNativeControl {
             var available: [ContextReaction] = reactions.compactMap { value in
                 switch value.content {
                 case let .builtin(emoji):
-                    if let generic = enabled.first(where: { $0.value.emojiString == emoji }) {
+                    if let generic = enabled.first(where: { reaction in
+                        switch reaction.value {
+                        case let .builtin(value):
+                            return value == emoji
+                        default:
+                            return emoji.isEmpty
+                        }
+                    }) {
                         return .builtin(
                             value: generic.value,
                             staticFile: generic.staticIcon._parse(),
@@ -1221,7 +1193,16 @@ private final class GroupCallReactionsControl: LoomNativeControl {
                 available,
                 { value, _, fromRect in
                     reacted = true
-                    session.sendReaction(GroupCallReactionAction(item: value.toUpdate(), fromRect: fromRect))
+                    let update: UpdateMessageReaction
+                    switch value {
+                    case let .custom(fileId):
+                        update = .custom(fileId: fileId, file: nil)
+                    case let .builtin(emoji):
+                        update = .builtin(emoji)
+                    case .stars:
+                        update = .stars
+                    }
+                    session.sendReaction(GroupCallReactionAction(item: update, fromRect: fromRect))
                 },
                 reveal,
                 TelegramThemeHooks.shared.darkAppearance(),
@@ -1268,7 +1249,7 @@ public final class GroupCallLoomSession: NSObject {
     private var messageEmojiAnchor: Control?
     private var pendingReactionFlights: [GroupCallUIState.Messages.NextMessageAction] = []
     private var messagePresentations: [Int: GroupCallMessagePresentation] = [:]
-    private weak var sharing: DesktopCapturerWindow?
+    private weak var sharing: (any GroupCallDesktopCapturerPicker)?
 
     private var invitationFailures = ConferenceInvitationFailureBatch()
     private var latestInvitationLink: String?
@@ -1468,7 +1449,7 @@ public final class GroupCallLoomSession: NSObject {
             d.dispose()
         }
         raisedHandDisplayDisposables.removeAll()
-        sharing?.orderOut(nil)
+        sharing?.orderOutPicker()
         idleTimer?.invalidate()
         idleTimer = nil
         scheduleTimer?.invalidate()
@@ -1553,8 +1534,8 @@ public final class GroupCallLoomSession: NSObject {
             ok: L.groupCall.inviteLinksShareLink,
             cancel: L.modal.cancel,
             successHandler: { [weak self, weak window] _ in
-                guard let self, self.acceptsInvitationErrors, let window, !callActionBlockedByPasscodeLock(window) else { return }
-                if let controller = AppActions.perform(.callsMakeShareLinkModal, self.data.call.accountContext, (link, TelegramThemeHooks.shared.darkAppearance(), Set(peers.map { $0.id }))) ?? nil {
+                guard let self, self.acceptsInvitationErrors, let window, !GroupCallScreenUIHooks.shared.isCallActionBlockedByPasscodeLock(window) else { return }
+                if let controller = AppActions.perform(.groupCallMakeShareLinkModal, self.data.call.accountContext, (link, TelegramThemeHooks.shared.darkAppearance(), Set(peers.map { $0.id }))) ?? nil {
                     showModal(with: controller, for: window)
                 }
             },
@@ -1754,7 +1735,7 @@ public final class GroupCallLoomSession: NSObject {
         let account = call.account
         let context = call.accountContext
 
-        actionsDisposable.add(combineLatest(call.messagesState, context.reactions.stateValue).start(next: { [weak self] state, reactions in
+        actionsDisposable.add(combineLatest(call.messagesState, GroupCallScreenUIHooks.shared.availableReactionsState(context)).start(next: { [weak self] state, reactions in
             self?.updateMessagesState { current in
                 var current = current
                 current.messages = state.messages.suffix(8)
@@ -2092,7 +2073,7 @@ public final class GroupCallLoomSession: NSObject {
                 option: L.requestAcces.errorConirmSettings,
                 successHandler: { result in
                     if result == .thrid {
-                        openSystemSettings(.microphone)
+                        GroupCallScreenUIHooks.shared.openMicrophoneSystemSettings()
                     }
                 },
                 presentation: TelegramThemeHooks.shared.darkAppearance()
@@ -2111,7 +2092,7 @@ public final class GroupCallLoomSession: NSObject {
                 if hasMicroPermission {
                     completion(true)
                 } else {
-                    self?.requestPermissionDisposable.set(requestMicrophonePermission().start(next: { permission in
+                    self?.requestPermissionDisposable.set(GroupCallScreenUIHooks.shared.requestMicrophonePermission().start(next: { permission in
                         completion(false)
                         if !permission {
                             alertPermission()
@@ -2212,7 +2193,7 @@ public final class GroupCallLoomSession: NSObject {
             { [weak self, weak window] _ in
                 guard let self, let window, self.messagesStateValue.with({ $0.input }),
                       let view = self.originView,
-                      let input = LoomRichInputControl.find(in: view, id: "message-input"),
+                      let input = GroupCallScreenUIHooks.shared.findRichInput(view, "message-input"),
                       window.firstResponder === input.responder else { return .rejected }
                 input.applyTransform(reason)
                 return .invoked
@@ -2530,7 +2511,7 @@ public final class GroupCallLoomSession: NSObject {
     }
 
     func hideSharePicker() {
-        sharing?.orderOut(nil)
+        sharing?.orderOutPicker()
     }
 
     func shareSource(_ mode: VideoSourceMacMode, takeFirst: Bool, call: LoomCall?) {
@@ -2554,7 +2535,15 @@ public final class GroupCallLoomSession: NSObject {
         }
 
         let select: (VideoSourceMac) -> Void = { [weak self] source in
-            switch source.mode {
+            let sourceMode: VideoSourceMacMode
+            if source is DesktopCaptureSourceMac {
+                sourceMode = .screencast
+            } else if let device = source as? CameraCaptureDevice {
+                sourceMode = device.device.hasMediaType(.muxed) ? .screencast : .video
+            } else {
+                sourceMode = .video
+            }
+            switch sourceMode {
             case .screencast:
                 self?.data.call.requestScreencast(deviceId: source.deviceIdKey(), source: source)
             case .video:
@@ -2606,23 +2595,23 @@ public final class GroupCallLoomSession: NSObject {
         }
 
         if let sharing, sharing.mode == mode {
-            sharing.orderFront(nil)
+            sharing.orderFrontPicker()
             return
         }
-        sharing?.orderOut(nil)
-        let picker = presentDesktopCapturerWindow(
-            mode: mode,
-            select: { source, wantsToSpeak in
+        sharing?.orderOutPicker()
+        let picker = GroupCallScreenUIHooks.shared.presentDesktopCapturerWindow(
+            mode,
+            { source, wantsToSpeak in
                 toggleMicro(wantsToSpeak) {
                     select(source)
                 }
             },
-            devices: CallsCoreHooks.shared.devicesContext(sharedContext),
-            microIsOff: currentUIState?.isMuted ?? true,
-            context: data.call.accountContext
+            CallsCoreHooks.shared.devicesContext(sharedContext),
+            currentUIState?.isMuted ?? true,
+            data.call.accountContext
         )
         sharing = picker
-        picker?.level = window.level
+        picker?.windowLevel = window.level
         if picker == nil && mode == .video {
             showCallTextNotice(for: window, text: L.voiceChat.tooltipNoCameraFound)
         }
@@ -2637,7 +2626,7 @@ public final class GroupCallLoomSession: NSObject {
     }
 
     func inviteMembers(call: LoomCall?) {
-        guard let window = resolvedWindow(call), !callActionBlockedByPasscodeLock(window) else { return }
+        guard let window = resolvedWindow(call), !GroupCallScreenUIHooks.shared.isCallActionBlockedByPasscodeLock(window) else { return }
         actionsDisposable.add(GroupCallAddmembers(data, window: window).start(next: { [weak self, weak window] peerIds, isVideo in
             guard let self, let window else { return }
             let ids = conferenceInvitationPeerIds(peerIds)
@@ -2656,11 +2645,11 @@ public final class GroupCallLoomSession: NSObject {
     }
 
     func shareInviteLinks(call: LoomCall?) {
-        guard let window = resolvedWindow(call), !callActionBlockedByPasscodeLock(window) else { return }
+        guard let window = resolvedWindow(call), !GroupCallScreenUIHooks.shared.isCallActionBlockedByPasscodeLock(window) else { return }
         let context = data.call.accountContext
         let signal = combineLatest(data.call.state, data.call.callInfo, data.call.inviteLinks) |> take(1) |> deliverOnMainQueue
         _ = signal.startStandalone(next: { [weak window] _, info, inviteLinks in
-            guard let window, let info, let inviteLinks, !callActionBlockedByPasscodeLock(window) else { return }
+            guard let window, let info, let inviteLinks, !GroupCallScreenUIHooks.shared.isCallActionBlockedByPasscodeLock(window) else { return }
             let presentation = TelegramThemeHooks.shared.darkAppearance()
             let call = EngineCreatedGroupCall(slug: "", link: inviteLinks.listenerLink, callInfo: info)
             guard let environment = InputDataUIHooks.shared.loomEnvironment(presentation),
@@ -2700,7 +2689,7 @@ public final class GroupCallLoomSession: NSObject {
     }
 
     private func openPeerInfo(_ peer: Peer) {
-        guard let window = resolvedWindow(nil), !callActionBlockedByPasscodeLock(window) else { return }
+        guard let window = resolvedWindow(nil), !GroupCallScreenUIHooks.shared.isCallActionBlockedByPasscodeLock(window) else { return }
         let accountContext = data.call.accountContext
         guard !accountContext.isExternal || (AppActions.perform(.groupCallIsExternalChatOpen, accountContext) ?? false) else { return }
         let navigation = accountContext.bindings.rootNavigation()
@@ -2743,15 +2732,17 @@ public final class GroupCallLoomSession: NSObject {
         var secondBlock: [ContextMenuItem] = []
         var thirdBlock: [ContextMenuItem] = []
 
-        firstBlock.append(GroupCallAvatarMenuItem(member.peer, context: accountContext))
+        if let avatarItem = GroupCallScreenUIHooks.shared.makeAvatarMenuItem(member.peer, accountContext) {
+            firstBlock.append(avatarItem)
+        }
         firstBlock.append(ContextMenuItem(member.peer.displayTitle, handler: { [weak self] in
             self?.openPeerInfo(member.peer)
-        }, itemImage: MenuAnimation.menu_open_profile.value))
+        }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_open_profile")))
 
         if let about = member.about {
             firstBlock.append(ContextMenuItem(about, handler: { [weak self] in
                 self?.openPeerInfo(member.peer)
-            }, itemImage: MenuAnimation.menu_bio.value, removeTail: false, overrideWidth: 200))
+            }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_bio"), removeTail: false, overrideWidth: 200))
         }
 
         if let participantState = member.state {
@@ -2769,7 +2760,7 @@ public final class GroupCallLoomSession: NSObject {
             if member.peer.id == member.accountPeerId, member.isRaisedHand {
                 secondBlock.append(ContextMenuItem(L.voiceChat.downHand, handler: { [weak self] in
                     self?.toggleRaiseHand()
-                }, itemImage: MenuAnimation.menu_unblock.value))
+                }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_unblock")))
             }
 
             if let endpointId = member.videoEndpoint, !isStream {
@@ -2777,11 +2768,11 @@ public final class GroupCallLoomSession: NSObject {
                 if !isPinned {
                     secondBlock.append(ContextMenuItem(L.voiceChat.pinVideo, handler: { [weak self] in
                         self?.pinVideo(endpointId)
-                    }, itemImage: MenuAnimation.menu_pin.value))
+                    }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_pin")))
                 } else if currentUIState?.dominantSpeaker?.peerId == member.peer.id {
                     secondBlock.append(ContextMenuItem(L.voiceChat.unpinVideo, handler: { [weak self] in
                         self?.unpinVideo()
-                    }, itemImage: MenuAnimation.menu_unpin.value))
+                    }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_unpin")))
                 }
             }
             if let endpointId = member.presentationEndpoint, !isStream {
@@ -2789,11 +2780,11 @@ public final class GroupCallLoomSession: NSObject {
                 if !isPinned {
                     secondBlock.append(ContextMenuItem(L.voiceChat.pinScreencast, handler: { [weak self] in
                         self?.pinVideo(endpointId)
-                    }, itemImage: MenuAnimation.menu_sharescreen.value))
+                    }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_sharescreen")))
                 } else if currentUIState?.dominantSpeaker?.peerId == member.peer.id {
                     secondBlock.append(ContextMenuItem(L.voiceChat.unpinScreencast, handler: { [weak self] in
                         self?.unpinVideo()
-                    }, itemImage: MenuAnimation.menu_sharescreen_slash.value))
+                    }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_sharescreen_slash")))
                 }
             }
 
@@ -2802,16 +2793,16 @@ public final class GroupCallLoomSession: NSObject {
                     if muteState.mutedByYou {
                         secondBlock.append(ContextMenuItem(L.voiceChat.unmuteForMe, handler: { [weak self] in
                             _ = self?.data.call.updateMuteState(peerId: member.peer.id, isMuted: false)
-                        }, itemImage: MenuAnimation.menu_speaker.value))
+                        }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_speaker")))
                     } else {
                         secondBlock.append(ContextMenuItem(L.voiceChat.muteForMe, handler: { [weak self] in
                             _ = self?.data.call.updateMuteState(peerId: member.peer.id, isMuted: true)
-                        }, itemImage: MenuAnimation.menu_speaker_muted.value))
+                        }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_speaker_muted")))
                     }
                 } else {
                     secondBlock.append(ContextMenuItem(L.voiceChat.muteForMe, handler: { [weak self] in
                         _ = self?.data.call.updateMuteState(peerId: member.peer.id, isMuted: true)
-                    }, itemImage: MenuAnimation.menu_mute.value))
+                    }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_mute")))
                 }
             }
 
@@ -2820,28 +2811,28 @@ public final class GroupCallLoomSession: NSObject {
                     if participantState.muteState == nil {
                         secondBlock.append(ContextMenuItem(L.voiceChat.mutePeer, handler: { [weak self] in
                             _ = self?.data.call.updateMuteState(peerId: member.peer.id, isMuted: true)
-                        }, itemImage: MenuAnimation.menu_mute.value))
+                        }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_mute")))
                     }
                 } else if let muteState = participantState.muteState, !muteState.canUnmute {
                     secondBlock.append(ContextMenuItem(L.voiceChat.unmutePeer, handler: { [weak self] in
                         _ = self?.data.call.updateMuteState(peerId: member.peer.id, isMuted: false)
-                    }, itemImage: MenuAnimation.menu_voice.value))
+                    }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_voice")))
                 } else {
                     secondBlock.append(ContextMenuItem(L.voiceChat.mutePeer, handler: { [weak self] in
                         _ = self?.data.call.updateMuteState(peerId: member.peer.id, isMuted: true)
-                    }, itemImage: MenuAnimation.menu_mute.value))
+                    }, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_mute")))
                 }
 
                 if data.call.peerId != nil {
                     if !member.adminIds.contains(member.peer.id), !member.peer.isChannel {
                         thirdBlock.append(ContextMenuItem(L.voiceChat.removePeer, handler: { [weak self] in
                             self?.removePeer(member.peer)
-                        }, itemMode: .destruct, itemImage: MenuAnimation.menu_delete.value))
+                        }, itemMode: .destruct, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_delete")))
                     }
                 } else {
                     thirdBlock.append(ContextMenuItem(L.voiceChat.removePeer, handler: { [weak self] in
                         self?.data.call.removedPeer(member.peer.id)
-                    }, itemMode: .destruct, itemImage: MenuAnimation.menu_delete.value))
+                    }, itemMode: .destruct, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_delete")))
                 }
             }
         } else if let inviteState = member.inviteState?.state {
@@ -2849,14 +2840,14 @@ public final class GroupCallLoomSession: NSObject {
             case .ringing, .requesting:
                 thirdBlock.append(ContextMenuItem(L.voiceChat.conferenceStopCalling, handler: { [weak self] in
                     self?.data.call.removedPeer(member.peer.id)
-                }, itemMode: .destruct, itemImage: MenuAnimation.menu_clear_history.value))
+                }, itemMode: .destruct, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_clear_history")))
                 thirdBlock.append(ContextMenuItem(L.voiceChat.conferenceDiscardInvite, handler: { [weak self] in
                     self?.data.call.kickPeer(id: member.peer.id)
-                }, itemMode: .destruct, itemImage: MenuAnimation.menu_delete.value))
+                }, itemMode: .destruct, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_delete")))
             case .connecting:
                 thirdBlock.append(ContextMenuItem(L.voiceChat.removePeer, handler: { [weak self] in
                     self?.data.call.removedPeer(member.peer.id)
-                }, itemMode: .destruct, itemImage: MenuAnimation.menu_delete.value))
+                }, itemMode: .destruct, itemImage: LoomAppMenuHooks.menuAnimationIcon("menu_delete")))
             }
         }
 
@@ -2947,7 +2938,7 @@ public final class GroupCallLoomSession: NSObject {
     func openMessageEmoji(call: LoomCall) {
         guard let view = call.origin as? LoomView,
               let element = view.element(id: "message-emoji-btn"),
-              let input = LoomRichInputControl.find(in: view, id: "message-input") else { return }
+              let input = GroupCallScreenUIHooks.shared.findRichInput(view, "message-input") else { return }
         let anchor: Control
         if let messageEmojiAnchor {
             anchor = messageEmojiAnchor
@@ -2963,18 +2954,11 @@ public final class GroupCallLoomSession: NSObject {
             picker = messageEmojiPicker
         } else {
             let context = data.call.accountContext
-            let panel = EmojiesPanel()
-            guard let controller = EmojiesController(context, panel: panel, presentation: TelegramThemeHooks.shared.darkAppearance()) else { return }
-            let interactions = EntertainmentInteractions(.emoji, peerId: context.peerId)
-            interactions.sendEmoji = { [weak input] emoji, _ in
-                input?.insert(NSAttributedString(string: emoji))
-            }
-            interactions.sendAnimatedEmoji = { [weak input] sticker, _, _, _, _ in
-                let file = sticker.file._parse()
-                input?.insert(.makeAnimated(file, text: (file.customEmojiText ?? file.stickerText ?? clown).fixed))
-            }
-            guard let chatInteraction = AppActions.perform(.entertainmentMakeChatInteraction, context, context.peerId) else { return }
-            panel.update(with: interactions, chatInteraction: chatInteraction)
+            guard let controller = GroupCallScreenUIHooks.shared.makeMessageEmojiPicker(context, { [weak input] emoji in
+                input?.insertRichText(NSAttributedString(string: emoji))
+            }, { [weak input] file in
+                input?.insertRichText(.makeAnimated(file, text: (file.customEmojiText ?? file.stickerText ?? clown).fixed))
+            }) else { return }
             picker = controller
             messageEmojiPicker = controller
         }
@@ -3004,7 +2988,7 @@ public final class GroupCallLoomSession: NSObject {
     func openMessageLink(messageID: Int, token: String, call: LoomCall) {
         guard let link = messagePresentations[messageID]?.links[token],
               let window = resolvedWindow(call),
-              !callActionBlockedByPasscodeLock(window) else { return }
+              !GroupCallScreenUIHooks.shared.isCallActionBlockedByPasscodeLock(window) else { return }
         LinkHooks.shared.globalLinkExecutor().processURL(link)
     }
 
@@ -3023,7 +3007,7 @@ public final class GroupCallLoomSession: NSObject {
                 current.input = false
                 return current
             }
-            let messageEntities = LoomRichText.messageEntities(text, entities)
+            let messageEntities = LoomInputRichText.messageEntities(text, entities)
             self.data.call.sendMessage(text: text, entities: messageEntities, paidStars: nil)
         })
     }
@@ -3111,14 +3095,12 @@ public final class GroupCallLoomSession: NSObject {
     private func showReactionEffect(_ action: GroupCallUIState.Messages.NextMessageAction, center: NSPoint, in view: LoomView) {
         let context = data.call.accountContext
         if let fileID = action.effectFileId {
-            let effect = CustomReactionEffectView(
-                frame: NSRect(x: center.x - 80, y: center.y - 80, width: 160, height: 160),
-                context: context,
-                fileId: fileID
+            GroupCallScreenUIHooks.shared.playCustomReactionEffect(
+                view,
+                NSRect(x: center.x - 80, y: center.y - 80, width: 160, height: 160),
+                context,
+                fileID
             )
-            effect.isEventLess = true
-            effect.triggerOnFinish = { [weak effect] in effect?.removeFromSuperview() }
-            view.addSubview(effect)
         } else if let file = action.effectFile {
             let effect = InlineStickerItemLayer(account: context.account, file: file, size: NSMakeSize(80, 80), playPolicy: .playCount(1))
             let container = GroupCallPassthroughView(frame: NSRect(x: center.x - 40, y: center.y - 40, width: 80, height: 80))
