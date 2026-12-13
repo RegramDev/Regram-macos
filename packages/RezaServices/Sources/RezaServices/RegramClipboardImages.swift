@@ -118,11 +118,23 @@ public enum RegramClipboardImages {
                         baseName = "Image." + image.fileExtension
                     } else {
                         let original = displayFileName(for: url.path)
-                        baseName = original.isEmpty ? "Image." + image.fileExtension : original
+                        if original.isEmpty {
+                            baseName = "Image." + image.fileExtension
+                        } else {
+                            let originalURL = URL(fileURLWithPath: original)
+                            let ext = originalURL.pathExtension.lowercased()
+                            let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "tiff", "tif", "gif", "heic", "heif", "webp"]
+                            if !ext.isEmpty, imageExtensions.contains(ext) {
+                                baseName = original
+                            } else {
+                                let stem = originalURL.deletingPathExtension().lastPathComponent
+                                baseName = (stem.isEmpty ? "Image" : stem) + "." + image.fileExtension
+                            }
+                        }
                     }
                     let target = directory.appendingPathComponent(prefix + baseName)
                     try bytes.write(to: target, options: .atomic)
-                    if isOwnedTemporaryURL(url) {
+                    if isOwnedTemporaryURL(url), isPreparedPhoto(path: url.path) {
                         supersededDirectories.append(url.deletingLastPathComponent())
                     }
                     urls.append(target)
