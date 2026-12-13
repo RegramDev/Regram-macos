@@ -87,7 +87,7 @@ final class ChatCompactPollSolutionTests: XCTestCase {
         var chrome = ChatLoomDrawnChrome(rowItem: nil, rowContext: nil, width: 400, textOffset: 0, backdrop: backdrop,
                                          content: CGRect(x: 11, y: 8, width: card.contentSize.width, height: card.contentSize.height), stamp: .zero,
                                          time: nil, edit: nil, state: nil, read: nil, fillMode: ChatLoomTextBubble.stretchFill, families: [])
-        let bubble = ChatLoomDrawnPoll.draw(card.drawn(presentation: theme), chrome: &chrome, listScale: 2)
+        let bubble = ChatLoomDrawnPoll.draw(card.drawn(presentation: theme, isLeftAligned: card.source.isIncoming), chrome: &chrome, listScale: 2)
         return (card, bubble)
     }
 

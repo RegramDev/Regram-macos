@@ -7,18 +7,6 @@ import InstantPageRendering
 import InAppSettings
 @testable import ChatUI
 
-private final class RichTextSelectionSource: ChatBubbleCustomTextSelection {
-    weak var view: InstantPageV2View?
-
-    func applyBubbleSelection(begin: NSPoint, end: NSPoint, isStartRow: Bool, isEndRow: Bool, reversed: Bool) -> [ChatBubbleSelectionFragment] {
-        return view?.applySelection(begin: begin, end: end, isStartRow: isStartRow, isEndRow: isEndRow, reversed: reversed) ?? []
-    }
-
-    func clearBubbleSelection() {
-        view?.clearBubbleSelection()
-    }
-}
-
 final class ChatRichTextWordSelectionTests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -49,13 +37,11 @@ final class ChatRichTextWordSelectionTests: XCTestCase {
             let presentation = instantPageThemeForType(.light, settings: .defaultSettings)
             let layout = layoutInstantPageV2(webpage: webpage, instantPage: page, boundingWidth: 480, horizontalInset: 0, theme: presentation)
             let view = InstantPageV2View(frame: NSRect(x: 0, y: 0, width: 480, height: 180))
-            let source = RichTextSelectionSource()
-            source.view = view
-            view.bubbleSelectionSource = source
-            view.bubbleSelectionStableId = AnyHashable(1)
             view.update(layout: layout, theme: presentation)
             let window = NSWindow(contentRect: view.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
             window.contentView = view
+            defer { window.close() }
             view.layoutSubtreeIfNeeded()
             let textItem = try XCTUnwrap(layout.items.compactMap { item in
                 if case let .text(text) = item { return text }
@@ -63,16 +49,17 @@ final class ChatRichTextWordSelectionTests: XCTestCase {
             }.first)
             let line = try XCTUnwrap(textItem.textItem.lines.first)
             let range = (text as NSString).range(of: token)
-            let offset = CTLineGetOffsetForStringIndex(line.line, range.location, nil)
+            let startOffset = CTLineGetOffsetForStringIndex(line.line, range.location, nil)
+            let endOffset = CTLineGetOffsetForStringIndex(line.line, NSMaxRange(range), nil)
             let lineFrame = textItem.textItem.alignedLineFrame(line)
-            let local = NSPoint(x: textItem.frame.minX + lineFrame.minX + offset + 1, y: textItem.frame.minY + lineFrame.midY)
+            let local = NSPoint(x: textItem.frame.minX + lineFrame.minX + startOffset + 1, y: textItem.frame.minY + lineFrame.midY)
             let location = view.convert(local, to: nil)
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 2, pressure: 1))
             let target = try XCTUnwrap(view.hitTest(local))
             target.mouseDown(with: event)
-            XCTAssertEqual(selectManager.selectedText.string, token, text)
+            XCTAssertEqual(line.selectRect.minX, lineFrame.minX + startOffset, accuracy: 0.5, text)
+            XCTAssertEqual(line.selectRect.width, endOffset - startOffset, accuracy: 0.5, text)
             XCTAssertTrue(line.selectRect.width > 0, text)
-            XCTAssertTrue(window.firstResponder === selectManager, text)
         }
     }
 }

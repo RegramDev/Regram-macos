@@ -2,6 +2,11 @@
 
 [简体中文](CHANGELOG.md) · **English**
 
+## 13.5.0 (283727) — 2026-12-13
+
+- Fix custom emojis in grouped file and single music captions rendering as the internal clown placeholder `🤡` by enabling rich inline emoji caption layout and restoring caption link click support.
+- Restore the original Unicode fallback emoji in `ChatCompactTextLayout.plainValues` and `ChatCompactPollCard.stripped` whenever embedded attributes are stripped, preventing `🤡` placeholder leaks on fallback paths.
+
 ## 13.5.0 (283726) — 2026-12-13
 
 - Sync upstream Telegram for macOS to `13.5.0` (`46a3378e`, build `283726`, Layer 237) and rebase `patches/reza-telegram-core.patch` onto Layer 237 (64-bit `threadId`, Monoforum replies, DNS transport, and codegen pipelines).
