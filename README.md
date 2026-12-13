@@ -7,7 +7,7 @@
   <h1>Reza for macOS</h1>
   <p>基于 Telegram 原生 Swift / AppKit macOS 客户端，集成离线 AI 广告过滤、多引擎翻译、隐私增强与外观定制。</p>
   <p>
-    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.4.0-283643"><img src="https://img.shields.io/badge/Release-13.4.0%20(283643)-007AFF?style=flat-square" alt="Release 13.4.0 (283643)"></a>
+    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.5.0-283726"><img src="https://img.shields.io/badge/Release-13.5.0%20(283726)-007AFF?style=flat-square" alt="Release 13.5.0 (283726)"></a>
     <img src="https://img.shields.io/badge/macOS-12.0%2B-34C759?style=flat-square" alt="macOS 12.0+">
     <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%7C%20Intel-5856D6?style=flat-square" alt="Apple Silicon and Intel">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-orange?style=flat-square" alt="GPL-2.0 License"></a>
@@ -72,31 +72,32 @@
 
 ## 下载与安装
 
-Reza **13.4.0 (283643)** 要求 **macOS 12.0 或更高版本**，按芯片架构提供独立安装包：
+Reza **13.5.0 (283726)** 要求 **macOS 12.0 或更高版本**，按芯片架构提供独立安装包：
 
 | 机型架构 | 安装包 |
 | --- | --- |
-| Apple Silicon（M 系列芯片） | [Regram-13.4.0-283643-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-arm64.dmg) |
-| Intel 处理器 | [Regram-13.4.0-283643-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/Regram-13.4.0-283643-x86_64.dmg) |
+| Apple Silicon（M 系列芯片） | [Reza-13.5.0-283726-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283726/Reza-13.5.0-283726-arm64.dmg) |
+| Intel 处理器 | [Reza-13.5.0-283726-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283726/Reza-13.5.0-283726-x86_64.dmg) |
 
-- SHA-256 校验值：[SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.4.0-283643/SHA256SUMS.txt)
+- SHA-256 校验值：[SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283726/SHA256SUMS.txt)
 - 详细变更记录：[更新日志](CHANGELOG.md) · [所有发布版本](https://github.com/RegramDev/Regram-macos/releases)
 
-打开下载的 DMG，将 **Regram** 拖入 `Applications`（应用程序）文件夹后从该文件夹启动。安装包文件名、安装路径（`/Applications/Regram.app`）与自动更新通道均沿用 `Regram`，已安装旧版的用户可直接平滑升级并保留原有账号、图标与本地数据。
+打开下载的 DMG，将 **Reza** 拖入 `Applications`（应用程序）文件夹（`/Applications/Reza.app`）后从该文件夹启动。自 `13.5.0` 起应用包标识（`app.reza.macos`）、安装包前缀与自动更新通道已正式切换为 `Reza`，与官方 Telegram 及旧版 Regram 数据相互独立；旧版 Regram 用户需手动下载安装一次，之后可通过应用内更新平滑升级。
 
 <details>
-<summary><strong>首次打开提示无法验证开发者（Gatekeeper 放行说明）</strong></summary>
+<summary><strong>首次打开提示无法验证开发者或已损坏（Gatekeeper 放行说明）</strong></summary>
 
-此版本使用 Apple / Mac Development 开发证书签名，尚未经 Apple 公证。首次打开若被 Gatekeeper 阻止，请先确认安装包下载自本仓库的 [GitHub Releases](https://github.com/RegramDev/Regram-macos/releases) 并核对 SHA-256 校验值，再按系统版本操作：
+此版本采用无开发者证书的本地 ad-hoc 签名打包（`--unsigned`），未经 Apple 公证。首次打开若被 Gatekeeper 阻止或提示应用已损坏，请先确认安装包下载自本仓库的 [GitHub Releases](https://github.com/RegramDev/Regram-macos/releases) 并核对 `SHA256SUMS.txt` 校验值，再按系统版本操作：
 
 - **macOS 13 及更高版本**：前往 **系统设置 → 隐私与安全性 → 仍要打开**，按提示确认。
 - **macOS 12（Monterey）**：前往 **系统偏好设置 → 安全性与隐私 → 通用 → 仍要打开**，按提示确认。
+- **若提示“已损坏，无法打开”**：可在终端执行 `xattr -dr com.apple.quarantine /Applications/Reza.app` 移除下载隔离属性后再启动。
 
 参考文档：[Apple 官方说明](https://support.apple.com/zh-cn/102445) · [macOS Monterey 官方指南](https://support.apple.com/en-gb/guide/mac-help/mh40616/12.0/mac/12.0)
 
 </details>
 
-内置自动更新可在 **Regram Pro** 设置中调整，支持按当前架构匹配安装包、校验下载摘要与应用签名，并在退出应用时自动完成替换。
+内置自动更新可在 **Reza Pro** 设置中调整，支持按当前架构匹配安装包、校验下载摘要，并在退出应用时自动完成替换。
 
 ## 从源码构建
 
