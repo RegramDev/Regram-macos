@@ -40,10 +40,10 @@ enum ChatCompactCaption {
 
         static func make(_ caption: NSAttributedString?, message: Message, entry: ChatHistoryEntry, interaction: ChatInteraction, presentation: TelegramPresentationTheme,
                          incoming: Bool, bubbled: Bool, interactions: TextViewInteractions, expandableQuotesOnly: Bool = false) -> Rich? {
-            guard caption != nil else { return nil }
+            guard let caption else { return nil }
             let entities = ChatCompactTextEntry.replacementText(message, entry: entry)?.entities ?? message.textEntitiesAttribute?.entities ?? []
             let hasExpandableQuote = entities.contains { $0.type == .BlockQuote(isCollapsed: true) }
-            guard hasExpandableQuote || (!expandableQuotesOnly && entities.contains(where: { richEntity($0.type) })) else { return nil }
+            guard hasExpandableQuote || (!expandableQuotesOnly && (entities.contains(where: { richEntity($0.type) }) || ChatCompactRichBody.applies(to: caption))) else { return nil }
             let chat = presentation.chat
             return Rich(selectText: chat.selectText(incoming, bubbled), strokeLinks: chat.strokeLinks(incoming, bubbled),
                         mayItems: regramCanCopyMessageText(message, accountId: interaction.interactionContext.peerId.toInt64(), cachedData: interaction.presentation.cachedData),

@@ -114,7 +114,7 @@ final class ChatCompactMediaAudioItem: HostedRowItem, ChatCompactMediaHostedRow,
               data.additionData.updatingMedia == nil,
               message.groupingKey == nil, message.groupInfo == nil, message.forwardInfo == nil || ChatCompactForward.supports(message), !message.isMediaSpoilered,
               let file = message.media.first as? TelegramMediaFile, file.isMusic || file.isInstantVideo,
-              ChatCompactMediaItem.eligible(message, data: data, interaction: interaction, isList: render == .list, delivery: true, allowsViewOnce: (message.media.first as? TelegramMediaFile)?.isInstantVideo == true) else { return nil }
+              ChatCompactMediaItem.eligible(message, data: data, interaction: interaction, isList: render == .list, delivery: true, richCaptions: true, allowsViewOnce: (message.media.first as? TelegramMediaFile)?.isInstantVideo == true) else { return nil }
         let kind: ChatLoomDrawnAudio.Kind
         switch ChatLayoutUtils.contentNode(for: file) {
         case is ChatMusicContentView.Type:
@@ -240,7 +240,7 @@ final class ChatCompactMediaAudioItem: HostedRowItem, ChatCompactMediaHostedRow,
                                                                   searchQuery: entry.additionalData.highlightFoundText?.query)
         let captionRich = ChatCompactCaption.Rich.make(rawCaption, message: message, entry: entry, interaction: interaction,
                                                        presentation: presentation, incoming: incoming, bubbled: bubbled,
-                                                       interactions: captionInteractions, expandableQuotesOnly: true)
+                                                       interactions: captionInteractions)
         let captionString = rawCaption.map {
             if captionRich != nil { return $0 }
             return ChatCompactTextLayout.body($0, maxWidth: 10_000, decorations: captionDecorations) == nil ? ChatCompactTextLayout.plainValues($0, keeping: captionDecorations?.vouchedKeys ?? []) : $0
