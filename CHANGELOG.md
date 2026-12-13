@@ -2,6 +2,11 @@
 
 **简体中文** · [English](CHANGELOG.en.md)
 
+## 13.5.0 (283727) — 2026-12-13
+
+- 修复分组文件与单首音乐消息说明中的自定义 Emoji 全部退化显示为小丑占位符 `🤡` 的问题，启用完整的富文本内联自定义 Emoji 渲染，并在说明含链接时自动启用链接点击交互。
+- 修复 `ChatCompactTextLayout.plainValues` 与 `ChatCompactPollCard.stripped` 在剥离嵌入属性时未还原原始 Unicode Emoji 的问题，杜绝降级路径暴露内部占位符 `🤡`。
+
 ## 13.5.0 (283726) — 2026-12-13
 
 - 同步 Telegram macOS 上游至 `13.5.0`（`46a3378e`，build `283726`，Layer 237），并将 `patches/reza-telegram-core.patch` 完整变基至 Layer 237（适配 64 位 `threadId`、Monoforum 回复、DNS 与全部代码生成脚本）。
