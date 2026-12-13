@@ -13,7 +13,7 @@ ROOT_DIR="$( cd "$SCRIPT_DIR/.." >/dev/null && pwd )"
 telegram_configure_caches "$ROOT_DIR"
 
 sh "$ROOT_DIR/scripts/time-step.sh" telegram-ios sh "$SCRIPT_DIR/prepare-telegram-ios.sh"
-sh "$ROOT_DIR/scripts/time-step.sh" regram-core bash "$SCRIPT_DIR/prepare-regram-core.sh"
+sh "$ROOT_DIR/scripts/time-step.sh" reza-core bash "$SCRIPT_DIR/prepare-reza-core.sh"
 sh "$ROOT_DIR/scripts/time-step.sh" telegram-api python3 "$SCRIPT_DIR/prepare-telegram-api.py"
 
 . "$SCRIPT_DIR/framework-inputs.sh"
