@@ -2,6 +2,12 @@
 
 [简体中文](CHANGELOG.md) · **English**
 
+## 13.5.0 (283728) — 2026-12-14
+
+- Fix **#20** where the in-app updater always failed with `"Unable to find valid update information for this Mac"` when `SUPublicEDKey` is absent and a local `file://` appcast feed is used: allow local `file://` feeds in Sparkle 2, validate extracted updates without `SUPublicEDKey` via content length, expected build version, and `TGVerifyUpdate` bundle/signature verification (supporting both certificate-signed and `--unsigned` ad-hoc builds), and preserve real updater session errors instead of masking them as invalid release errors.
+- Fix bot messages whose inline keyboards contain blank spacer buttons (`" "`, empty strings, or zero-width characters) rendering as large empty gaps: keep blank inline buttons drawable and tappable without failing the whole keyboard layout, and route refused `ChatCompactTextItem` rows through the visible fallback instead of leaving an empty hosted view.
+- Fix gift messages (Star gifts, collectible gifts, Premium gifts, etc.) failing to render and leaving blank gaps: route rich gift card text (custom emoji, spoilers, blockquotes, code blocks) through `ChatLoomTextBubble.hostLayout`, handle whitespace-only notes, refunded unique gifts, and missing target peers gracefully, include `ChatCompactServiceCardItem` and other compact rows in `dirtyPresentation` on width/context changes, restore gift card and service fallback paths in `ChatLoomHistoryItems`, and trigger visible refusal fallback whenever drawn-row admission rejects a compact row.
+
 ## 13.5.0 (283727) — 2026-12-13
 
 - Fix custom emojis in grouped file and single music captions rendering as the internal clown placeholder `🤡` by enabling rich inline emoji caption layout and restoring caption link click support.
