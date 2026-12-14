@@ -54,6 +54,45 @@ def prepare(output):
         'BOOL needsPrevalidation = verifyBeforeExtraction || archiveTypeMustValidateBeforeExtraction || ![_installationType isEqualToString:SPUInstallationTypeApplication];',
         'BOOL needsPrevalidation = (verifyBeforeExtraction || archiveTypeMustValidateBeforeExtraction || ![_installationType isEqualToString:SPUInstallationTypeApplication]) && [_host objectForInfoDictionaryKey:@"SUPublicEDKey" ofClass:[NSString class]] != nil;'
     )
+    validation_needle = '                 BOOL validationSuccess = [self->_updateValidator validateWithUpdateDirectory:self->_extractionDirectory error:&validationError];'
+    if installer.count(validation_needle) != 1:
+        raise ValueError("Sparkle installer post-extraction validation entry point changed")
+    installer = installer.replace(validation_needle, '''                 BOOL validationSuccess = NO;
+                 if ([self->_host objectForInfoDictionaryKey:@"SUPublicEDKey" ofClass:[NSString class]] != nil) {
+                     validationSuccess = [self->_updateValidator validateWithUpdateDirectory:self->_extractionDirectory error:&validationError];
+                 } else {
+                     uint64_t expectedLength = self->_verifierInformation.expectedContentLength;
+                     uint64_t actualLength = self->_verifierInformation.actualContentLength;
+                     if (expectedLength > 0 && actualLength != expectedLength) {
+                         validationError = [NSError errorWithDomain:SUSparkleErrorDomain code:SUValidationError userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Downloaded archive size (%llu) does not match expected size (%llu)", actualLength, expectedLength] }];
+                     } else {
+#if SPARKLE_BUILD_PACKAGE_SUPPORT
+                         BOOL isPackage = NO;
+                         NSString *sourcePath = [SUInstaller installSourcePathInUpdateFolder:self->_extractionDirectory forHost:self->_host isPackage:&isPackage isGuided:NULL];
+#else
+                         NSString *sourcePath = [SUInstaller installSourcePathInUpdateFolder:self->_extractionDirectory forHost:self->_host];
+#endif
+                         if (sourcePath == nil) {
+                             validationError = [NSError errorWithDomain:SUSparkleErrorDomain code:SUValidationError userInfo:@{ NSLocalizedDescriptionKey: @"No suitable bundle is found in the update. The update will be rejected." }];
+                         } else {
+                             NSBundle *newBundle = [NSBundle bundleWithPath:sourcePath];
+                             NSString *actualVersion = [newBundle objectForInfoDictionaryKey:(NSString *)kCFBundleVersionKey];
+                             self->_verifierInformation.actualVersion = actualVersion;
+                             NSString *expectedVersion = self->_verifierInformation.expectedVersion;
+                             if (expectedVersion.length > 0 && ![expectedVersion isEqualToString:actualVersion]) {
+                                 validationError = [NSError errorWithDomain:SUSparkleErrorDomain code:SUValidationError userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Update bundle version (%@) does not match expected version (%@)", actualVersion, expectedVersion] }];
+                             } else {
+                                 char *failure = TGVerifyUpdate(sourcePath.fileSystemRepresentation, self->_host.bundlePath.fileSystemRepresentation);
+                                 if (failure != NULL) {
+                                     validationError = [NSError errorWithDomain:SUSparkleErrorDomain code:SUSignatureError userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithUTF8String:failure] }];
+                                     free(failure);
+                                 } else {
+                                     validationSuccess = YES;
+                                 }
+                             }
+                         }
+                     }
+                 }''')
     installer = installer.replace(needle, '''    TGUpdateUnarchiver *unarchiver = [TGUpdateUnarchiver new];
     unarchiver.archive = archivePath;
     unarchiver.destination = _extractionDirectory;
@@ -82,6 +121,11 @@ def prepare(output):
         owner = "self" if name == "SPUUpdater" else "_updater"
         text = text.replace("self->_host.bundle.bundleIdentifier", "TGInstallationIdentifier(self, self->_host.bundle.bundleIdentifier)")
         text = re.sub(r"(?<!self->)_host\.bundle\.bundleIdentifier", "TGInstallationIdentifier(" + owner + ", _host.bundle.bundleIdentifier)", text)
+        if name == "SPUUpdater":
+            https_needle = '        servingOverHttps = [[[feedURL scheme] lowercaseString] isEqualToString:@"https"];'
+            if text.count(https_needle) != 1:
+                raise ValueError("Sparkle feed scheme check changed")
+            text = text.replace(https_needle, '        servingOverHttps = [[[feedURL scheme] lowercaseString] isEqualToString:@"https"] || [feedURL isFileURL];')
         if name == "SPUInstallerDriver":
             method = '- (void)installWithToolAndRelaunch:(BOOL)relaunch displayingUserInterface:(BOOL)showUI\n{'
             if text.count(method) != 1:

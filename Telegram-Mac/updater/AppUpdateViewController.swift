@@ -1831,26 +1831,35 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
                     self.abortUpdateWithError(error ?? updateError(code: status ?? 0, key: status == 404 ? "AppUpdate.InvalidRelease" : "AppUpdate.NetworkError"))
                     return
                 }
+                let release: RegramUpdateRelease?
                 do {
                     let build = Int64(host.version ?? "0") ?? 0
-                    guard let release = try RegramUpdatePolicy.release(from: data, currentBuild: build, architecture: .current) else {
-                        self.checkInProgress = false
-                        let wasCurrent = self.isCurrentDriver
-                        if stagedDriver === self { dropStagedUpdate(self) }
-                        self.abortUpdate()
-                        if wasCurrent { updateState { _ in AppUpdateState(items: [], loadingState: .uptodate) } }
+                    release = try RegramUpdatePolicy.release(from: data, currentBuild: build, architecture: .current)
+                } catch {
+                    NSLog("Reza updater rejected release metadata: %@", String(describing: error))
+                    self.abortUpdateWithError(updateError(code: 1, key: "AppUpdate.InvalidRelease"))
+                    return
+                }
+                guard let release else {
+                    self.checkInProgress = false
+                    let wasCurrent = self.isCurrentDriver
+                    if stagedDriver === self { dropStagedUpdate(self) }
+                    self.abortUpdate()
+                    if wasCurrent { updateState { _ in AppUpdateState(items: [], loadingState: .uptodate) } }
+                    return
+                }
+                if let ready = self.stagedOver {
+                    guard SUStandardVersionComparator().compareVersion(ready.versionString, toVersion: String(release.build)) == .orderedAscending else {
+                        dropStagedUpdate(self)
                         return
                     }
-                    if let ready = self.stagedOver {
-                        guard SUStandardVersionComparator().compareVersion(ready.versionString, toVersion: String(release.build)) == .orderedAscending else {
-                            dropStagedUpdate(self)
-                            return
-                        }
-                    }
-                    self.expectedSHA256 = release.sha256
+                }
+                self.expectedSHA256 = release.sha256
+                do {
                     try self.startSparkleSession(feedData: release.appcastData, host: host)
                 } catch {
-                    self.abortUpdateWithError(updateError(code: 1, key: "AppUpdate.InvalidRelease"))
+                    NSLog("Reza updater failed to start Sparkle session: %@", String(describing: error))
+                    self.abortUpdateWithError(error)
                 }
             }
         }
