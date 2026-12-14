@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix='passcode-integration-') as temporary:
     package = args.scratch or Path(temporary)
     (package / 'Sources').mkdir(parents=True, exist_ok=True)
     (package / 'Tests').mkdir(exist_ok=True)
-    for name in ['Passcode.swift', 'PasscodeCrypto.swift', 'PasscodeKeychainScope.swift']:
+    for name in ['AdhocLocalKeychainStore.swift', 'Passcode.swift', 'PasscodeCrypto.swift', 'PasscodeKeychainScope.swift']:
         shutil.copy2(core / 'Sources' / name, package / 'Sources' / name)
     dependencies = [root / 'submodules/telegram-ios/submodules/SSignalKit', root / 'submodules/BuildConfig', root / 'packages/Loom', root / 'packages/LoomTelegram']
     package_dependencies = ', '.join('.package(path: ' + json.dumps(str(path)) + ')' for path in dependencies)

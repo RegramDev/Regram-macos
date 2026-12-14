@@ -6810,3 +6810,874 @@ index ee1e3f6d5b..8a845e5099 100644
      private let account = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(7))
      private let like = MessageReaction.Reaction.builtin("👍")
  
+diff --git a/submodules/PasscodeCore/Sources/AdhocLocalKeychainStore.swift b/submodules/PasscodeCore/Sources/AdhocLocalKeychainStore.swift
+new file mode 100644
+index 0000000000..634bafd32e
+--- /dev/null
++++ b/submodules/PasscodeCore/Sources/AdhocLocalKeychainStore.swift
+@@ -0,0 +1,314 @@
++#if os(macOS)
++import Foundation
++import Security
++import CryptoKit
++import Darwin
++
++@available(macOS 10.15, *)
++public final class AdhocLocalKeychainStore: @unchecked Sendable {
++    public enum Lookup: Equatable {
++        case found(Data)
++        case notFound
++        case corrupted
++    }
++
++    private struct Entry: Codable {
++        let version: Int
++        let service: String
++        let account: String
++        let data: Data
++    }
++
++    private struct EntryKey: Hashable {
++        let service: String
++        let account: String
++    }
++
++    public static let storeDirectoryName = ".adhoc-keychain.v1"
++
++    private static let cachedAdhocSigned: Bool = {
++        var code: SecCode?
++        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else {
++            return false
++        }
++        var staticCode: SecStaticCode?
++        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else {
++            return false
++        }
++        var info: CFDictionary?
++        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
++              let dictionary = info as NSDictionary?,
++              let flags = dictionary[kSecCodeInfoFlags as String] as? UInt32 else {
++            return false
++        }
++        return (flags & SecCodeSignatureFlags.adhoc.rawValue) != 0
++    }()
++
++    private static let entitlementsLock = NSLock()
++    private static var cachedEntitlements: [String: Bool] = [:]
++
++    public static func processIsAdhocSigned() -> Bool {
++        return cachedAdhocSigned
++    }
++
++    public static func hasDataProtectionEntitlement(accessGroup: String?) -> Bool {
++        let cacheKey = accessGroup ?? ""
++        entitlementsLock.lock()
++        if let decision = cachedEntitlements[cacheKey] {
++            entitlementsLock.unlock()
++            return decision
++        }
++        entitlementsLock.unlock()
++        guard let task = SecTaskCreateFromSelf(nil) else {
++            return false
++        }
++        let decision: Bool
++        if let accessGroup, !accessGroup.isEmpty {
++            let groups = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String] ?? []
++            if groups.contains(accessGroup) {
++                decision = true
++            } else {
++                let identifier = (SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil)
++                    ?? SecTaskCopyValueForEntitlement(task, "application-identifier" as CFString, nil)) as? String
++                let appGroups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String] ?? []
++                decision = (identifier?.isEmpty == false) && appGroups.contains(accessGroup)
++            }
++        } else {
++            let identifier = (SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil)
++                ?? SecTaskCopyValueForEntitlement(task, "application-identifier" as CFString, nil)) as? String
++            let groups = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String] ?? []
++            decision = (identifier?.isEmpty == false) || !groups.isEmpty
++        }
++        entitlementsLock.lock()
++        cachedEntitlements[cacheKey] = decision
++        entitlementsLock.unlock()
++        return decision
++    }
++
++    public static func shouldUseLocalStore(accessGroup: String?) -> Bool {
++        return processIsAdhocSigned() && !hasDataProtectionEntitlement(accessGroup: accessGroup)
++    }
++
++    public static func defaultApplicationSupportDirectory() -> String? {
++        let identifier = Bundle.main.bundleIdentifier ?? "app.reza.macos"
++        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
++            .appendingPathComponent(identifier, isDirectory: true).path
++    }
++
++    public let rootURL: URL
++    private let lock = NSLock()
++    private var deniedUntil: [EntryKey: Date] = [:]
++
++    public init(directory: String) {
++        self.rootURL = URL(fileURLWithPath: directory, isDirectory: true)
++            .appendingPathComponent(Self.storeDirectoryName, isDirectory: true)
++    }
++
++    private func digestHex(_ value: String) -> String {
++        return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
++    }
++
++    private func serviceDirectoryURL(_ service: String) -> URL {
++        return self.rootURL.appendingPathComponent(self.digestHex(service), isDirectory: true)
++    }
++
++    private func entryURL(service: String, account: String) -> URL {
++        return self.serviceDirectoryURL(service).appendingPathComponent(self.digestHex(account))
++    }
++
++    private func decodeEntry(at url: URL) -> (exists: Bool, entry: Entry?) {
++        var attributes = stat()
++        guard lstat(url.path, &attributes) == 0 else {
++            return (errno != ENOENT, nil)
++        }
++        guard (attributes.st_mode & S_IFMT) == S_IFREG, attributes.st_nlink == 1 else {
++            return (true, nil)
++        }
++        guard let raw = try? Data(contentsOf: url),
++              let entry = try? JSONDecoder().decode(Entry.self, from: raw),
++              entry.version == 1 else {
++            return (true, nil)
++        }
++        return (true, entry)
++    }
++
++    public func read(service: String, account: String) -> Lookup {
++        let url = self.entryURL(service: service, account: account)
++        let decoded = self.decodeEntry(at: url)
++        guard decoded.exists else {
++            return .notFound
++        }
++        guard let entry = decoded.entry, entry.service == service, entry.account == account else {
++            return .corrupted
++        }
++        return .found(entry.data)
++    }
++
++    public func contains(service: String, account: String) -> Bool {
++        if case .found = self.read(service: service, account: account) {
++            return true
++        }
++        return false
++    }
++
++    public func write(_ data: Data, service: String, account: String) -> Bool {
++        let directory = self.serviceDirectoryURL(service)
++        do {
++            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
++        } catch {
++            return false
++        }
++        _ = chmod(self.rootURL.path, S_IRWXU)
++        _ = chmod(directory.path, S_IRWXU)
++        guard let encoded = try? JSONEncoder().encode(Entry(version: 1, service: service, account: account, data: data)) else {
++            return false
++        }
++        let tempURL = directory.appendingPathComponent(".entry.tmp." + UUID().uuidString)
++        let descriptor = open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
++        guard descriptor >= 0 else {
++            return false
++        }
++        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
++        handle.write(encoded)
++        _ = fsync(descriptor)
++        _ = fchmod(descriptor, S_IRUSR | S_IWUSR)
++        let targetURL = self.entryURL(service: service, account: account)
++        if rename(tempURL.path, targetURL.path) != 0 {
++            _ = unlink(tempURL.path)
++            return false
++        }
++        self.clearDenied(service: service, account: account)
++        return true
++    }
++
++    public func remove(service: String, account: String) -> Bool {
++        self.clearDenied(service: service, account: account)
++        let url = self.entryURL(service: service, account: account)
++        return unlink(url.path) == 0 || errno == ENOENT
++    }
++
++    public func accounts(service: String) -> [String] {
++        let directory = self.serviceDirectoryURL(service)
++        guard let children = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
++            return []
++        }
++        var result: [String] = []
++        for url in children where !url.lastPathComponent.hasPrefix(".") {
++            let decoded = self.decodeEntry(at: url)
++            if let entry = decoded.entry, entry.service == service {
++                result.append(entry.account)
++            }
++        }
++        return result
++    }
++
++    public func removeAll(servicePrefix: String) -> Bool {
++        guard let directories = try? FileManager.default.contentsOfDirectory(at: self.rootURL, includingPropertiesForKeys: nil) else {
++            return true
++        }
++        var ok = true
++        for directory in directories where !directory.lastPathComponent.hasPrefix(".") {
++            guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
++                continue
++            }
++            for file in files where !file.lastPathComponent.hasPrefix(".") {
++                let decoded = self.decodeEntry(at: file)
++                if let entry = decoded.entry, entry.service.hasPrefix(servicePrefix) {
++                    if unlink(file.path) != 0 && errno != ENOENT {
++                        ok = false
++                    } else {
++                        self.clearDenied(service: entry.service, account: entry.account)
++                    }
++                }
++            }
++            _ = rmdir(directory.path)
++        }
++        return ok
++    }
++
++    public func isRecentlyDenied(service: String, account: String) -> Bool {
++        self.lock.lock()
++        defer { self.lock.unlock() }
++        let key = EntryKey(service: service, account: account)
++        guard let until = self.deniedUntil[key] else {
++            return false
++        }
++        if until > Date() {
++            return true
++        }
++        self.deniedUntil.removeValue(forKey: key)
++        return false
++    }
++
++    public func markDenied(service: String, account: String) {
++        self.lock.lock()
++        defer { self.lock.unlock() }
++        self.deniedUntil[EntryKey(service: service, account: account)] = Date().addingTimeInterval(5)
++    }
++
++    public func clearDenied(service: String, account: String) {
++        self.lock.lock()
++        defer { self.lock.unlock() }
++        self.deniedUntil.removeValue(forKey: EntryKey(service: service, account: account))
++    }
++
++    public func legacyExists(query: [String: Any]) -> OSStatus {
++        var search = query
++        search[kSecReturnAttributes as String] = true
++        search[kSecMatchLimit as String] = kSecMatchLimitOne
++        var result: CFTypeRef?
++        return SecItemCopyMatching(search as CFDictionary, &result)
++    }
++
++    public func legacyDeleteIfPresent(
++        query: [String: Any],
++        legacyExists: (([String: Any]) -> OSStatus)? = nil,
++        delete: ([String: Any]) -> OSStatus = { SecItemDelete($0 as CFDictionary) }
++    ) -> OSStatus {
++        let status = legacyExists?(query) ?? self.legacyExists(query: query)
++        if status == errSecItemNotFound || status == errSecNoSuchKeychain {
++            return errSecItemNotFound
++        }
++        guard status == errSecSuccess else {
++            return status
++        }
++        return delete(query)
++    }
++
++    public func readMigratingLegacy(
++        service: String,
++        account: String,
++        legacyQuery: [String: Any],
++        legacyExists: (([String: Any]) -> OSStatus)? = nil,
++        legacyRead: () -> (OSStatus, Data?)
++    ) -> (OSStatus, Data?) {
++        switch self.read(service: service, account: account) {
++        case let .found(data):
++            return (errSecSuccess, data)
++        case .corrupted:
++            return (errSecDecode, nil)
++        case .notFound:
++            break
++        }
++        let existsStatus = legacyExists?(legacyQuery) ?? self.legacyExists(query: legacyQuery)
++        if existsStatus == errSecItemNotFound || existsStatus == errSecNoSuchKeychain {
++            return (errSecItemNotFound, nil)
++        }
++        guard existsStatus == errSecSuccess else {
++            return (existsStatus, nil)
++        }
++        if self.isRecentlyDenied(service: service, account: account) {
++            return (errSecUserCanceled, nil)
++        }
++        let (status, data) = legacyRead()
++        if status == errSecSuccess, let data {
++            _ = self.write(data, service: service, account: account)
++            return (errSecSuccess, data)
++        }
++        if status == errSecUserCanceled || status == errSecAuthFailed {
++            self.markDenied(service: service, account: account)
++        }
++        return (status, data)
++    }
++}
++#endif
+diff --git a/submodules/PasscodeCore/Tests/PasscodeCoreTests/AdhocLocalKeychainStoreTests.swift b/submodules/PasscodeCore/Tests/PasscodeCoreTests/AdhocLocalKeychainStoreTests.swift
+new file mode 100644
+index 0000000000..2aae8ade75
+--- /dev/null
++++ b/submodules/PasscodeCore/Tests/PasscodeCoreTests/AdhocLocalKeychainStoreTests.swift
+@@ -0,0 +1,213 @@
++#if os(macOS)
++import Foundation
++import Security
++import Darwin
++import XCTest
++@testable import PasscodeCore
++
++@available(macOS 10.15, *)
++final class AdhocLocalKeychainStoreTests: XCTestCase {
++    private var directoryURL: URL!
++
++    override func setUpWithError() throws {
++        self.directoryURL = FileManager.default.temporaryDirectory
++            .appendingPathComponent("passcode-adhoc-store-\(UUID().uuidString)", isDirectory: true)
++        try FileManager.default.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
++    }
++
++    override func tearDownWithError() throws {
++        if let directoryURL = self.directoryURL {
++            try? FileManager.default.removeItem(at: directoryURL)
++        }
++    }
++
++    func testWriteReadPermissionsAndRemove() throws {
++        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        let payload = Data("secret-passcode-record".utf8)
++        XCTAssertEqual(store.read(service: "svc.a", account: "credential"), .notFound)
++        XCTAssertFalse(store.contains(service: "svc.a", account: "credential"))
++        XCTAssertTrue(store.write(payload, service: "svc.a", account: "credential"))
++        XCTAssertEqual(store.read(service: "svc.a", account: "credential"), .found(payload))
++        XCTAssertTrue(store.contains(service: "svc.a", account: "credential"))
++        XCTAssertEqual(store.accounts(service: "svc.a"), ["credential"])
++
++        let serviceDirs = try FileManager.default.contentsOfDirectory(at: store.rootURL, includingPropertiesForKeys: nil)
++        XCTAssertEqual(serviceDirs.count, 1)
++        let entryFiles = try FileManager.default.contentsOfDirectory(at: serviceDirs[0], includingPropertiesForKeys: nil)
++        XCTAssertEqual(entryFiles.count, 1)
++        var st = stat()
++        XCTAssertEqual(lstat(entryFiles[0].path, &st), 0)
++        XCTAssertEqual(st.st_mode & 0o777, S_IRUSR | S_IWUSR)
++
++        XCTAssertTrue(store.remove(service: "svc.a", account: "credential"))
++        XCTAssertEqual(store.read(service: "svc.a", account: "credential"), .notFound)
++    }
++
++    func testRefusesSymlinkEntry() throws {
++        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        XCTAssertTrue(store.write(Data("v1".utf8), service: "svc.sym", account: "acct"))
++        let serviceDirs = try FileManager.default.contentsOfDirectory(at: store.rootURL, includingPropertiesForKeys: nil)
++        let entryFiles = try FileManager.default.contentsOfDirectory(at: serviceDirs[0], includingPropertiesForKeys: nil)
++        let entryURL = entryFiles[0]
++        let decoyURL = self.directoryURL.appendingPathComponent("decoy")
++        try Data("decoy".utf8).write(to: decoyURL)
++        try FileManager.default.removeItem(at: entryURL)
++        try FileManager.default.createSymbolicLink(at: entryURL, withDestinationURL: decoyURL)
++        XCTAssertEqual(store.read(service: "svc.sym", account: "acct"), .corrupted)
++    }
++
++    func testRemoveAllByServicePrefix() {
++        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        XCTAssertTrue(store.write(Data("w1".utf8), service: "org.telegram.ton-wallet.secret.a", account: "k1"))
++        XCTAssertTrue(store.write(Data("w2".utf8), service: "org.telegram.ton-wallet.descriptor.a", account: "k2"))
++        XCTAssertTrue(store.write(Data("keep".utf8), service: "org.telegram.passcode.v1", account: "credential"))
++
++        XCTAssertTrue(store.removeAll(servicePrefix: "org.telegram.ton-wallet."))
++        XCTAssertEqual(store.read(service: "org.telegram.ton-wallet.secret.a", account: "k1"), .notFound)
++        XCTAssertEqual(store.read(service: "org.telegram.ton-wallet.descriptor.a", account: "k2"), .notFound)
++        XCTAssertEqual(store.read(service: "org.telegram.passcode.v1", account: "credential"), .found(Data("keep".utf8)))
++    }
++
++    func testReadMigratingLegacySkipsReadWhenAbsentAndMigratesOnceWhenPresent() {
++        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        var legacyReadCalls = 0
++        let absent = store.readMigratingLegacy(
++            service: "svc.m",
++            account: "missing",
++            legacyQuery: [:],
++            legacyExists: { _ in errSecItemNotFound },
++            legacyRead: {
++                legacyReadCalls += 1
++                return (errSecSuccess, Data("nope".utf8))
++            }
++        )
++        XCTAssertEqual(absent.0, errSecItemNotFound)
++        XCTAssertNil(absent.1)
++        XCTAssertEqual(legacyReadCalls, 0)
++
++        var legacyExistsCalls = 0
++        let expected = Data("migrated-secret".utf8)
++        let first = store.readMigratingLegacy(
++            service: "svc.m",
++            account: "present",
++            legacyQuery: [:],
++            legacyExists: { _ in
++                legacyExistsCalls += 1
++                return errSecSuccess
++            },
++            legacyRead: {
++                legacyReadCalls += 1
++                return (errSecSuccess, expected)
++            }
++        )
++        XCTAssertEqual(first.0, errSecSuccess)
++        XCTAssertEqual(first.1, expected)
++        XCTAssertEqual(legacyExistsCalls, 1)
++        XCTAssertEqual(legacyReadCalls, 1)
++
++        let second = store.readMigratingLegacy(
++            service: "svc.m",
++            account: "present",
++            legacyQuery: [:],
++            legacyExists: { _ in
++                legacyExistsCalls += 1
++                return errSecSuccess
++            },
++            legacyRead: {
++                legacyReadCalls += 1
++                return (errSecSuccess, Data("different".utf8))
++            }
++        )
++        XCTAssertEqual(second.0, errSecSuccess)
++        XCTAssertEqual(second.1, expected)
++        XCTAssertEqual(legacyExistsCalls, 1)
++        XCTAssertEqual(legacyReadCalls, 1)
++    }
++
++    func testReadMigratingLegacySuppressesImmediateRetryAfterDenial() {
++        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        var legacyReadCalls = 0
++        let first = store.readMigratingLegacy(
++            service: "svc.deny",
++            account: "credential",
++            legacyQuery: [:],
++            legacyExists: { _ in errSecSuccess },
++            legacyRead: {
++                legacyReadCalls += 1
++                return (errSecUserCanceled, nil)
++            }
++        )
++        XCTAssertEqual(first.0, errSecUserCanceled)
++        XCTAssertEqual(legacyReadCalls, 1)
++
++        let second = store.readMigratingLegacy(
++            service: "svc.deny",
++            account: "credential",
++            legacyQuery: [:],
++            legacyExists: { _ in errSecSuccess },
++            legacyRead: {
++                legacyReadCalls += 1
++                return (errSecSuccess, Data("late".utf8))
++            }
++        )
++        XCTAssertEqual(second.0, errSecUserCanceled)
++        XCTAssertEqual(legacyReadCalls, 1)
++    }
++
++    func testPasscodeKeychainMigratesLegacyOnceAndPersistsLocally() throws {
++        let environment = PasscodeEnvironment()
++        try environment.configure(
++            PasscodeConfiguration(
++                appGroupIdentifier: "app.reza.macos.group",
++                processRole: .mainApp,
++                biometricKeychainService: "app.reza.macos.biometric",
++                keychainScope: "app.reza.macos.test",
++                localStorageDirectory: self.directoryURL.path
++            ),
++            privateAccessGroup: { "app.reza.macos.group" }
++        )
++        let localStore = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        var legacyData: [String: Data] = ["credential": Data("legacy-cred".utf8)]
++        var legacyReadCalls = 0
++        var legacyDeleteCalls = 0
++
++        let keychain = PasscodeKeychain(
++            environment: environment,
++            localStoreProvider: { localStore },
++            legacyCopy: { query in
++                legacyReadCalls += 1
++                let account = query[kSecAttrAccount as String] as? String ?? ""
++                if let value = legacyData[account] {
++                    return (errSecSuccess, value)
++                }
++                return (errSecItemNotFound, nil)
++            },
++            legacyExists: { query in
++                let account = query[kSecAttrAccount as String] as? String ?? ""
++                return legacyData[account] != nil ? errSecSuccess : errSecItemNotFound
++            },
++            legacyDelete: { query in
++                legacyDeleteCalls += 1
++                let account = query[kSecAttrAccount as String] as? String ?? ""
++                return legacyData.removeValue(forKey: account) != nil ? errSecSuccess : errSecItemNotFound
++            }
++        )
++
++        XCTAssertEqual(try keychain.read("credential"), Data("legacy-cred".utf8))
++        XCTAssertEqual(legacyReadCalls, 1)
++
++        XCTAssertEqual(try keychain.read("credential"), Data("legacy-cred".utf8))
++        XCTAssertEqual(legacyReadCalls, 1)
++
++        XCTAssertNil(try keychain.read("device"))
++        XCTAssertEqual(legacyReadCalls, 1)
++
++        try keychain.write(Data("new-cred".utf8), account: "credential")
++        XCTAssertEqual(legacyDeleteCalls, 1)
++        XCTAssertEqual(try keychain.read("credential"), Data("new-cred".utf8))
++
++        try keychain.remove("credential")
++        XCTAssertNil(try keychain.read("credential"))
++    }
++}
++#endif
+diff --git a/submodules/PasscodeCore/Sources/Passcode.swift b/submodules/PasscodeCore/Sources/Passcode.swift
+index 549dd26c85..ad87a7614b 100644
+--- a/submodules/PasscodeCore/Sources/Passcode.swift
++++ b/submodules/PasscodeCore/Sources/Passcode.swift
+@@ -14,12 +14,14 @@ public struct PasscodeConfiguration: Equatable, Sendable {
+     public let processRole: ProcessRole
+     public let biometricKeychainService: String?
+     public let keychainScope: String?
++    public let localStorageDirectory: String?
+ 
+-    public init(appGroupIdentifier: String, processRole: ProcessRole, biometricKeychainService: String? = nil, keychainScope: String? = nil) {
++    public init(appGroupIdentifier: String, processRole: ProcessRole, biometricKeychainService: String? = nil, keychainScope: String? = nil, localStorageDirectory: String? = nil) {
+         self.appGroupIdentifier = appGroupIdentifier
+         self.processRole = processRole
+         self.biometricKeychainService = biometricKeychainService
+         self.keychainScope = keychainScope
++        self.localStorageDirectory = localStorageDirectory
+     }
+ }
+ 
+@@ -30,6 +32,8 @@ public final class PasscodeEnvironment: @unchecked Sendable {
+     private var configuration: PasscodeConfiguration?
+     private var resolvePrivateAccessGroup: (() -> String?)?
+     private var resolvedPrivateAccessGroup: String?
++    private var fallbackLocalStorageDirectory: String?
++    private var cachedLocalKeychainStoreStorage: AnyObject?
+ 
+     init() {
+         
+@@ -63,6 +67,61 @@ public final class PasscodeEnvironment: @unchecked Sendable {
+         return scope
+     }
+ 
++    public var localStorageDirectory: String? {
++        self.mutex.lock()
++        defer { self.mutex.unlock() }
++        if let directory = self.configuration?.localStorageDirectory, !directory.isEmpty {
++            return directory
++        }
++        if let fallback = self.fallbackLocalStorageDirectory, !fallback.isEmpty {
++            return fallback
++        }
++        return nil
++    }
++
++    func setFallbackLocalStorageDirectory(_ directory: String) {
++        guard !directory.isEmpty else { return }
++        self.mutex.lock()
++        defer { self.mutex.unlock() }
++        if self.fallbackLocalStorageDirectory == nil {
++            self.fallbackLocalStorageDirectory = directory
++        }
++    }
++
++    #if os(macOS)
++    @available(macOS 10.15, *)
++    public func adhocLocalKeychainStore() -> AdhocLocalKeychainStore? {
++        self.mutex.lock()
++        let accessGroup = self.configuration?.appGroupIdentifier
++        let directory: String?
++        if let configured = self.configuration?.localStorageDirectory, !configured.isEmpty {
++            directory = configured
++        } else if let fallback = self.fallbackLocalStorageDirectory, !fallback.isEmpty {
++            directory = fallback
++        } else {
++            directory = nil
++        }
++        guard let directory else {
++            self.mutex.unlock()
++            return nil
++        }
++        if let cached = self.cachedLocalKeychainStoreStorage as? AdhocLocalKeychainStore,
++           cached.rootURL.deletingLastPathComponent().path == URL(fileURLWithPath: directory, isDirectory: true).path {
++            self.mutex.unlock()
++            return AdhocLocalKeychainStore.shouldUseLocalStore(accessGroup: accessGroup) ? cached : nil
++        }
++        self.mutex.unlock()
++        guard AdhocLocalKeychainStore.shouldUseLocalStore(accessGroup: accessGroup) else {
++            return nil
++        }
++        let store = AdhocLocalKeychainStore(directory: directory)
++        self.mutex.lock()
++        self.cachedLocalKeychainStoreStorage = store
++        self.mutex.unlock()
++        return store
++    }
++    #endif
++
+     public var isMainApp: Bool {
+         self.mutex.lock()
+         defer { self.mutex.unlock() }
+@@ -114,7 +173,35 @@ protocol PasscodeStorage {
+ @available(macOS 10.15, *)
+ final class PasscodeKeychain: PasscodeStorage {
+     private let environment: PasscodeEnvironment
++    #if os(macOS)
++    private let localStoreProvider: (() -> AdhocLocalKeychainStore?)?
++    private let legacyCopy: (([String: Any]) -> (OSStatus, Data?))?
++    private let legacyExistsOverride: (([String: Any]) -> OSStatus)?
++    private let legacyDeleteOverride: (([String: Any]) -> OSStatus)?
++
++    init(
++        environment: PasscodeEnvironment = .shared,
++        localStoreProvider: (() -> AdhocLocalKeychainStore?)? = nil,
++        legacyCopy: (([String: Any]) -> (OSStatus, Data?))? = nil,
++        legacyExists: (([String: Any]) -> OSStatus)? = nil,
++        legacyDelete: (([String: Any]) -> OSStatus)? = nil
++    ) {
++        self.environment = environment
++        self.localStoreProvider = localStoreProvider
++        self.legacyCopy = legacyCopy
++        self.legacyExistsOverride = legacyExists
++        self.legacyDeleteOverride = legacyDelete
++    }
++
++    private func resolveLocalStore() -> AdhocLocalKeychainStore? {
++        if let provider = self.localStoreProvider {
++            return provider()
++        }
++        return self.environment.adhocLocalKeychainStore()
++    }
++    #else
+     init(environment: PasscodeEnvironment = .shared) { self.environment = environment }
++    #endif
+ 
+     func query(_ account: String) throws -> [String: Any] {
+         var query: [String: Any] = [
+@@ -139,6 +226,33 @@ final class PasscodeKeychain: PasscodeStorage {
+     }
+ 
+     func read(_ account: String, context: LAContext? = nil) throws -> Data? {
++        #if os(macOS)
++        if !account.hasPrefix("biometric."), let localStore = self.resolveLocalStore() {
++            let service = try self.service(account)
++            let legacyQuery = try self.query(account)
++            let (status, data) = localStore.readMigratingLegacy(
++                service: service,
++                account: account,
++                legacyQuery: legacyQuery,
++                legacyExists: self.legacyExistsOverride
++            ) {
++                var search = legacyQuery
++                search[kSecReturnData as String] = true
++                search[kSecMatchLimit as String] = kSecMatchLimitOne
++                if let context { search[kSecUseAuthenticationContext as String] = context }
++                if let override = self.legacyCopy {
++                    return override(search)
++                }
++                var result: CFTypeRef?
++                let readStatus = SecItemCopyMatching(search as CFDictionary, &result)
++                return (readStatus, result as? Data)
++            }
++            if status == errSecItemNotFound { return nil }
++            if status == errSecUserCanceled { throw PasscodeError.cancelled }
++            guard status == errSecSuccess, let data else { throw PasscodeError.keychain(status) }
++            return data
++        }
++        #endif
+         if let value = try self.rawRead(account, context: context) {
+             return value
+         }
+@@ -185,6 +299,20 @@ final class PasscodeKeychain: PasscodeStorage {
+ 
+     func write(_ data: Data, account: String, biometric: Bool = false) throws {
+         let query = try self.query(account)
++        #if os(macOS)
++        if !biometric, !account.hasPrefix("biometric."), let localStore = self.resolveLocalStore() {
++            let service = try self.service(account)
++            guard localStore.write(data, service: service, account: account) else {
++                throw PasscodeError.keychain(errSecIO)
++            }
++            if let deleteOverride = self.legacyDeleteOverride {
++                _ = localStore.legacyDeleteIfPresent(query: query, legacyExists: self.legacyExistsOverride, delete: deleteOverride)
++            } else if self.legacyExistsOverride == nil {
++                _ = localStore.legacyDeleteIfPresent(query: query)
++            }
++            return
++        }
++        #endif
+         if !biometric {
+             let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+             if status == errSecSuccess { return }
+@@ -210,7 +338,26 @@ final class PasscodeKeychain: PasscodeStorage {
+     }
+ 
+     func remove(_ account: String) throws {
+-        let status = SecItemDelete(try self.query(account) as CFDictionary)
++        let query = try self.query(account)
++        #if os(macOS)
++        if !account.hasPrefix("biometric."), let localStore = self.resolveLocalStore() {
++            let service = try self.service(account)
++            guard localStore.remove(service: service, account: account) else {
++                throw PasscodeError.keychain(errSecIO)
++            }
++            let status: OSStatus
++            if let deleteOverride = self.legacyDeleteOverride {
++                status = localStore.legacyDeleteIfPresent(query: query, legacyExists: self.legacyExistsOverride, delete: deleteOverride)
++            } else {
++                status = localStore.legacyDeleteIfPresent(query: query, legacyExists: self.legacyExistsOverride)
++            }
++            guard status == errSecSuccess || status == errSecItemNotFound || status == errSecNoSuchKeychain else {
++                throw PasscodeError.keychain(status)
++            }
++            return
++        }
++        #endif
++        let status = SecItemDelete(query as CFDictionary)
+         guard status == errSecSuccess || status == errSecItemNotFound else { throw PasscodeError.keychain(status) }
+     }
+ }
+@@ -306,6 +453,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
+         self.mutex.lock()
+         self.lockPath = directory + "/passcode-v1.lock"
+         self.mutex.unlock()
++        PasscodeEnvironment.shared.setFallbackLocalStorageDirectory(directory)
+     }
+ 
+     /// Whether a credential record is present. Answering this must not depend on
+diff --git a/submodules/WalletContext/Sources/WalletSecurity.swift b/submodules/WalletContext/Sources/WalletSecurity.swift
+index 3d13bc4dc3..d2966bab30 100644
+--- a/submodules/WalletContext/Sources/WalletSecurity.swift
++++ b/submodules/WalletContext/Sources/WalletSecurity.swift
+@@ -112,6 +112,14 @@ enum WalletVault {
+     }
+ 
+     static func removeAll(environment: PasscodeEnvironment, readAttributes: ([String: Any]) -> (OSStatus, CFTypeRef?), delete: ([String: Any]) -> OSStatus) throws {
++        let servicePrefix = self.servicePrefix(environment: environment)
++        #if os(macOS)
++        if let localStore = environment.adhocLocalKeychainStore() {
++            guard localStore.removeAll(servicePrefix: servicePrefix) else {
++                throw PasscodeError.keychain(errSecIO)
++            }
++        }
++        #endif
+         let group = try self.keychainAccessGroup()
+         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+             kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll,
+@@ -120,9 +128,8 @@ enum WalletVault {
+             query[kSecAttrAccessGroup as String] = group
+         }
+         let (status, result) = readAttributes(query)
+-        if status == errSecItemNotFound { return }
++        if status == errSecItemNotFound || status == errSecNoSuchKeychain { return }
+         guard status == errSecSuccess, let items = result as? [[String: Any]] else { throw PasscodeError.keychain(status) }
+-        let servicePrefix = self.servicePrefix(environment: environment)
+         for item in items {
+             guard let service = item[kSecAttrService as String] as? String,
+                   service.hasPrefix(servicePrefix),
+diff --git a/submodules/WalletContext/Sources/WalletStorage.swift b/submodules/WalletContext/Sources/WalletStorage.swift
+index 41e6828eac..f4cc308529 100644
+--- a/submodules/WalletContext/Sources/WalletStorage.swift
++++ b/submodules/WalletContext/Sources/WalletStorage.swift
+@@ -480,6 +480,12 @@ actor WalletEngineStorage {
+     }
+ 
+     func containsProtectedSecret(_ secretRef: ProtectedSecretRef) throws -> Bool {
++        #if os(macOS)
++        if let localStore = PasscodeEnvironment.shared.adhocLocalKeychainStore(),
++           localStore.contains(service: self.secretService, account: secretRef.value) {
++            return true
++        }
++        #endif
+         var query = try self.baseQuery(service: self.secretService, account: secretRef.value)
+         query[kSecReturnAttributes as String] = true
+         query[kSecMatchLimit as String] = kSecMatchLimitOne
+@@ -575,7 +581,27 @@ actor WalletEngineStorage {
+     }
+ 
+     private func read(service: String, account: String) throws -> Data? {
+-        var query = try self.baseQuery(service: service, account: account)
++        let base = try self.baseQuery(service: service, account: account)
++        #if os(macOS)
++        if let localStore = PasscodeEnvironment.shared.adhocLocalKeychainStore() {
++            let (status, data) = localStore.readMigratingLegacy(service: service, account: account, legacyQuery: base) {
++                var query = base
++                query[kSecReturnData as String] = true
++                query[kSecMatchLimit as String] = kSecMatchLimitOne
++                var item: CFTypeRef?
++                let readStatus = SecItemCopyMatching(query as CFDictionary, &item)
++                return (readStatus, item as? Data)
++            }
++            if status == errSecItemNotFound {
++                return nil
++            }
++            guard status == errSecSuccess, let data else {
++                throw WalletEngineStorageError.keychainStatus(status)
++            }
++            return data
++        }
++        #endif
++        var query = base
+         query[kSecReturnData as String] = true
+         query[kSecMatchLimit as String] = kSecMatchLimitOne
+         var item: CFTypeRef?
+@@ -591,6 +617,15 @@ actor WalletEngineStorage {
+ 
+     private func write(_ data: Data, service: String, account: String) throws {
+         let query = try self.baseQuery(service: service, account: account)
++        #if os(macOS)
++        if let localStore = PasscodeEnvironment.shared.adhocLocalKeychainStore() {
++            guard localStore.write(data, service: service, account: account) else {
++                throw WalletEngineStorageError.keychainStatus(errSecIO)
++            }
++            _ = localStore.legacyDeleteIfPresent(query: query)
++            return
++        }
++        #endif
+         let updateStatus = SecItemUpdate(
+             query as CFDictionary,
+             [kSecValueData as String: data] as CFDictionary
+@@ -611,7 +646,20 @@ actor WalletEngineStorage {
+     }
+ 
+     private func remove(service: String, account: String) throws {
+-        let status = SecItemDelete(try self.baseQuery(service: service, account: account) as CFDictionary)
++        let query = try self.baseQuery(service: service, account: account)
++        #if os(macOS)
++        if let localStore = PasscodeEnvironment.shared.adhocLocalKeychainStore() {
++            guard localStore.remove(service: service, account: account) else {
++                throw WalletEngineStorageError.keychainStatus(errSecIO)
++            }
++            let status = localStore.legacyDeleteIfPresent(query: query)
++            guard status == errSecSuccess || status == errSecItemNotFound || status == errSecNoSuchKeychain else {
++                throw WalletEngineStorageError.keychainStatus(status)
++            }
++            return
++        }
++        #endif
++        let status = SecItemDelete(query as CFDictionary)
+         guard status == errSecSuccess || status == errSecItemNotFound else {
+             throw WalletEngineStorageError.keychainStatus(status)
+         }
