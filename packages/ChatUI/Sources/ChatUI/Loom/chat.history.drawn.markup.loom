@@ -2,7 +2,9 @@ component RichMarkupFace(e, t) {
     if e.t {
         Rect().frame(width: e.w, height: e.h).backdrop(material: "window", tint: e.t)
     }
-    Text(spans: t[e.textIndex]).contentTransition("textMorph").offset(x: e.tx, y: e.ty)
+    if e.textIndex != nil {
+        Text(spans: t[e.textIndex]).contentTransition("textMorph").offset(x: e.tx, y: e.ty)
+    }
     if e.icon {
         Image(e.icon).frame(width: e.iw, height: e.ih).offset(x: e.w - e.iw - 5, y: 5)
     }

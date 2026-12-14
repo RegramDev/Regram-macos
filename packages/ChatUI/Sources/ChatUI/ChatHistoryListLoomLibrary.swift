@@ -264,6 +264,10 @@ final class ChatLoomHistoryList {
         drawnRows.installHostedLayers(on: root)
         drawnRows.capacityAvailable = { [weak self] in self?.scheduleDrawnCapacityRetry() }
         drawnRows.rowItem = { [weak self] in self?.item(for: $0) }
+        drawnRows.onCompactAdmitRejected = { [weak self] key in
+            guard let self, let item = self.item(for: key), Self.isCompactMessageRow(item) else { return }
+            _ = self.refused(item)
+        }
         drawnRows.visual.attach { [weak self] in self?.republish(forced: $0) }
         drawnRows.visual.displayView = root
         if let context {
@@ -899,7 +903,7 @@ final class ChatLoomHistoryList {
             if ChatHistoryTrace.enabled {
                 ChatHistoryTrace.log("textRowLayout \(text.message.map { "\($0.id.peerId.toInt64()):\($0.id.id)" } ?? "-") chars \(text.text.length) \(String(format: "%.2f", (CACurrentMediaTime() - layoutStarted) * 1000)) ms")
             }
-            guard let layout = prepared else { return .hosted }
+            guard let layout = prepared else { return refused(item) }
             if layout.hidesBody {
                 ChatCompactThinkingLine.observe(text, key: key, owner: owner, list: self)
             }
@@ -1039,7 +1043,7 @@ final class ChatLoomHistoryList {
             }
             let dirtyPresentation = modelChanged || eligibilityChanged || cached.flatMap(Self.drawnHintHeight) != height
                 || (contextChanged && (owner.showsHostedBackdrops && item is ChatHistoryMessageRow || item is ChatCompactMediaHostedRow))
-                || ((contextChanged || selectionChanged) && (eligible || item is ChatLoomHistoryServiceItem) && (item is ChatCompactTextItem || item is ChatCompactAttachmentItem || item is ChatCompactMediaHostedRow || ChatLoomDrawnService.handles(item) || ChatLoomVisualBubble.isCandidate(item) || ChatLoomDrawnSticker.candidate(item) || ChatLoomDrawnRich.owns(item) || ChatLoomDrawnCard.handles(item)))
+                || ((contextChanged || selectionChanged) && (eligible || item is ChatLoomHistoryServiceItem) && (Self.isCompactMessageRow(item) || ChatLoomDrawnService.handles(item) || ChatLoomVisualBubble.isCandidate(item) || ChatLoomDrawnSticker.candidate(item) || ChatLoomDrawnRich.owns(item) || ChatLoomDrawnCard.handles(item)))
                 || (contextChanged && Self.isUnsupportedWarning(item) && owner.token(for: key) != nil)
                 || (stale.contains(key) && item.oldWidth == width.points) || retry.contains(key) || forced.contains(key)
             let wasFlightHeld: Bool

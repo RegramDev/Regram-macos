@@ -35,7 +35,7 @@ extension ChatCompactChrome {
     struct Markup {
         struct Button {
             let source: MarkupSource.Button
-            let text: ChatDrawnSelectableText
+            let text: ChatDrawnSelectableText?
             let width: CGFloat
         }
 
@@ -174,22 +174,34 @@ extension ChatCompactChrome {
         for row in source.rows {
             let count = CGFloat(row.count)
             let single = floorToScreenPixels(scale, (width - ReplyMarkupNode.buttonPadding * (count - 1)) / count)
+            guard single > 0 else { return nil }
             var buttons: [Markup.Button] = []
             for button in row {
-                guard single - 8 > 0 else { return nil }
-                if embedsEmoji(button.title) {
-                    guard let text = emojiLine(button.title, maxWidth: single - 8) else { return nil }
-                    buttons.append(Markup.Button(source: button, text: text, width: single))
-                    continue
+                let textWidth = single - 8
+                let text: ChatDrawnSelectableText?
+                if textWidth <= 0 || button.title.length == 0 {
+                    text = nil
+                } else if embedsEmoji(button.title) {
+                    if let layout = emojiLine(button.title, maxWidth: textWidth),
+                       layout.layoutSize.width > 0, layout.layoutSize.height > 0 {
+                        text = layout
+                    } else {
+                        text = nil
+                    }
+                } else if let (title, base) = singleLine(button.title, maxWidth: textWidth),
+                          base.size.width > 0, base.size.height > 0 {
+                    let origins = zip(base.lines, base.origins).map { line, origin in
+                        CGPoint(x: CGFloat(CTLineGetPenOffsetForFlush(line, 0.5, Double(base.size.width))), y: origin.y)
+                    }
+                    if let host = LoomHostTextLayout(lines: base.lines, origins: origins, size: base.size, lineHeight: base.lineHeight, string: title,
+                                                     paletteIdentity: 0, supported: true) {
+                        text = ChatHostSelectableText(host: host, string: title, interactions: TextViewInteractions(), mayItems: false)
+                    } else {
+                        text = nil
+                    }
+                } else {
+                    text = nil
                 }
-                guard let line = singleLine(button.title, maxWidth: single - 8) else { return nil }
-                let (title, base) = line
-                let origins = zip(base.lines, base.origins).map { line, origin in
-                    CGPoint(x: CGFloat(CTLineGetPenOffsetForFlush(line, 0.5, Double(base.size.width))), y: origin.y)
-                }
-                guard let host = LoomHostTextLayout(lines: base.lines, origins: origins, size: base.size, lineHeight: base.lineHeight, string: title,
-                                                    paletteIdentity: 0, supported: true) else { return nil }
-                let text = ChatHostSelectableText(host: host, string: title, interactions: TextViewInteractions(), mayItems: false)
                 buttons.append(Markup.Button(source: button, text: text, width: single))
             }
             rows.append(buttons)
@@ -230,18 +242,24 @@ extension ChatCompactChrome {
                     element.corners = .init(small, small, bottomLeading, bottomTrailing)
                     element.continuous = false
                 }
-                let textSize = button.text.layoutSize
-                let textOrigin = CGPoint(x: rect.minX + round((rect.width - textSize.width) / 2), y: rect.minY + round((rect.height - textSize.height) / 2))
-                guard let used = ChatLoomTextBubble.textFamilies(button.text), ChatLoomDrawnChrome.valid(CGRect(origin: textOrigin, size: textSize)) else { return false }
-                families.formUnion(used)
                 let suffix = "mk\(rowIndex)_\(column)"
-                let text = ChatLoomTextBubble.Text(button.text, drawingSize: textSize, origin: textOrigin)
+                var textPart: ChatLoomTextBubble.Text?
+                if let buttonText = button.text {
+                    let textSize = buttonText.layoutSize
+                    let textOrigin = CGPoint(x: rect.minX + round((rect.width - textSize.width) / 2), y: rect.minY + round((rect.height - textSize.height) / 2))
+                    if let used = ChatLoomTextBubble.textFamilies(buttonText), ChatLoomDrawnChrome.valid(CGRect(origin: textOrigin, size: textSize)) {
+                        families.formUnion(used)
+                        textPart = ChatLoomTextBubble.Text(buttonText, drawingSize: textSize, origin: textOrigin)
+                    }
+                }
                 if pressable {
                     element.custom = "markupButton"
-                    element.extra = [
-                        "textIndex": .int(extras.parts.count),
-                        "tx": .double(textOrigin.x - rect.minX), "ty": .double(textOrigin.y - rect.minY)
-                    ]
+                    if let textPart {
+                        element.extra = [
+                            "textIndex": .int(extras.parts.count),
+                            "tx": .double(textPart.origin.x - rect.minX), "ty": .double(textPart.origin.y - rect.minY)
+                        ]
+                    }
                     if let icon = button.source.icon {
                         element.extra["icon"] = .string(ChatLoomDrawnGeneratedImages.name(icon))
                         element.extra["iw"] = .double(icon.backingSize.width)
@@ -250,7 +268,9 @@ extension ChatCompactChrome {
                 }
                 guard element.valid else { return false }
                 extras.rich.append(element)
-                extras.parts.append(.init(suffix: pressable ? "~" + suffix : suffix, text: text))
+                if let textPart {
+                    extras.parts.append(.init(suffix: pressable ? "~" + suffix : suffix, text: textPart))
+                }
                 if !pressable, let icon = button.source.icon {
                     let size = icon.backingSize
                     var iconElement = ChatLoomDrawnGeneratedImages.element(suffix + ".icon", icon,

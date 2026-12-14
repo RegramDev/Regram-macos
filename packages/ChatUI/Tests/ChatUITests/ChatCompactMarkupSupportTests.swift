@@ -17,6 +17,7 @@ final class ChatCompactMarkupSupportTests: XCTestCase {
     override func setUp() {
         super.setUp()
         UITestBootstrap.install()
+        TelegramUtilsHooks.install(.init(animationsAreLite: { false }, isLite: { _ in false }, peerTitle: { $0.displayTitle }, peerLetters: { _ in [] }, peerIsForum: { _ in false }, peerCompactTitle: { _ in "" }, repliesPeerId: { .init(0) }))
     }
 
     private func entry(_ buttons: [ReplyMarkupButton]) -> (Message, ChatHistoryEntry) {
@@ -48,6 +49,53 @@ final class ChatCompactMarkupSupportTests: XCTestCase {
         let command = ReplyMarkupButton(title: "Approve", titleWhenForwarded: nil, action: .url(SuggestedPostMessageAttribute.commandApprove), style: nil)
         let (message, _) = entry([command])
         XCTAssertFalse(ChatCompactChrome.markupSupported(message))
+    }
+
+    func testBlankWhitespaceAndEmptyInlineButtonsStayDrawable() throws {
+        let row0 = ReplyMarkupRow(buttons: [
+            ReplyMarkupButton(title: "⬅️ 后退 3 页", titleWhenForwarded: nil, action: .callback(requiresPassword: false, data: MemoryBuffer(data: Data([1]))), style: nil),
+            ReplyMarkupButton(title: " ", titleWhenForwarded: nil, action: .callback(requiresPassword: false, data: MemoryBuffer(data: Data([2]))), style: nil),
+            ReplyMarkupButton(title: "前进 3 页 ➡️", titleWhenForwarded: nil, action: .callback(requiresPassword: false, data: MemoryBuffer(data: Data([3]))), style: nil)
+        ])
+        let row1 = ReplyMarkupRow(buttons: [
+            ReplyMarkupButton(title: "", titleWhenForwarded: nil, action: .callback(requiresPassword: false, data: MemoryBuffer(data: Data([4]))), style: nil),
+            ReplyMarkupButton(title: "\u{200B}", titleWhenForwarded: nil, action: .callback(requiresPassword: false, data: MemoryBuffer(data: Data([5]))), style: nil),
+            ReplyMarkupButton(title: "❌关闭页面", titleWhenForwarded: nil, action: .callback(requiresPassword: false, data: MemoryBuffer(data: Data([6]))), style: nil)
+        ])
+        let markup = ReplyMarkupMessageAttribute(rows: [row0, row1], flags: [.inline], placeholder: nil)
+        let message = Message(stableId: 2, stableVersion: 0, id: MessageId(peerId: botId, namespace: Namespaces.Message.Cloud, id: 3_877_786),
+                              globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 1_700_000_000,
+                              flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil,
+                              author: nil, text: "请选择测试后端:", attributes: [markup], media: [], peers: SimpleDictionary(),
+                              associatedMessages: .init(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
+        let entry = ChatHistoryEntry.MessageEntry(message, message.index, true, .bubble, .Full(rank: nil, rankType: .none, header: .normal), nil, .init())
+        let source = ChatCompactChrome.markupSource(message, entry: entry, presentation: theme, isIncoming: true)
+        XCTAssertTrue(source.supported)
+        let layout = try XCTUnwrap(source.source.flatMap { ChatCompactChrome.markup($0, width: 280, scale: 2) })
+        XCTAssertEqual(layout.rows.count, 2)
+        XCTAssertNotNil(layout.rows[0][0].text)
+        XCTAssertNil(layout.rows[0][1].text)
+        XCTAssertNotNil(layout.rows[0][2].text)
+        XCTAssertNil(layout.rows[1][0].text)
+        XCTAssertNil(layout.rows[1][1].text)
+        XCTAssertNotNil(layout.rows[1][2].text)
+
+        for pressable in [false, true] {
+            var families: ChatLoomBubbleFamilies = []
+            var extras = ChatLoomTextBubble.Extras()
+            XCTAssertTrue(ChatCompactChrome.addMarkup(layout, origin: .zero, outer: 12, families: &families, extras: &extras, pressable: pressable))
+            XCTAssertEqual(extras.rich.count, 6)
+            XCTAssertEqual(extras.parts.count, 3)
+            XCTAssertEqual(extras.anchors.map(\.id), ["markup:0:0", "markup:0:1", "markup:0:2", "markup:1:0", "markup:1:1", "markup:1:2"])
+            if pressable {
+                XCTAssertEqual(extras.rich[0].extra["textIndex"], .int(0))
+                XCTAssertNil(extras.rich[1].extra["textIndex"])
+                XCTAssertEqual(extras.rich[2].extra["textIndex"], .int(1))
+                XCTAssertNil(extras.rich[3].extra["textIndex"])
+                XCTAssertNil(extras.rich[4].extra["textIndex"])
+                XCTAssertEqual(extras.rich[5].extra["textIndex"], .int(2))
+            }
+        }
     }
 }
 
@@ -235,6 +283,69 @@ extension ChatHistoryMediaModeTests {
                 XCTAssertEqual(clicked, [MemoryBuffer(data: Data([0])), MemoryBuffer(data: Data([1]))])
                 interaction.requestMessageActionCallback = { _, _, _ in }
             }
+        }
+    }
+
+    func testMessagesWithBlankSpacerInlineButtonsDrawAdmitAndRender() throws {
+        try withContext { context in
+            let groupId = PeerId(namespace: Namespaces.Peer.CloudGroup, id: ._internalFromInt64Value(9_310_012))
+            let group = TelegramGroup(id: groupId, title: "Speedtest", photo: [], participantCount: 3, role: .member,
+                                      membership: .Member, flags: [], defaultBannedRights: nil, migrationReference: nil, creationDate: 0, version: 0)
+            let bot = user(PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(9_310_013)), name: "海豚测速")
+            let interaction = ChatInteraction(chatLocation: .peer(groupId), context: context, mode: .history)
+            let buttons = ["⬅️ 后退 3 页", " ", "前进 3 页 ➡️"].enumerated().map { index, title in
+                ReplyMarkupButton(title: title, titleWhenForwarded: nil,
+                                  action: .callback(requiresPassword: false, data: MemoryBuffer(data: Data([UInt8(index)]))), style: nil)
+            }
+            let markup = ReplyMarkupMessageAttribute(rows: [.init(buttons: buttons)], flags: [.inline], placeholder: nil)
+            let textMessage = cardMessage(chat: group, media: [], peers: [bot]).withUpdatedAuthor(bot).withUpdatedFlags([.Incoming])
+                .withUpdatedText("请选择测试后端:")
+                .withUpdatedAttributes([markup])
+            let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Sources/ChatUI/Loom/chat.history.list.drawn.loomb")
+            let document = try Document(data: LoomScreenBuild.binary(at: source, profile: .telegram))
+            for renderType in [ChatItemRenderType.bubble, .list] {
+                let width: CGFloat = 460
+                let entry = ChatHistoryEntry.MessageEntry(textMessage, textMessage.index, false, renderType, .Full(rank: nil, rankType: .none, header: .normal), nil, .init())
+                let item = try XCTUnwrap(prepareRows([entry], interaction: interaction, width: width).first as? ChatCompactTextItem)
+                let layout = try XCTUnwrap(item.textRowLayout(width: width, textOffset: 0))
+                XCTAssertEqual(layout.extras.anchors.map(\.id), ["markup:0:0", "markup:0:1", "markup:0:2"])
+                let scope = ChatLoomDrawnRows(textOffset: 0)
+                let bubble = ChatLoomTextBubble.make(layout)
+                let token = NSObject()
+                scope.begin(token, key: 1, revision: 1, palette: LoomTheme.light.identity, candidate: .bubble(bubble))
+                let row = try XCTUnwrap(scope.registration(for: 1), "Text message with blank spacer button failed admission in \(renderType) mode")
+                XCTAssertEqual(row.anchors.map(\.id), ["markup:0:0", "markup:0:1", "markup:0:2"])
+                scope.end(token)
+            }
+
+            let file = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 9_310_014), partialReference: nil,
+                                         resource: LocalFileMediaResource(fileId: 9_310_014), previewRepresentations: [], videoThumbnails: [],
+                                         immediateThumbnailData: nil, mimeType: "application/pdf", size: 2048,
+                                         attributes: [.FileName(fileName: "Report.pdf")], alternativeRepresentations: [])
+            let fileMessage = cardMessage(id: 2, chat: group, media: [file], peers: [bot]).withUpdatedAuthor(bot).withUpdatedFlags([.Incoming])
+                .withUpdatedAttributes([markup])
+            let width: CGFloat = 460
+            let fileEntry = ChatHistoryEntry.MessageEntry(fileMessage, fileMessage.index, false, .bubble, .Full(rank: nil, rankType: .none, header: .normal), nil, .init())
+            let attachment = try XCTUnwrap(prepareRows([fileEntry], interaction: interaction, width: width).first as? ChatCompactAttachmentItem)
+            let drawn = try XCTUnwrap(attachment.audioRow(width: width, live: nil))
+            let scope = ChatLoomDrawnRows(textOffset: 0)
+            guard case let .registered(row) = drawn.admit(key: 2, prefix: "spacerfile", palette: LoomTheme.light.identity, registry: scope.registry,
+                                                          images: ChatLoomBubbleImages(limit: 64), shape: .masked, remainingEntries: 64,
+                                                          remainingCost: 1 << 20) else {
+                return XCTFail("Attachment with blank spacer button failed admission")
+            }
+            let frame = CGRect(x: 0, y: 0, width: width, height: attachment.height)
+            var ui = LoomUIContext(theme: .light, localize: { $0 })
+            ui.libraries = ui.libraries.merged(with: scope.libraries())
+            let view = LoomView(document: document, context: ui, frame: frame, trust: .app, rendersInitially: false, hostTextRegistry: scope.registry)
+            scope.setVerification(key: 2, revision: 1, value: row.value)
+            view.runtime.set("rows", .list([.record(LoomRecord(shape: ChatLoomHistoryList.drawnRowShape,
+                                                                values: [.double(attachment.height), .int(0), .int(2), .int(1), .null]))]))
+            view.updateNow()
+            XCTAssertNotNil(view.element(id: "mk0_0"))
+            XCTAssertNotNil(view.element(id: "mk0_1"))
+            XCTAssertNotNil(view.element(id: "mk0_2"))
         }
     }
 }

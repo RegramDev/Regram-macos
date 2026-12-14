@@ -29,7 +29,8 @@ extension ChatHistoryMediaModeTests {
         return (item, entry, interaction, message)
     }
 
-    private func starGiftAction(animated: Bool = false, peerId: PeerId? = nil, limited: Bool = false) -> TelegramMediaActionType {
+    private func starGiftAction(animated: Bool = false, peerId: PeerId? = nil, limited: Bool = false,
+                                text: String? = nil, entities: [MessageTextEntity]? = nil, toPeerId: PeerId? = nil) -> TelegramMediaActionType {
         var attributes: [TelegramMediaFileAttribute] = [.Sticker(displayText: "\u{1F381}", packReference: nil, maskData: nil)]
         if animated {
             attributes.append(.Video(duration: 2, size: PixelDimensions(width: 512, height: 512), flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil))
@@ -40,9 +41,9 @@ extension ChatHistoryMediaModeTests {
         let gift = StarGift.Gift(id: 9_800_001, title: "Cupcake", file: file, price: 100, convertStars: 50, availability: limited ? StarGift.Gift.Availability(remains: 3, total: 100, resale: 0, minResaleStars: nil) : nil, soldOut: nil, flags: [], upgradeStars: nil,
                                  releasedBy: nil, perUserLimit: nil, lockedUntilDate: nil, auctionSlug: nil, auctionGiftsPerRound: nil, auctionStartDate: nil,
                                  upgradeVariantsCount: nil, background: nil)
-        return .starGift(gift: .generic(gift), convertStars: 50, text: nil, entities: nil, nameHidden: false, savedToProfile: false, converted: false, upgraded: false,
+        return .starGift(gift: .generic(gift), convertStars: 50, text: text, entities: entities, nameHidden: false, savedToProfile: false, converted: false, upgraded: false,
                          canUpgrade: false, upgradeStars: nil, isRefunded: false, isPrepaidUpgrade: false, upgradeMessageId: nil, peerId: peerId, senderId: nil, savedId: nil,
-                         prepaidUpgradeHash: nil, giftMessageId: nil, upgradeSeparate: false, isAuctionAcquired: false, toPeerId: nil, number: nil)
+                         prepaidUpgradeHash: nil, giftMessageId: nil, upgradeSeparate: false, isAuctionAcquired: false, toPeerId: toPeerId, number: nil)
     }
 
     func testStarGiftIsACardWithStickerTextAndButton() throws {
@@ -134,7 +135,7 @@ extension ChatHistoryMediaModeTests {
         }
     }
 
-    private func uniqueGiftAction(withMessage: String? = nil) -> TelegramMediaActionType {
+    private func uniqueGiftAction(withMessage: String? = nil, entities: [MessageTextEntity]? = nil, refunded: Bool = false) -> TelegramMediaActionType {
         let file = TelegramMediaFile(fileId: MediaId(namespace: Namespaces.Media.CloudFile, id: 9_800_010), partialReference: nil, resource: LocalFileMediaResource(fileId: 9_800_010),
                                      previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/x-tgsticker", size: 100,
                                      attributes: [.Sticker(displayText: "\u{1F381}", packReference: nil, maskData: nil)], alternativeRepresentations: [])
@@ -146,9 +147,9 @@ extension ChatHistoryMediaModeTests {
         let gift = StarGift.UniqueGift(id: 2, giftId: 1, title: "Plush Pepe", number: 1234, slug: "pepe-1234", owner: nil, attributes: attributes, availability: .init(issued: 10, total: 100),
                                        giftAddress: nil, resellAmounts: nil, resellForTonOnly: false, releasedBy: nil, valueAmount: nil, valueCurrency: nil, valueUsdAmount: nil, flags: [],
                                        themePeerId: nil, peerColor: nil, hostPeerId: nil, minOfferStars: nil, craftChancePermille: nil)
-        return .starGiftUnique(gift: .unique(gift), isUpgrade: false, isTransferred: false, savedToProfile: false, canExportDate: nil, transferStars: nil, isRefunded: false,
+        return .starGiftUnique(gift: .unique(gift), isUpgrade: false, isTransferred: false, savedToProfile: false, canExportDate: nil, transferStars: nil, isRefunded: refunded,
                                isPrepaidUpgrade: false, peerId: nil, senderId: nil, savedId: nil, resaleAmount: nil, canTransferDate: nil, canResaleDate: nil,
-                               dropOriginalDetailsStars: nil, assigned: false, fromOffer: false, canCraftAt: nil, isCrafted: false, text: withMessage, entities: nil, nameHidden: false)
+                               dropOriginalDetailsStars: nil, assigned: false, fromOffer: false, canCraftAt: nil, isCrafted: false, text: withMessage, entities: entities, nameHidden: false)
     }
 
     func testAUniqueGiftDrawsItsBackdropPatternAndAttributesTable() throws {
@@ -209,6 +210,67 @@ extension ChatHistoryMediaModeTests {
             XCTAssertEqual(alpha(image.width / 2, image.height / 2), 255, "the middle is filled")
             XCTAssertEqual(alpha(image.width - 2, image.height / 2), 255, "the right edge is round but filled at mid height")
             XCTAssertLessThan(alpha(2, image.height - 3), 255, "the tail corner at the bottom left is cut")
+        }
+    }
+
+    private func assertAdmitsGift(_ item: ChatCompactGiftCardItem, width: CGFloat = 460, file: StaticString = #filePath, line: UInt = #line) throws -> (ChatLoomDrawnRows, ChatLoomTextBubble.Registered) {
+        let card = try XCTUnwrap(item.drawnCard(width: width), file: file, line: line)
+        let owner = ChatLoomDrawnRows(textOffset: 0)
+        switch card.admit(key: 1, revision: 1, prefix: "gift", palette: LoomTheme.light.identity, owner: owner, remainingEntries: 64, remainingCost: 1 << 20) {
+        case let .registered(registered):
+            return (owner, registered)
+        default:
+            XCTFail("gift card should admit", file: file, line: line)
+            throw XCTSkip("admission failed")
+        }
+    }
+
+    func testGiftCardsWithCustomEmojiSpoilerQuoteWhitespaceAndRefundAdmit() throws {
+        applyMacEnglishStrings()
+        try withContext { context in
+            let richText = "🎁 Surprise!"
+            let ns = richText as NSString
+            let emojiRange = ns.range(of: "🎁")
+            let wordRange = ns.range(of: "Surprise!")
+            let emojiEntities = [MessageTextEntity(range: emojiRange.lowerBound ..< emojiRange.upperBound, type: .CustomEmoji(stickerPack: nil, fileId: 9_800_100))]
+            let spoilerEntities = [MessageTextEntity(range: wordRange.lowerBound ..< wordRange.upperBound, type: .Spoiler)]
+            let quoteEntities = [MessageTextEntity(range: 0 ..< ns.length, type: .BlockQuote(isCollapsed: false))]
+            let combinedEntities = emojiEntities + spoilerEntities
+
+            let withEmoji = try XCTUnwrap(try giftEntry(starGiftAction(text: richText, entities: emojiEntities), in: context).item)
+            let (emojiOwner, emojiRegistered) = try assertAdmitsGift(withEmoji)
+            XCTAssertTrue(emojiRegistered.registrations.contains { emojiOwner.registry.layout($0.id)?.emojis.isEmpty == false })
+
+            let withSpoiler = try XCTUnwrap(try giftEntry(starGiftAction(text: richText, entities: spoilerEntities), in: context).item)
+            let (spoilerOwner, spoilerRegistered) = try assertAdmitsGift(withSpoiler)
+            XCTAssertTrue(spoilerRegistered.registrations.contains { spoilerOwner.registry.layout($0.id)?.spoilers.isEmpty == false })
+
+            let withQuote = try XCTUnwrap(try giftEntry(starGiftAction(text: richText, entities: quoteEntities), in: context).item)
+            _ = try assertAdmitsGift(withQuote)
+
+            let withWhitespace = try XCTUnwrap(try giftEntry(starGiftAction(text: "   "), in: context).item)
+            _ = try assertAdmitsGift(withWhitespace)
+
+            let missingPeer = PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(999))
+            let withMissingTo = try XCTUnwrap(try giftEntry(starGiftAction(toPeerId: missingPeer), in: context).item)
+            _ = try assertAdmitsGift(withMissingTo)
+
+            let uniqueRich = try XCTUnwrap(try giftEntry(uniqueGiftAction(withMessage: richText, entities: combinedEntities), in: context).item)
+            let (uniqueOwner, uniqueRegistered) = try assertAdmitsGift(uniqueRich)
+            XCTAssertTrue(uniqueRegistered.registrations.contains { uniqueOwner.registry.layout($0.id)?.emojis.isEmpty == false })
+            XCTAssertTrue(uniqueRegistered.registrations.contains { uniqueOwner.registry.layout($0.id)?.spoilers.isEmpty == false })
+
+            let refundedUnique = try XCTUnwrap(try giftEntry(uniqueGiftAction(refunded: true), in: context).item)
+            _ = try assertAdmitsGift(refundedUnique)
+
+            let premium = try XCTUnwrap(try giftEntry(.giftPremium(currency: "XTR", amount: 499, days: 90, cryptoCurrency: nil, cryptoAmount: nil, text: richText, entities: combinedEntities), in: context).item)
+            let (premiumOwner, premiumRegistered) = try assertAdmitsGift(premium)
+            XCTAssertTrue(premiumRegistered.registrations.contains { premiumOwner.registry.layout($0.id)?.emojis.isEmpty == false })
+            XCTAssertTrue(premiumRegistered.registrations.contains { premiumOwner.registry.layout($0.id)?.spoilers.isEmpty == false })
+
+            let row = try giftEntry(starGiftAction(), in: context)
+            let compact = ChatLoomHistoryItems.compact(CGSize(width: 460, height: 0), entry: row.entry, interaction: row.interaction, presentation: theme, channelCommentButton: nil)
+            XCTAssertTrue(compact is ChatCompactGiftCardItem)
         }
     }
 }

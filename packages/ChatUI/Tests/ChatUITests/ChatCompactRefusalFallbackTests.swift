@@ -87,4 +87,15 @@ extension ChatHistoryMediaModeTests {
         XCTAssertNil(replacementRef, "the replacement is freed with the list")
         XCTAssertNil(originalRef, "and so is the original it was keeping alive")
     }
+
+    func testRejectedCompactCardAdmissionNotifiesRefusalCallback() {
+        let owner = ChatLoomDrawnRows(textOffset: 0, options: .init(families: []))
+        var rejected: [Int] = []
+        owner.onCompactAdmitRejected = { rejected.append($0) }
+        let token = NSObject()
+        let card = ChatLoomDrawnCard(kind: .gift, families: .serviceCards)
+        owner.begin(token, key: 7, revision: 1, palette: 1, candidate: .card(card))
+        XCTAssertEqual(rejected, [7])
+        owner.end(token)
+    }
 }
