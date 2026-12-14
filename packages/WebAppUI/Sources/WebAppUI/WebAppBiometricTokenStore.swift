@@ -157,10 +157,6 @@ struct WebAppBiometricTokenStore {
     }
 
     private func markLegacyHandled(account: String) throws {
-        var query = WebAppKeychain.query(service: Self.migrationService, account: account)
-        query[kSecValueData as String] = Data([1])
-        query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-        let status = keychain.add(query)
-        guard status == errSecSuccess || status == errSecDuplicateItem else { throw WebAppKeychain.Failure(status: status) }
+        try keychain.create(Data([1]), service: Self.migrationService, account: account, allowDuplicate: true)
     }
 }

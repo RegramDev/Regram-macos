@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix='passcode-database-transaction-') as dir
     directory = Path(directory)
     (directory / 'Sources').mkdir()
     (directory / 'Tests').mkdir()
-    for name in ['Passcode.swift', 'PasscodeCrypto.swift', 'PasscodeKeychainScope.swift']:
+    for name in ['AdhocLocalKeychainStore.swift', 'Passcode.swift', 'PasscodeCrypto.swift', 'PasscodeKeychainScope.swift']:
         shutil.copy2(package / 'Sources' / name, directory / 'Sources' / name)
     shutil.copy2(package / 'Tests/PasscodeCoreTests/PasscodeDatabaseTransactionTests.swift', directory / 'Tests')
     dependency = json.dumps(str(root / 'submodules/telegram-ios/submodules/SSignalKit'))
