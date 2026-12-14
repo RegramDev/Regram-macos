@@ -86,6 +86,8 @@ extension ChatServiceContent {
                             header.append(string: headerTitle ?? L.notification.starGiftSelfTitle, color: grayTextColor, font: .medium(theme.fontSize + 1))
                         } else if let author = message.peers[toId] {
                             header.append(string: L.chat.serviceStarGiftFrom("\(author.displayTitle)"), color: grayTextColor, font: .medium(theme.fontSize + 1))
+                        } else {
+                            header.append(string: headerTitle ?? L.notification.starGiftSelfTitle, color: grayTextColor, font: .medium(theme.fontSize + 1))
                         }
                     } else if context.peerId == message.author?.id {
                         header.append(string: L.chat.serviceStarGiftFrom("\(authorName)"), color: grayTextColor, font: .medium(theme.fontSize + 1))
@@ -442,7 +444,7 @@ extension ChatServiceContent {
                 
                 
                 if refunded {
-                    info.append(string: L.gift.upgradeRefunded, color: grayTextColor, font: .normal(theme.fontSize))
+                    info.append(string: L.gift.upgradeRefunded, color: NSColor.white.withAlphaComponent(0.8), font: .normal(theme.fontSize))
                 }
                 
                 self.giftData = .init(from: isDirectOnchainGift && !isIncoming ? context.peerId : (authorId ?? message.id.peerId), to: isDirectOnchainGift ? (isIncoming ? context.peerId : message.id.peerId) : message.id.peerId, text: TextViewLayout(header, alignment: .center), info: info.string.isEmpty ? nil : TextViewLayout(info, maximumNumberOfLines: 4, alignment: .center), source: .starGift(amount: 0, date: message.timestamp, from: senderPeer, to: toPeer, details: details), ribbon: ribbon, uniqueAttributes: uniqueAttributes, giftMessage: giftMessage, authorLayout: authorLayout, author: authorPeer, isPrepaidUpgrade: false)
