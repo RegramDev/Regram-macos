@@ -7,6 +7,7 @@
 - 修复 **#20** 应用内自动更新在无 EdDSA 公钥（`SUPublicEDKey`）与本地 `file://` appcast 源下始终报错「Unable to find valid update information for this Mac」的问题：在 Sparkle 2 中放行本地 `file://` 更新源并在无 EdDSA 密钥时改用下载大小、目标版本与 `TGVerifyUpdate` 包签名校验（兼容证书签名与 `--unsigned` ad-hoc 签名），同时保留更新会话的原始错误上报。
 - 修复 Bot 消息内联键盘包含空格（`" "`）、空字符串或零宽字符等占位按钮时，因文本裁切宽度为 0 导致整条消息布局被拒绝并呈现为大块空白区域的问题，改为保留可点击空白按钮并在文本行被拒绝时正确回退至可见视图。
 - 修复赠送礼物消息（Stars 礼物、收藏品礼物、Premium 礼物等）显示为空白的问题：让礼物卡片富文本（自定义 Emoji、剧透、引用块、代码块等）走完整富文本宿主布局，兼容空白附言、退款收藏礼物与缺失目标 Peer，修复 `ChatCompactServiceCardItem` 等紧凑行在宽度或展示上下文变化时未重新刷新及 `ChatLoomHistoryItems` 缺失礼物卡片与回退分支的问题，并在绘制注册失败时统一触发可见回退以杜绝空白行。
+- 修复 `--unsigned` ad-hoc 签名版本每次更新后打开都会反复弹出 macOS 钥匙串密码请求（`org.telegram.passcode.v1` 应用密码凭据、Reza AI 服务 API 密钥 `Reza.Services`、TON 钱包密钥 `org.telegram.ton-wallet.*` 及 Mini App 安全存储 `TMASecureStorage`）的问题：在无数据保护钥匙串权限的 ad-hoc 构建中改用应用隔离容器内的 `0600` 本地密钥库（`.adhoc-keychain.v1`），并支持从旧版登录钥匙串单次无感迁移（无旧项时不弹窗，有旧项时最多迁移一次后后续更新不再弹窗）。
 
 ## 13.5.0 (283727) — 2026-12-13
 

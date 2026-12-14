@@ -88,11 +88,7 @@ struct WebAppSecureStorageTransfer {
             let destination = toPrefix + account.dropFirst(source.count)
             let current = try keychain.read(service: Self.service, account: destination)
             if current == nil {
-                var query = WebAppKeychain.query(service: Self.service, account: destination)
-                query[kSecValueData as String] = value
-                query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-                let status = keychain.add(query)
-                guard status == errSecSuccess else { throw WebAppKeychain.Failure(status: status) }
+                try keychain.create(value, service: Self.service, account: destination)
             } else if current != value {
                 conflicts += 1
                 continue
@@ -129,17 +125,9 @@ struct WebAppSecureStorageTransfer {
             }
             records.append((account, toPrefix + account.dropFirst(fromPrefix.count), data))
         }
-        var journal = WebAppKeychain.query(service: Self.journalService, account: toPrefix)
-        journal[kSecValueData as String] = Data(fromPrefix.utf8)
-        journal[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-        let status = keychain.add(journal)
-        guard status == errSecSuccess else { throw WebAppKeychain.Failure(status: status) }
+        try keychain.create(Data(fromPrefix.utf8), service: Self.journalService, account: toPrefix)
         for record in records {
-            var query = WebAppKeychain.query(service: Self.service, account: record.destination)
-            query[kSecValueData as String] = record.data
-            query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
-            let status = keychain.add(query)
-            guard status == errSecSuccess else { throw WebAppKeychain.Failure(status: status) }
+            try keychain.create(record.data, service: Self.service, account: record.destination)
             guard try keychain.read(service: Self.service, account: record.destination) == record.data else {
                 throw WebAppKeychain.Failure(status: errSecDecode)
             }
