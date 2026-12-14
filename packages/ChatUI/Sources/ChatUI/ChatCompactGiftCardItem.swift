@@ -120,7 +120,7 @@ final class ChatCompactGiftCardItem: ChatCompactPillCardItem, ChatLoomGiftSticke
 
     static func supports(_ data: ChatServicePayloads.GiftData) -> Bool {
         if case .boughtOnchainGift = data.source { return false }
-        return data.source.uniqueGift == nil || data.uniqueAttributes != nil
+        return true
     }
 
     private init(_ size: NSSize, entry: ChatHistoryEntry, interaction: ChatInteraction, presentation: TelegramPresentationTheme, message: Message,
@@ -243,10 +243,10 @@ final class ChatCompactGiftCardItem: ChatCompactPillCardItem, ChatLoomGiftSticke
         let bubbleX = origin.x + Metrics.avatarSize + Metrics.avatarSpacing
         let bubble = CGRect(x: bubbleX, y: origin.y, width: size.width - Metrics.avatarSize - Metrics.avatarSpacing, height: size.height)
         card.add(.imageSource(ChatLoomDrawnGiftBubble.name, bubble))
-        guard let textSize = ChatLoomDrawnCard.measured(message.text) else { return false }
+        guard let textSize = ChatLoomDrawnCard.measured(message.text) else { return true }
         let bodyX = bubble.minX + Metrics.tailWidth
         let textOrigin = CGPoint(x: floor(bodyX + (bubble.maxX - bodyX - textSize.width) / 2), y: floor(bubble.minY + (bubble.height - textSize.height) / 2))
-        guard ChatLoomDrawnCard.valid(CGRect(origin: textOrigin, size: textSize)) else { return false }
+        guard ChatLoomDrawnCard.valid(CGRect(origin: textOrigin, size: textSize)) else { return true }
         card.add(.text(message.text, textOrigin))
         return true
     }
@@ -283,7 +283,7 @@ final class ChatCompactGiftCardItem: ChatCompactPillCardItem, ChatLoomGiftSticke
         var card = ChatLoomDrawnCard(kind: .gift, families: .serviceCards)
         guard let frame = openCard(&card, kind: .gift, width: width, radius: 24) else { return nil }
         let sticker = CGRect(x: floor((frame.width - stickerSize.width) / 2), y: 10, width: stickerSize.width, height: stickerSize.height)
-        let unique = data.source.uniqueGift != nil && data.uniqueAttributes != nil
+        let unique = data.source.uniqueGift != nil
         if unique, let gift = data.source.uniqueGift {
             let backdrop = CGRect(origin: .zero, size: frame.size).insetBy(dx: 4, dy: 4)
             let style = UniqueGiftBackgroundStyle.message(patternCenterY: sticker.midY - backdrop.minY + 32, cornerRadius: 20)
@@ -322,12 +322,12 @@ final class ChatCompactGiftCardItem: ChatCompactPillCardItem, ChatLoomGiftSticke
             offset = authorSize.height
             bottom = origin.y + authorSize.height
         }
-        if let info = data.info {
-            guard let infoSize = ChatLoomDrawnCard.measured(info) else { return nil }
+        if let info = data.info, let infoSize = ChatLoomDrawnCard.measured(info) {
             let origin = CGPoint(x: floor((frame.width - infoSize.width) / 2), y: textOrigin.y + textSize.height + 4 + offset)
-            guard ChatLoomDrawnCard.valid(CGRect(origin: origin, size: infoSize)) else { return nil }
-            card.add(.text(info, origin))
-            bottom = origin.y + infoSize.height
+            if ChatLoomDrawnCard.valid(CGRect(origin: origin, size: infoSize)) {
+                card.add(.text(info, origin))
+                bottom = origin.y + infoSize.height
+            }
         }
         if let attributes = data.uniqueAttributes {
             let top = textOrigin.y + textSize.height + 5 + offset

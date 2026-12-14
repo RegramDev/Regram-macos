@@ -154,10 +154,12 @@ struct ChatLoomDrawnCard {
 
     static func hostLayout(_ layout: TextViewLayout, palette: Int, links: [(range: NSRange, target: String)], embedsEmoji: Bool,
                            families: ChatLoomBubbleFamilies) -> LoomHostTextLayout? {
-        guard embedsEmoji else { return ChatLoomDrawnService.hostLayout(layout, paletteIdentity: palette, links: links) }
-        guard layout.maskBlockImage.1 == nil, layout.blockQuotes.isEmpty, !layout.isBigEmoji, layout.cutout == nil,
+        if !embedsEmoji, layout.embeddedItems.isEmpty, let simple = ChatLoomDrawnService.hostLayout(layout, paletteIdentity: palette, links: links) {
+            return simple
+        }
+        guard layout.maskBlockImage.1 == nil, !layout.isBigEmoji, layout.cutout == nil,
               layout.maxGlyphDrawCount == nil, layout.selectedRange.range.location == NSNotFound,
-              layout.additionalSelections.isEmpty, !layout.hasHexColorMarks, !layout.hasSpoilerRanges,
+              layout.additionalSelections.isEmpty,
               let used = ChatLoomTextBubble.textFamilies(layout), families.isSuperset(of: used) else { return nil }
         return ChatLoomTextBubble.hostLayout(layout, drawingSize: layout.layoutSize, paletteIdentity: palette, families: used, links: links)
     }

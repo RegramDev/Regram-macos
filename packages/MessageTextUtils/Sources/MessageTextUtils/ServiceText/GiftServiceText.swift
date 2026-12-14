@@ -66,12 +66,8 @@ extension ServiceTextContext {
                     }
 
                 }
-            } else {
-                if authorId == accountPeerId {
-                    text = L.chat.serviceStarGiftSentYou(L.star.listItemCount(Int(gift.generic!.price)))
-                } else {
-                    text = L.chat.serviceStarGiftSent(authorName, L.star.listItemCount(Int(gift.generic!.price)))
-                }
+            } else if case let .unique(unique) = gift {
+                text = L.chatList.textUniqueGift(unique.title + " #\(unique.number)")
             }
         case let .starGiftUnique(gift, isUpgrade, isTransferred, _, _, _, _, isPrepaidUpgrade, _, senderId, _, _, _, _, _, _, _, _, isCrafted, giftText, _, _):
 

@@ -2,6 +2,7 @@
 #import "SUUnarchiverProtocol.h"
 
 extern char *TGExtractUpdate(const char *, const char *, const char *, const char *);
+extern char *TGVerifyUpdate(const char *, const char *);
 
 @interface TGUpdateUnarchiver : NSObject <SUUnarchiverProtocol>
 @property(nonatomic, copy) NSString *archive;

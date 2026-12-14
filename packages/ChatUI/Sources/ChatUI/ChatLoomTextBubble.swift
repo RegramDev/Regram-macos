@@ -1217,6 +1217,7 @@ final class ChatLoomDrawnRows {
     let showsHostedBackdrops: Bool
     let families: ChatLoomBubbleFamilies
     var rowItem: ((Int) -> HostedRowItem?)?
+    var onCompactAdmitRejected: ((Int) -> Void)?
     lazy var visual = ChatLoomVisualStore(owner: self)
     lazy var serviceState = ChatLoomDrawnServiceState()
     lazy var cardState = ChatLoomDrawnCardState()
@@ -1652,18 +1653,24 @@ final class ChatLoomDrawnRows {
             default: return .hosted
             }
         case let .card(row):
-            guard acceptsCard(row) else { return .hosted }
+            guard acceptsCard(row) else {
+                onCompactAdmitRejected?(key)
+                return .hosted
+            }
             nextRegistration += 1
             switch row.admit(key: key, revision: presentation.revision, prefix: "\(scope)/\(key).\(nextRegistration)", palette: palette, owner: self,
                              remainingEntries: committedEntryLimit - committedEntries, remainingCost: committedCostLimit - committedCost) {
             case let .registered(registered): return .drawn(registered)
             case .textRejected: return .capacityRejected
-            default: return .hosted
+            default:
+                onCompactAdmitRejected?(key)
+                return .hosted
             }
         case let .audio(audio):
             guard admits(audio.families, key: key) else {
                 if measures { familyRejects += 1 }
                 rejection = "family"
+                onCompactAdmitRejected?(key)
                 return .hosted
             }
             nextRegistration += 1
@@ -1679,14 +1686,17 @@ final class ChatLoomDrawnRows {
             case .unsupported:
                 if measures { unsupportedRejects += 1 }
                 rejection = "unsupported"
+                onCompactAdmitRejected?(key)
                 return .hosted
             default:
+                onCompactAdmitRejected?(key)
                 return .hosted
             }
         case let .bubble(bubble):
             guard admits(bubble.families, key: key) else {
                 if measures { familyRejects += 1 }
                 rejection = "family"
+                onCompactAdmitRejected?(key)
                 return .hosted
             }
             nextRegistration += 1
@@ -1712,11 +1722,13 @@ final class ChatLoomDrawnRows {
                 if measures { unsupportedRejects += 1 }
                 rejection = "unsupported"
             }
+            onCompactAdmitRejected?(key)
             return .hosted
         case let .visual(bubble):
             guard admits(bubble.families, key: key) else {
                 if measures { familyRejects += 1 }
                 rejection = "family"
+                onCompactAdmitRejected?(key)
                 return .hosted
             }
             nextRegistration += 1
@@ -1740,11 +1752,13 @@ final class ChatLoomDrawnRows {
                 if measures { unsupportedRejects += 1 }
                 rejection = "unsupported"
             }
+            onCompactAdmitRejected?(key)
             return .hosted
         case let .sticker(sticker):
             guard admits(sticker.families, key: key) else {
                 if measures { familyRejects += 1 }
                 rejection = "family"
+                onCompactAdmitRejected?(key)
                 return .hosted
             }
             nextRegistration += 1
@@ -1768,6 +1782,7 @@ final class ChatLoomDrawnRows {
                 if measures { unsupportedRejects += 1 }
                 rejection = "unsupported"
             }
+            onCompactAdmitRejected?(key)
             return .hosted
         }
     }
