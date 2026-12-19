@@ -3,8 +3,13 @@ import Foundation
 public struct RGChatPreferences: Codable, Equatable {
     public var formatting: String?
     public var panguSpacing: Bool?
-    public init(formatting: String? = nil, panguSpacing: Bool? = nil) { self.formatting = formatting; self.panguSpacing = panguSpacing }
-    public var isEmpty: Bool { self.formatting == nil && self.panguSpacing == nil }
+    public var adRecording: Bool?
+    public init(formatting: String? = nil, panguSpacing: Bool? = nil, adRecording: Bool? = nil) {
+        self.formatting = formatting
+        self.panguSpacing = panguSpacing
+        self.adRecording = adRecording
+    }
+    public var isEmpty: Bool { self.formatting == nil && self.panguSpacing == nil && self.adRecording == nil }
     public static func key(accountId: Int64, peerId: Int64) -> String {
         RegramPeerPreferenceKey.isCloudPeer(peerId) ? String(peerId) : "\(accountId):\(peerId)"
     }

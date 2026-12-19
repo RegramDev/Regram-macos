@@ -27,6 +27,7 @@ public struct RegramAppUpdateSnapshot: Equatable {
     public let currentVersionLabel: String
     public let currentVersion: String
     public let githubTitle: String
+    public let sourceTitle: String
 
     public init(
         status: String,
@@ -48,7 +49,8 @@ public struct RegramAppUpdateSnapshot: Equatable {
         automaticNotice: String,
         currentVersionLabel: String,
         currentVersion: String,
-        githubTitle: String
+        githubTitle: String,
+        sourceTitle: String
     ) {
         self.status = status
         self.actionTitle = actionTitle
@@ -70,6 +72,7 @@ public struct RegramAppUpdateSnapshot: Equatable {
         self.currentVersionLabel = currentVersionLabel
         self.currentVersion = currentVersion
         self.githubTitle = githubTitle
+        self.sourceTitle = sourceTitle
     }
 
     var loomValue: Value {
@@ -93,7 +96,8 @@ public struct RegramAppUpdateSnapshot: Equatable {
             "automaticNotice": .string(automaticNotice),
             "currentVersionLabel": .string(currentVersionLabel),
             "currentVersion": .string(currentVersion),
-            "githubTitle": .string(githubTitle)
+            "githubTitle": .string(githubTitle),
+            "sourceTitle": .string(sourceTitle)
         ])
     }
 }
@@ -106,6 +110,7 @@ public struct RegramAppUpdateActions {
     public let toggleAutomaticDownload: () -> Void
     public let toggleInstallOnQuit: () -> Void
     public let openGitHub: () -> Void
+    public let openSource: () -> Void
 
     public init(
         check: @escaping () -> Void,
@@ -114,7 +119,8 @@ public struct RegramAppUpdateActions {
         toggleAutomaticCheck: @escaping () -> Void,
         toggleAutomaticDownload: @escaping () -> Void,
         toggleInstallOnQuit: @escaping () -> Void,
-        openGitHub: @escaping () -> Void
+        openGitHub: @escaping () -> Void,
+        openSource: @escaping () -> Void
     ) {
         self.check = check
         self.download = download
@@ -123,6 +129,7 @@ public struct RegramAppUpdateActions {
         self.toggleAutomaticDownload = toggleAutomaticDownload
         self.toggleInstallOnQuit = toggleInstallOnQuit
         self.openGitHub = openGitHub
+        self.openSource = openSource
     }
 }
 
@@ -147,6 +154,7 @@ public func RegramAppUpdateLoomController(
     libraries.implementAction("rezaAppUpdate.toggleAutomaticDownload") { _, _ in actions.toggleAutomaticDownload() }
     libraries.implementAction("rezaAppUpdate.toggleInstallOnQuit") { _, _ in actions.toggleInstallOnQuit() }
     libraries.implementAction("rezaAppUpdate.openGitHub") { _, _ in actions.openGitHub() }
+    libraries.implementAction("rezaAppUpdate.openSource") { _, _ in actions.openSource() }
     guard let controller = LoomScreens.make(
         .bundled(id: "reza.appupdate", bundle: .module),
         environment: environment,

@@ -12,6 +12,7 @@ import TelegramCore
 import TelegramTheme
 
 private struct FilterDraft: Equatable {
+    var name = ""
     var pattern = ""
     var regex = false
     var editing = false
@@ -38,15 +39,29 @@ public func RegramFilterController(context: any AccountContextProtocol, focusSet
     func remove(_ id: String) {
         RegramPreferences.shared.update(accountId: accountId) { $0.filterRules.removeAll { $0.id == id } }
     }
+    func clearAll() {
+        let count = currentRules().count
+        guard count > 0 else { return }
+        let message = regramString("MessageFilter.ClearAllConfirm").replacingOccurrences(of: "%@", with: String(count))
+        verifyAlert(for: context.window, header: regramString("MessageFilter.ClearAll"), information: message, ok: regramString("MessageFilter.ClearAllAction"), successHandler: { _ in
+            RegramPreferences.shared.update(accountId: accountId) { $0.filterRules = [] }
+            showModalText(for: context.window, text: regramString("MessageFilter.ClearedAll"))
+        })
+    }
     func add() {
         let value = draft.with { $0 }
-        let rule = RGMessageFilterRule(pattern: value.pattern.trimmingCharacters(in: .whitespacesAndNewlines), isRegex: value.regex)
+        let rule = RGMessageFilterRule(
+            pattern: value.pattern.trimmingCharacters(in: .whitespacesAndNewlines),
+            isRegex: value.regex,
+            name: value.name
+        )
         guard rule.isValid else { return }
         RegramPreferences.shared.update(accountId: accountId) { settings in
             guard !settings.filterRules.contains(where: { $0.hasSameDefinition(as: rule) }) else { return }
             settings.filterRules.append(rule)
         }
         update {
+            $0.name = ""
             $0.pattern = ""
             $0.inputSync += 1
         }
@@ -55,7 +70,11 @@ public func RegramFilterController(context: any AccountContextProtocol, focusSet
     let host = RegramLoomPageControllerHost()
     let signal = combineLatest(promise.get(), regramPreferenceChanges(accountId: accountId), appearanceSignal) |> map { value, settings, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
         let page = RegramLoomDeclarativePage()
-        let rule = RGMessageFilterRule(pattern: value.pattern.trimmingCharacters(in: .whitespacesAndNewlines), isRegex: value.regex)
+        let rule = RGMessageFilterRule(
+            pattern: value.pattern.trimmingCharacters(in: .whitespacesAndNewlines),
+            isRegex: value.regex,
+            name: value.name
+        )
         let reSieveStatus = regramString(settings["reSieveEnabled"].bool ? "ReSieve.Enabled" : "ReSieve.Disabled")
         page.section(id: "reSieve") { rows in
             rows.append(page.linkRow(id: "messageFilter.reSieve", title: regramString("ReSieve.Title"), value: reSieveStatus, action: {
@@ -67,6 +86,14 @@ public func RegramFilterController(context: any AccountContextProtocol, focusSet
         let subtitle = regramString("MessageFilter.SubTitle") + (value.regex ? "\n" + regramString("MessageFilter.Regex.Notice") : "")
         let canAdd = rule.isValid && !settings.filterRules.contains(where: { $0.hasSameDefinition(as: rule) })
         page.section(id: "addRule", footer: subtitle) { rows in
+            rows.append(page.inputRow(
+                id: "messageFilter.name",
+                text: value.name,
+                placeholder: regramString("MessageFilter.Rule.NamePlaceholder"),
+                limit: 120,
+                onChange: { text in update { $0.name = text } },
+                onSubmit: add
+            ))
             rows.append(page.inputRow(
                 id: "messageFilter.input",
                 text: value.pattern,
@@ -82,17 +109,23 @@ public func RegramFilterController(context: any AccountContextProtocol, focusSet
         }
 
         let rules = Array(settings.filterRules.reversed())
-        let headerMenu: [(id: String, title: String, destructive: Bool, handler: () -> Void)] = [
+        var headerMenu: [(id: String, title: String, destructive: Bool, handler: () -> Void)] = [
             ("export", regramString("MessageFilter.Export"), false, { if !currentRules().isEmpty { regramExportRules(context: context) } }),
             ("import", regramString("MessageFilter.Import"), false, { regramImportRules(context: context) }),
             ("test", regramString("MessageFilter.Test.Title"), false, { context.bindings.rootNavigation().push(RegramMessageFilterTestController(context: context, rules: currentRules())) })
         ]
+        if !rules.isEmpty {
+            headerMenu.append(("clearAll", regramString("MessageFilter.ClearAll"), true, clearAll))
+        }
         page.section(id: "rules", header: regramString("MessageFilter.Keywords.Title"), footer: rules.isEmpty ? "" : regramString("MessageFilter.Rules.Notice"), headerMenu: headerMenu) { rows in
             if rules.isEmpty {
                 rows.append(page.emptyRow(id: "filter_rules_empty", title: regramString("filter.empty")))
             } else {
                 for rule in rules {
+                    let preview = rule.pattern.prefix(120).prefix(while: { !$0.isNewline })
+                    let patternPreview = preview.endIndex == rule.pattern.endIndex ? rule.pattern : "\(preview)…"
                     var details: [String] = []
+                    if rule.displayName != nil { details.append(patternPreview) }
                     if !rule.isEnabled { details.append(regramString("MessageFilter.Rule.Disabled")) }
                     if rule.isException { details.append(regramString("MessageFilter.Rule.Keep")) }
                     if rule.isRegex { details.append(regramString("MessageFilter.Rule.Regex")) }
@@ -110,8 +143,7 @@ public func RegramFilterController(context: any AccountContextProtocol, focusSet
                         ("regex", regramString(rule.isRegex ? "MessageFilter.Rule.MakePlain" : "MessageFilter.Rule.MakeRegex"), false, { edit(rule.id) { $0.isRegex.toggle() } }),
                         ("delete", regramString("MessageFilter.Rule.Delete"), true, { remove(rule.id) })
                     ]
-                    let preview = rule.pattern.prefix(120).prefix(while: { !$0.isNewline })
-                    let title = preview.endIndex == rule.pattern.endIndex ? rule.pattern : "\(preview)…"
+                    let title = rule.displayName ?? patternPreview
                     let color = rule.isEnabled ? "text" : "secondary"
                     if value.editing {
                         rows.append(page.valueRow(id: "filter_rule_" + rule.id, title: title, desc: details.joined(separator: " · "), value: regramString("MessageFilter.Rule.Delete"), color: color, valueColor: "red", menu: menu, action: { remove(rule.id) }))
@@ -140,20 +172,23 @@ public func RegramFilterController(context: any AccountContextProtocol, focusSet
 }
 
 private struct RuleEditState: Equatable {
+    var name: String
     var pattern: String
     var shakeRevision = 0
 }
 
 public func RegramRuleController(context: any AccountContextProtocol, rule: RGMessageFilterRule) -> ViewController {
-    let initial = RuleEditState(pattern: rule.pattern)
+    let initial = RuleEditState(name: rule.displayName ?? "", pattern: rule.pattern)
     let stateBox = Atomic(value: initial)
     let promise = ValuePromise(initial, ignoreRepeated: true)
     func update(_ transform: (inout RuleEditState) -> Void) {
         promise.set(stateBox.modify { current in var copy = current; transform(&copy); return copy })
     }
     func save() {
+        let state = stateBox.with { $0 }
         var result = rule
-        result.pattern = stateBox.with { $0.pattern }.trimmingCharacters(in: .whitespacesAndNewlines)
+        result.name = RGMessageFilterRule.normalizedName(state.name)
+        result.pattern = state.pattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard result.isValid else {
             update { $0.shakeRevision += 1 }
             return
@@ -166,6 +201,7 @@ public func RegramRuleController(context: any AccountContextProtocol, rule: RGMe
                 return
             }
             guard let index = rules.firstIndex(where: { $0.id == rule.id }) else { return }
+            rules[index].name = result.name
             rules[index].pattern = result.pattern
             settings.filterRules = rules
         }
@@ -179,7 +215,17 @@ public func RegramRuleController(context: any AccountContextProtocol, rule: RGMe
     let host = RegramLoomPageControllerHost()
     let signal = combineLatest(promise.get(), appearanceSignal) |> map { state, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
         let page = RegramLoomDeclarativePage()
-        page.section(id: "rule", footer: regramString(rule.isRegex ? "MessageFilter.Rule.EditMessageRegex" : "MessageFilter.Rule.EditMessage")) { rows in
+        page.section(id: "ruleName", header: regramString("MessageFilter.Rule.NameHeader")) { rows in
+            rows.append(page.inputRow(
+                id: "filter_name",
+                text: state.name,
+                placeholder: regramString("MessageFilter.Rule.NamePlaceholder"),
+                limit: 120,
+                onChange: { value in update { $0.name = value } },
+                onSubmit: save
+            ))
+        }
+        page.section(id: "rule", header: regramString("MessageFilter.Rule.PatternHeader"), footer: regramString(rule.isRegex ? "MessageFilter.Rule.EditMessageRegex" : "MessageFilter.Rule.EditMessage")) { rows in
             rows.append(page.inputRow(
                 id: "filter_pattern",
                 text: state.pattern,
@@ -276,7 +322,9 @@ public func RegramMessageFilterTestController(context: any AccountContextProtoco
                     case .invalidRegex: key = "MessageFilter.Rule.InvalidRegex"
                     case .timedOut: key = "MessageFilter.Test.TimedOut"
                     }
-                    rows.append(page.valueRow(id: "filter_result_" + rule.id, title: rule.pattern, desc: regramString(rule.isException ? "MessageFilter.Rule.Keep" : "MessageFilter.Rule.Hide"), value: regramString(key)))
+                    let title = rule.displayName ?? rule.pattern
+                    let desc = rule.displayName != nil ? "\(rule.pattern) · \(regramString(rule.isException ? "MessageFilter.Rule.Keep" : "MessageFilter.Rule.Hide"))" : regramString(rule.isException ? "MessageFilter.Rule.Keep" : "MessageFilter.Rule.Hide")
+                    rows.append(page.valueRow(id: "filter_result_" + rule.id, title: title, desc: desc, value: regramString(key)))
                 }
             }
         }

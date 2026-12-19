@@ -42,9 +42,9 @@ public func regramOutgoingInput(_ input: ChatTextInputState, context: any Accoun
         result = regramPanguInput(input)
     }
     let format = preferences.formatting ?? settings["defaultOutgoingFormatting"].string
-    guard format != "none", !result.inputText.isEmpty else { return result }
+    guard format != "none", !result.inputText.isEmpty, !result.inputText.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") else { return result }
     let length = result.inputText.utf16.count
-    let protected = result.messageTextEntities().map(\.range).sorted { $0.lowerBound < $1.lowerBound }
+    let protected = result.messageTextEntities([.Links, .Mentions, .Hashtags, .Commands]).map(\.range).sorted { $0.lowerBound < $1.lowerBound }
     var ranges: [Range<Int>] = []
     var offset = 0
     for range in protected {

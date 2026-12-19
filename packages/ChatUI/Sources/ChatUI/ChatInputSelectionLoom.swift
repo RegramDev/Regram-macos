@@ -211,7 +211,7 @@ struct ChatInputSelectionPresentation: Equatable {
     let count: Int
     let restriction: String?
 
-    init?(_ state: ChatPresentationInterfaceState) {
+    init?(_ state: ChatPresentationInterfaceState, accountId: Int64? = nil) {
         guard let selection = state.selectionState else { return nil }
         count = selection.selectedIds.count
         if state.reportMode != nil {
@@ -220,7 +220,9 @@ struct ChatInputSelectionPresentation: Equatable {
             restriction = nil
         } else {
             canDelete = state.canInvokeBasicActions.delete
-            canForward = state.canInvokeBasicActions.forward
+            let resolvedAccountId = accountId ?? state.accountPeer?.id.toInt64()
+            let allowForceForward = resolvedAccountId.map { regramCanForceForwardSelection(state, accountId: $0) } ?? false
+            canForward = state.canInvokeBasicActions.forward || allowForceForward
             restriction = canForward ? nil : MessageActionsPanelView.restrictionText(for: state)
         }
     }
@@ -228,9 +230,10 @@ struct ChatInputSelectionPresentation: Equatable {
 
 extension ChatInteraction {
     var selectionPanelUpdates: Signal<ChatInputSelectionPresentation?, NoError> {
+        let accountId = context.peerId.toInt64()
         let selection = presentationUpdates
             |> deliverOnMainQueue
-            |> map { ChatInputSelectionPresentation($0.value) }
+            |> map { ChatInputSelectionPresentation($0.value, accountId: accountId) }
             |> distinctUntilChanged
         let coalesced = selection |> mapToSignal { update in
             Signal<ChatInputSelectionPresentation?, NoError>.single(update) |> delay(0, queue: .mainQueue())
@@ -247,8 +250,8 @@ struct ChatInputSelectionDisplay {
     var color: NSColor
     var restriction: String?
 
-    static func make(_ presentation: ChatPresentationInterfaceState, theme: TelegramPresentationTheme) -> ChatInputSelectionDisplay? {
-        guard let selection = ChatInputSelectionPresentation(presentation) else { return nil }
+    static func make(_ presentation: ChatPresentationInterfaceState, accountId: Int64? = nil, theme: TelegramPresentationTheme) -> ChatInputSelectionDisplay? {
+        guard let selection = ChatInputSelectionPresentation(presentation, accountId: accountId) else { return nil }
         return make(canDelete: selection.canDelete, canForward: selection.canForward, count: selection.count, restriction: selection.restriction, theme: theme)
     }
 
@@ -320,8 +323,12 @@ final class ChatInputSelectionLayoutCache {
             chatInteraction.deleteSelectedMessages(morphSource: morphSource)
         case "forward":
             guard display.forwardEnabled else { return }
-            if !chatInteraction.presentation.canInvokeBasicActions.forward, let text = display.restriction {
-                chatInteraction.showRestrictionToast(text)
+            if !chatInteraction.presentation.canInvokeBasicActions.forward {
+                if regramCanForceForwardSelection(chatInteraction.presentation, accountId: chatInteraction.context.peerId.toInt64()) {
+                    chatInteraction.forceForwardSelectedMessages()
+                } else if let text = display.restriction {
+                    chatInteraction.showRestrictionToast(text)
+                }
             } else {
                 chatInteraction.forwardSelectedMessages()
             }
@@ -348,7 +355,7 @@ final class ChatInputSelectionProvider {
     var view: NSView { host.view }
 
     init?(chatInteraction: ChatInteraction, theme: TelegramPresentationTheme, role: String = "selection") {
-        let display = ChatInputSelectionDisplay.make(chatInteraction.presentation, theme: theme) ?? ChatInputSelectionDisplay.make(canDelete: false, canForward: false, count: 0, restriction: nil, theme: theme)
+        let display = ChatInputSelectionDisplay.make(chatInteraction.presentation, accountId: chatInteraction.context.peerId.toInt64(), theme: theme) ?? ChatInputSelectionDisplay.make(canDelete: false, canForward: false, count: 0, restriction: nil, theme: theme)
         let cache = ChatInputSelectionLayoutCache()
         guard let host = ChatInputSelectionLoomHost(context: chatInteraction.context, layout: cache.layout(size: NSMakeSize(200, 52), display: display, ink: theme.colors.text)) else { return nil }
         self.host = host
@@ -397,7 +404,7 @@ final class ChatInputSelectionProvider {
     }
 
     private func refresh() {
-        if let presentation = chatInteraction?.presentation, let display = ChatInputSelectionDisplay.make(presentation, theme: chatTheme) {
+        if let chatInteraction, let display = ChatInputSelectionDisplay.make(chatInteraction.presentation, accountId: chatInteraction.context.peerId.toInt64(), theme: chatTheme) {
             self.display = display
         }
         syncGlass()

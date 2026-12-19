@@ -771,8 +771,8 @@ final class PeerMediaLoomRulesTests: XCTestCase {
 
     func testProfileMemberStatusOnlineCountThreshold() {
         XCTAssertFalse(peerMediaProfileUsesRecentOnlineCount(memberCount: nil))
-        XCTAssertFalse(peerMediaProfileUsesRecentOnlineCount(memberCount: 200))
-        XCTAssertTrue(peerMediaProfileUsesRecentOnlineCount(memberCount: 201))
+        XCTAssertFalse(peerMediaProfileUsesRecentOnlineCount(memberCount: 50))
+        XCTAssertTrue(peerMediaProfileUsesRecentOnlineCount(memberCount: 51))
     }
 }
 

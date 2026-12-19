@@ -3,7 +3,9 @@ import TGUIKit
 import LocalAnimations
 import InlineStickerLayer
 import InputView
+import InputDataUI
 import LoomCore
+import LoomTelegram
 import TelegramCore
 import Postbox
 @testable import ChatListUI
@@ -20,7 +22,7 @@ final class ChatListRowLoomMenuTests: XCTestCase {
     }
 
     private func soundMenu(_ log: @escaping (String) -> Void) -> ContextMenuItem {
-        let sound = ContextMenuItem("Sound", handler: {}, itemImage: MenuAnimation.menu_music.value)
+        let sound = ContextMenuItem("Sound", handler: nil, itemImage: MenuAnimation.menu_music.value)
         let list = ContextMenu()
         list.addItem(ContextMenuItem("Default", handler: { log("pick Default") }, hover: { log("hover Default") }, state: .on))
         list.addItem(ContextSeparatorItem())
@@ -149,5 +151,37 @@ final class ChatListRowLoomMenuTests: XCTestCase {
         let marked = try XCTUnwrap(ChatListRowLoomMenu().records(folders(true)))
         XCTAssertEqual(marked, plain)
         XCTAssertEqual(make(true, "Work", checked: false, enabled: true).rowFields["spansTop"] as? Int, 0)
+    }
+
+    func testMuteItemWithSubmenuKeepsDirectPickAction() throws {
+        var log: [String] = []
+        let unmute = ContextMenuItem("Unmute", handler: { log.append("toggleMute") }, itemImage: MenuAnimation.menu_unmuted.value)
+        let submenu = ContextMenu()
+        submenu.addItem(soundMenu { log.append($0) })
+        unmute.submenu = submenu
+
+        let menu = ChatListRowLoomMenu()
+        let value = try XCTUnwrap(menu.records([unmute]))
+        let records = try XCTUnwrap(value.asList)
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(field(records[0], "picksWithSubmenu"), .bool(true))
+        let unmuteId = try XCTUnwrap(field(records[0], "id"))
+
+        let parsed = LoomMenuItem.parse(value)
+        XCTAssertEqual(parsed.count, 1)
+        XCTAssertTrue(parsed[0].picksWithSubmenu)
+        XCTAssertFalse(parsed[0].submenu[0].picksWithSubmenu)
+
+        let (entries, leaves) = LoomMenuDocument.entries(parsed, hasIcon: { _ in true })
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertTrue(entries[0].picksWithSubmenu)
+        XCTAssertFalse(entries[0].submenu[0].picksWithSubmenu)
+        guard case let .record(entryFields) = entries[0].data, let pickIndex = entryFields["pick"]?.asInt else {
+            return XCTFail("Missing pick index for unmute entry")
+        }
+        XCTAssertEqual(leaves[pickIndex].reply, unmuteId)
+
+        menu.pick(leaves[pickIndex].reply)
+        XCTAssertEqual(log, ["toggleMute"])
     }
 }

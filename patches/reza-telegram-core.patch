@@ -306,7 +306,7 @@ index 0000000000..0277f594f4
 +    }
 +}
 diff --git a/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift
-index eb4d939773..e29c6bb595 100644
+index eb4d939773..965aa7e532 100644
 --- a/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift
 +++ b/submodules/MTProtoRustEngine/Sources/MTProtoRustEngine/RustNetworkSession.swift
 @@ -100,6 +100,8 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
@@ -385,6 +385,15 @@ index eb4d939773..e29c6bb595 100644
          if self.isStopped.with({ $0 }) {
              return
          }
+@@ -968,7 +992,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
+             return
+         }
+         rustEngineLog("\(self.logPrefix) failed #\(event.requestId) \(event.code) \(event.text)")
+-        if rustEngineKeepsWaitingAfterLostAnswer(code: event.code, text: event.text) {
++        if self.isMain && rustEngineKeepsWaitingAfterLostAnswer(code: event.code, text: event.text) {
+             rustEngineImportantLog("\(self.logPrefix) #\(event.requestId) ran on the server but its answer is gone; it stays waiting")
+             self.finish(pending)
+             return
 @@ -1131,7 +1155,8 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
          guard let engine = self.engine, self.handle != 0 else {
              return
@@ -1581,7 +1590,7 @@ index 0000000000..13e0123502
 +@end
 diff --git a/submodules/MtProtoKit/Sources/MTRGProxyConnection.m b/submodules/MtProtoKit/Sources/MTRGProxyConnection.m
 new file mode 100644
-index 0000000000..7fea375cb9
+index 0000000000..f7ce6b9f48
 --- /dev/null
 +++ b/submodules/MtProtoKit/Sources/MTRGProxyConnection.m
 @@ -0,0 +1,190 @@
@@ -1691,7 +1700,7 @@ index 0000000000..7fea375cb9
 +    if (MTLogEnabled()) MTLog(@"[Regram proxy attempt %lu/%lu IPv%d]", (unsigned long)_index, (unsigned long)_addresses.count, [ip containsString:@":"] ? 6 : 4);
 +    __weak MTRGProxyConnection *weakSelf = self;
 +    __weak MTTcpConnection *attempt = _child;
-+    _attemptTimer = [[MTTimer alloc] initWithTimeout:4.0 repeat:false completion:^{
++    _attemptTimer = [[MTTimer alloc] initWithTimeout:8.0 repeat:false completion:^{
 +        MTRGProxyConnection *strongSelf = weakSelf;
 +        if (strongSelf && !strongSelf->_confirmed && strongSelf->_child == attempt) [strongSelf nextAddress];
 +    } queue:[MTTcpConnection tcpQueue].nativeQueue];
@@ -1719,7 +1728,7 @@ index 0000000000..7fea375cb9
 +        for (NSData *bytes in data) self->_replayBytes += bytes.length;
 +        [self->_replay addObject:packet];
 +        [self sendPacket:packet];
-+        if (self->_replayBytes > 8 * 1024 * 1024) [self finish:true];
++        if (self->_replayBytes > 16 * 1024 * 1024) [self finish:true];
 +    }];
 +}
 +
@@ -2031,6 +2040,776 @@ index 0000000000..aeb2cd3da3
 +- (void)testWireResponses { XCTAssertEqual(rgRunDNSTests(), 0); }
 +@end
 +#endif
+diff --git a/submodules/PasscodeCore/Sources/AdhocLocalKeychainStore.swift b/submodules/PasscodeCore/Sources/AdhocLocalKeychainStore.swift
+new file mode 100644
+index 0000000000..634bafd32e
+--- /dev/null
++++ b/submodules/PasscodeCore/Sources/AdhocLocalKeychainStore.swift
+@@ -0,0 +1,314 @@
++#if os(macOS)
++import Foundation
++import Security
++import CryptoKit
++import Darwin
++
++@available(macOS 10.15, *)
++public final class AdhocLocalKeychainStore: @unchecked Sendable {
++    public enum Lookup: Equatable {
++        case found(Data)
++        case notFound
++        case corrupted
++    }
++
++    private struct Entry: Codable {
++        let version: Int
++        let service: String
++        let account: String
++        let data: Data
++    }
++
++    private struct EntryKey: Hashable {
++        let service: String
++        let account: String
++    }
++
++    public static let storeDirectoryName = ".adhoc-keychain.v1"
++
++    private static let cachedAdhocSigned: Bool = {
++        var code: SecCode?
++        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else {
++            return false
++        }
++        var staticCode: SecStaticCode?
++        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else {
++            return false
++        }
++        var info: CFDictionary?
++        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
++              let dictionary = info as NSDictionary?,
++              let flags = dictionary[kSecCodeInfoFlags as String] as? UInt32 else {
++            return false
++        }
++        return (flags & SecCodeSignatureFlags.adhoc.rawValue) != 0
++    }()
++
++    private static let entitlementsLock = NSLock()
++    private static var cachedEntitlements: [String: Bool] = [:]
++
++    public static func processIsAdhocSigned() -> Bool {
++        return cachedAdhocSigned
++    }
++
++    public static func hasDataProtectionEntitlement(accessGroup: String?) -> Bool {
++        let cacheKey = accessGroup ?? ""
++        entitlementsLock.lock()
++        if let decision = cachedEntitlements[cacheKey] {
++            entitlementsLock.unlock()
++            return decision
++        }
++        entitlementsLock.unlock()
++        guard let task = SecTaskCreateFromSelf(nil) else {
++            return false
++        }
++        let decision: Bool
++        if let accessGroup, !accessGroup.isEmpty {
++            let groups = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String] ?? []
++            if groups.contains(accessGroup) {
++                decision = true
++            } else {
++                let identifier = (SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil)
++                    ?? SecTaskCopyValueForEntitlement(task, "application-identifier" as CFString, nil)) as? String
++                let appGroups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String] ?? []
++                decision = (identifier?.isEmpty == false) && appGroups.contains(accessGroup)
++            }
++        } else {
++            let identifier = (SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil)
++                ?? SecTaskCopyValueForEntitlement(task, "application-identifier" as CFString, nil)) as? String
++            let groups = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String] ?? []
++            decision = (identifier?.isEmpty == false) || !groups.isEmpty
++        }
++        entitlementsLock.lock()
++        cachedEntitlements[cacheKey] = decision
++        entitlementsLock.unlock()
++        return decision
++    }
++
++    public static func shouldUseLocalStore(accessGroup: String?) -> Bool {
++        return processIsAdhocSigned() && !hasDataProtectionEntitlement(accessGroup: accessGroup)
++    }
++
++    public static func defaultApplicationSupportDirectory() -> String? {
++        let identifier = Bundle.main.bundleIdentifier ?? "app.reza.macos"
++        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
++            .appendingPathComponent(identifier, isDirectory: true).path
++    }
++
++    public let rootURL: URL
++    private let lock = NSLock()
++    private var deniedUntil: [EntryKey: Date] = [:]
++
++    public init(directory: String) {
++        self.rootURL = URL(fileURLWithPath: directory, isDirectory: true)
++            .appendingPathComponent(Self.storeDirectoryName, isDirectory: true)
++    }
++
++    private func digestHex(_ value: String) -> String {
++        return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
++    }
++
++    private func serviceDirectoryURL(_ service: String) -> URL {
++        return self.rootURL.appendingPathComponent(self.digestHex(service), isDirectory: true)
++    }
++
++    private func entryURL(service: String, account: String) -> URL {
++        return self.serviceDirectoryURL(service).appendingPathComponent(self.digestHex(account))
++    }
++
++    private func decodeEntry(at url: URL) -> (exists: Bool, entry: Entry?) {
++        var attributes = stat()
++        guard lstat(url.path, &attributes) == 0 else {
++            return (errno != ENOENT, nil)
++        }
++        guard (attributes.st_mode & S_IFMT) == S_IFREG, attributes.st_nlink == 1 else {
++            return (true, nil)
++        }
++        guard let raw = try? Data(contentsOf: url),
++              let entry = try? JSONDecoder().decode(Entry.self, from: raw),
++              entry.version == 1 else {
++            return (true, nil)
++        }
++        return (true, entry)
++    }
++
++    public func read(service: String, account: String) -> Lookup {
++        let url = self.entryURL(service: service, account: account)
++        let decoded = self.decodeEntry(at: url)
++        guard decoded.exists else {
++            return .notFound
++        }
++        guard let entry = decoded.entry, entry.service == service, entry.account == account else {
++            return .corrupted
++        }
++        return .found(entry.data)
++    }
++
++    public func contains(service: String, account: String) -> Bool {
++        if case .found = self.read(service: service, account: account) {
++            return true
++        }
++        return false
++    }
++
++    public func write(_ data: Data, service: String, account: String) -> Bool {
++        let directory = self.serviceDirectoryURL(service)
++        do {
++            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
++        } catch {
++            return false
++        }
++        _ = chmod(self.rootURL.path, S_IRWXU)
++        _ = chmod(directory.path, S_IRWXU)
++        guard let encoded = try? JSONEncoder().encode(Entry(version: 1, service: service, account: account, data: data)) else {
++            return false
++        }
++        let tempURL = directory.appendingPathComponent(".entry.tmp." + UUID().uuidString)
++        let descriptor = open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
++        guard descriptor >= 0 else {
++            return false
++        }
++        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
++        handle.write(encoded)
++        _ = fsync(descriptor)
++        _ = fchmod(descriptor, S_IRUSR | S_IWUSR)
++        let targetURL = self.entryURL(service: service, account: account)
++        if rename(tempURL.path, targetURL.path) != 0 {
++            _ = unlink(tempURL.path)
++            return false
++        }
++        self.clearDenied(service: service, account: account)
++        return true
++    }
++
++    public func remove(service: String, account: String) -> Bool {
++        self.clearDenied(service: service, account: account)
++        let url = self.entryURL(service: service, account: account)
++        return unlink(url.path) == 0 || errno == ENOENT
++    }
++
++    public func accounts(service: String) -> [String] {
++        let directory = self.serviceDirectoryURL(service)
++        guard let children = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
++            return []
++        }
++        var result: [String] = []
++        for url in children where !url.lastPathComponent.hasPrefix(".") {
++            let decoded = self.decodeEntry(at: url)
++            if let entry = decoded.entry, entry.service == service {
++                result.append(entry.account)
++            }
++        }
++        return result
++    }
++
++    public func removeAll(servicePrefix: String) -> Bool {
++        guard let directories = try? FileManager.default.contentsOfDirectory(at: self.rootURL, includingPropertiesForKeys: nil) else {
++            return true
++        }
++        var ok = true
++        for directory in directories where !directory.lastPathComponent.hasPrefix(".") {
++            guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
++                continue
++            }
++            for file in files where !file.lastPathComponent.hasPrefix(".") {
++                let decoded = self.decodeEntry(at: file)
++                if let entry = decoded.entry, entry.service.hasPrefix(servicePrefix) {
++                    if unlink(file.path) != 0 && errno != ENOENT {
++                        ok = false
++                    } else {
++                        self.clearDenied(service: entry.service, account: entry.account)
++                    }
++                }
++            }
++            _ = rmdir(directory.path)
++        }
++        return ok
++    }
++
++    public func isRecentlyDenied(service: String, account: String) -> Bool {
++        self.lock.lock()
++        defer { self.lock.unlock() }
++        let key = EntryKey(service: service, account: account)
++        guard let until = self.deniedUntil[key] else {
++            return false
++        }
++        if until > Date() {
++            return true
++        }
++        self.deniedUntil.removeValue(forKey: key)
++        return false
++    }
++
++    public func markDenied(service: String, account: String) {
++        self.lock.lock()
++        defer { self.lock.unlock() }
++        self.deniedUntil[EntryKey(service: service, account: account)] = Date().addingTimeInterval(5)
++    }
++
++    public func clearDenied(service: String, account: String) {
++        self.lock.lock()
++        defer { self.lock.unlock() }
++        self.deniedUntil.removeValue(forKey: EntryKey(service: service, account: account))
++    }
++
++    public func legacyExists(query: [String: Any]) -> OSStatus {
++        var search = query
++        search[kSecReturnAttributes as String] = true
++        search[kSecMatchLimit as String] = kSecMatchLimitOne
++        var result: CFTypeRef?
++        return SecItemCopyMatching(search as CFDictionary, &result)
++    }
++
++    public func legacyDeleteIfPresent(
++        query: [String: Any],
++        legacyExists: (([String: Any]) -> OSStatus)? = nil,
++        delete: ([String: Any]) -> OSStatus = { SecItemDelete($0 as CFDictionary) }
++    ) -> OSStatus {
++        let status = legacyExists?(query) ?? self.legacyExists(query: query)
++        if status == errSecItemNotFound || status == errSecNoSuchKeychain {
++            return errSecItemNotFound
++        }
++        guard status == errSecSuccess else {
++            return status
++        }
++        return delete(query)
++    }
++
++    public func readMigratingLegacy(
++        service: String,
++        account: String,
++        legacyQuery: [String: Any],
++        legacyExists: (([String: Any]) -> OSStatus)? = nil,
++        legacyRead: () -> (OSStatus, Data?)
++    ) -> (OSStatus, Data?) {
++        switch self.read(service: service, account: account) {
++        case let .found(data):
++            return (errSecSuccess, data)
++        case .corrupted:
++            return (errSecDecode, nil)
++        case .notFound:
++            break
++        }
++        let existsStatus = legacyExists?(legacyQuery) ?? self.legacyExists(query: legacyQuery)
++        if existsStatus == errSecItemNotFound || existsStatus == errSecNoSuchKeychain {
++            return (errSecItemNotFound, nil)
++        }
++        guard existsStatus == errSecSuccess else {
++            return (existsStatus, nil)
++        }
++        if self.isRecentlyDenied(service: service, account: account) {
++            return (errSecUserCanceled, nil)
++        }
++        let (status, data) = legacyRead()
++        if status == errSecSuccess, let data {
++            _ = self.write(data, service: service, account: account)
++            return (errSecSuccess, data)
++        }
++        if status == errSecUserCanceled || status == errSecAuthFailed {
++            self.markDenied(service: service, account: account)
++        }
++        return (status, data)
++    }
++}
++#endif
+diff --git a/submodules/PasscodeCore/Sources/Passcode.swift b/submodules/PasscodeCore/Sources/Passcode.swift
+index 549dd26c85..ad87a7614b 100644
+--- a/submodules/PasscodeCore/Sources/Passcode.swift
++++ b/submodules/PasscodeCore/Sources/Passcode.swift
+@@ -14,12 +14,14 @@ public struct PasscodeConfiguration: Equatable, Sendable {
+     public let processRole: ProcessRole
+     public let biometricKeychainService: String?
+     public let keychainScope: String?
++    public let localStorageDirectory: String?
+ 
+-    public init(appGroupIdentifier: String, processRole: ProcessRole, biometricKeychainService: String? = nil, keychainScope: String? = nil) {
++    public init(appGroupIdentifier: String, processRole: ProcessRole, biometricKeychainService: String? = nil, keychainScope: String? = nil, localStorageDirectory: String? = nil) {
+         self.appGroupIdentifier = appGroupIdentifier
+         self.processRole = processRole
+         self.biometricKeychainService = biometricKeychainService
+         self.keychainScope = keychainScope
++        self.localStorageDirectory = localStorageDirectory
+     }
+ }
+ 
+@@ -30,6 +32,8 @@ public final class PasscodeEnvironment: @unchecked Sendable {
+     private var configuration: PasscodeConfiguration?
+     private var resolvePrivateAccessGroup: (() -> String?)?
+     private var resolvedPrivateAccessGroup: String?
++    private var fallbackLocalStorageDirectory: String?
++    private var cachedLocalKeychainStoreStorage: AnyObject?
+ 
+     init() {
+         
+@@ -63,6 +67,61 @@ public final class PasscodeEnvironment: @unchecked Sendable {
+         return scope
+     }
+ 
++    public var localStorageDirectory: String? {
++        self.mutex.lock()
++        defer { self.mutex.unlock() }
++        if let directory = self.configuration?.localStorageDirectory, !directory.isEmpty {
++            return directory
++        }
++        if let fallback = self.fallbackLocalStorageDirectory, !fallback.isEmpty {
++            return fallback
++        }
++        return nil
++    }
++
++    func setFallbackLocalStorageDirectory(_ directory: String) {
++        guard !directory.isEmpty else { return }
++        self.mutex.lock()
++        defer { self.mutex.unlock() }
++        if self.fallbackLocalStorageDirectory == nil {
++            self.fallbackLocalStorageDirectory = directory
++        }
++    }
++
++    #if os(macOS)
++    @available(macOS 10.15, *)
++    public func adhocLocalKeychainStore() -> AdhocLocalKeychainStore? {
++        self.mutex.lock()
++        let accessGroup = self.configuration?.appGroupIdentifier
++        let directory: String?
++        if let configured = self.configuration?.localStorageDirectory, !configured.isEmpty {
++            directory = configured
++        } else if let fallback = self.fallbackLocalStorageDirectory, !fallback.isEmpty {
++            directory = fallback
++        } else {
++            directory = nil
++        }
++        guard let directory else {
++            self.mutex.unlock()
++            return nil
++        }
++        if let cached = self.cachedLocalKeychainStoreStorage as? AdhocLocalKeychainStore,
++           cached.rootURL.deletingLastPathComponent().path == URL(fileURLWithPath: directory, isDirectory: true).path {
++            self.mutex.unlock()
++            return AdhocLocalKeychainStore.shouldUseLocalStore(accessGroup: accessGroup) ? cached : nil
++        }
++        self.mutex.unlock()
++        guard AdhocLocalKeychainStore.shouldUseLocalStore(accessGroup: accessGroup) else {
++            return nil
++        }
++        let store = AdhocLocalKeychainStore(directory: directory)
++        self.mutex.lock()
++        self.cachedLocalKeychainStoreStorage = store
++        self.mutex.unlock()
++        return store
++    }
++    #endif
++
+     public var isMainApp: Bool {
+         self.mutex.lock()
+         defer { self.mutex.unlock() }
+@@ -114,7 +173,35 @@ protocol PasscodeStorage {
+ @available(macOS 10.15, *)
+ final class PasscodeKeychain: PasscodeStorage {
+     private let environment: PasscodeEnvironment
++    #if os(macOS)
++    private let localStoreProvider: (() -> AdhocLocalKeychainStore?)?
++    private let legacyCopy: (([String: Any]) -> (OSStatus, Data?))?
++    private let legacyExistsOverride: (([String: Any]) -> OSStatus)?
++    private let legacyDeleteOverride: (([String: Any]) -> OSStatus)?
++
++    init(
++        environment: PasscodeEnvironment = .shared,
++        localStoreProvider: (() -> AdhocLocalKeychainStore?)? = nil,
++        legacyCopy: (([String: Any]) -> (OSStatus, Data?))? = nil,
++        legacyExists: (([String: Any]) -> OSStatus)? = nil,
++        legacyDelete: (([String: Any]) -> OSStatus)? = nil
++    ) {
++        self.environment = environment
++        self.localStoreProvider = localStoreProvider
++        self.legacyCopy = legacyCopy
++        self.legacyExistsOverride = legacyExists
++        self.legacyDeleteOverride = legacyDelete
++    }
++
++    private func resolveLocalStore() -> AdhocLocalKeychainStore? {
++        if let provider = self.localStoreProvider {
++            return provider()
++        }
++        return self.environment.adhocLocalKeychainStore()
++    }
++    #else
+     init(environment: PasscodeEnvironment = .shared) { self.environment = environment }
++    #endif
+ 
+     func query(_ account: String) throws -> [String: Any] {
+         var query: [String: Any] = [
+@@ -139,6 +226,33 @@ final class PasscodeKeychain: PasscodeStorage {
+     }
+ 
+     func read(_ account: String, context: LAContext? = nil) throws -> Data? {
++        #if os(macOS)
++        if !account.hasPrefix("biometric."), let localStore = self.resolveLocalStore() {
++            let service = try self.service(account)
++            let legacyQuery = try self.query(account)
++            let (status, data) = localStore.readMigratingLegacy(
++                service: service,
++                account: account,
++                legacyQuery: legacyQuery,
++                legacyExists: self.legacyExistsOverride
++            ) {
++                var search = legacyQuery
++                search[kSecReturnData as String] = true
++                search[kSecMatchLimit as String] = kSecMatchLimitOne
++                if let context { search[kSecUseAuthenticationContext as String] = context }
++                if let override = self.legacyCopy {
++                    return override(search)
++                }
++                var result: CFTypeRef?
++                let readStatus = SecItemCopyMatching(search as CFDictionary, &result)
++                return (readStatus, result as? Data)
++            }
++            if status == errSecItemNotFound { return nil }
++            if status == errSecUserCanceled { throw PasscodeError.cancelled }
++            guard status == errSecSuccess, let data else { throw PasscodeError.keychain(status) }
++            return data
++        }
++        #endif
+         if let value = try self.rawRead(account, context: context) {
+             return value
+         }
+@@ -185,6 +299,20 @@ final class PasscodeKeychain: PasscodeStorage {
+ 
+     func write(_ data: Data, account: String, biometric: Bool = false) throws {
+         let query = try self.query(account)
++        #if os(macOS)
++        if !biometric, !account.hasPrefix("biometric."), let localStore = self.resolveLocalStore() {
++            let service = try self.service(account)
++            guard localStore.write(data, service: service, account: account) else {
++                throw PasscodeError.keychain(errSecIO)
++            }
++            if let deleteOverride = self.legacyDeleteOverride {
++                _ = localStore.legacyDeleteIfPresent(query: query, legacyExists: self.legacyExistsOverride, delete: deleteOverride)
++            } else if self.legacyExistsOverride == nil {
++                _ = localStore.legacyDeleteIfPresent(query: query)
++            }
++            return
++        }
++        #endif
+         if !biometric {
+             let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+             if status == errSecSuccess { return }
+@@ -210,7 +338,26 @@ final class PasscodeKeychain: PasscodeStorage {
+     }
+ 
+     func remove(_ account: String) throws {
+-        let status = SecItemDelete(try self.query(account) as CFDictionary)
++        let query = try self.query(account)
++        #if os(macOS)
++        if !account.hasPrefix("biometric."), let localStore = self.resolveLocalStore() {
++            let service = try self.service(account)
++            guard localStore.remove(service: service, account: account) else {
++                throw PasscodeError.keychain(errSecIO)
++            }
++            let status: OSStatus
++            if let deleteOverride = self.legacyDeleteOverride {
++                status = localStore.legacyDeleteIfPresent(query: query, legacyExists: self.legacyExistsOverride, delete: deleteOverride)
++            } else {
++                status = localStore.legacyDeleteIfPresent(query: query, legacyExists: self.legacyExistsOverride)
++            }
++            guard status == errSecSuccess || status == errSecItemNotFound || status == errSecNoSuchKeychain else {
++                throw PasscodeError.keychain(status)
++            }
++            return
++        }
++        #endif
++        let status = SecItemDelete(query as CFDictionary)
+         guard status == errSecSuccess || status == errSecItemNotFound else { throw PasscodeError.keychain(status) }
+     }
+ }
+@@ -306,6 +453,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
+         self.mutex.lock()
+         self.lockPath = directory + "/passcode-v1.lock"
+         self.mutex.unlock()
++        PasscodeEnvironment.shared.setFallbackLocalStorageDirectory(directory)
+     }
+ 
+     /// Whether a credential record is present. Answering this must not depend on
+diff --git a/submodules/PasscodeCore/Tests/PasscodeCoreTests/AdhocLocalKeychainStoreTests.swift b/submodules/PasscodeCore/Tests/PasscodeCoreTests/AdhocLocalKeychainStoreTests.swift
+new file mode 100644
+index 0000000000..2aae8ade75
+--- /dev/null
++++ b/submodules/PasscodeCore/Tests/PasscodeCoreTests/AdhocLocalKeychainStoreTests.swift
+@@ -0,0 +1,213 @@
++#if os(macOS)
++import Foundation
++import Security
++import Darwin
++import XCTest
++@testable import PasscodeCore
++
++@available(macOS 10.15, *)
++final class AdhocLocalKeychainStoreTests: XCTestCase {
++    private var directoryURL: URL!
++
++    override func setUpWithError() throws {
++        self.directoryURL = FileManager.default.temporaryDirectory
++            .appendingPathComponent("passcode-adhoc-store-\(UUID().uuidString)", isDirectory: true)
++        try FileManager.default.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
++    }
++
++    override func tearDownWithError() throws {
++        if let directoryURL = self.directoryURL {
++            try? FileManager.default.removeItem(at: directoryURL)
++        }
++    }
++
++    func testWriteReadPermissionsAndRemove() throws {
++        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        let payload = Data("secret-passcode-record".utf8)
++        XCTAssertEqual(store.read(service: "svc.a", account: "credential"), .notFound)
++        XCTAssertFalse(store.contains(service: "svc.a", account: "credential"))
++        XCTAssertTrue(store.write(payload, service: "svc.a", account: "credential"))
++        XCTAssertEqual(store.read(service: "svc.a", account: "credential"), .found(payload))
++        XCTAssertTrue(store.contains(service: "svc.a", account: "credential"))
++        XCTAssertEqual(store.accounts(service: "svc.a"), ["credential"])
++
++        let serviceDirs = try FileManager.default.contentsOfDirectory(at: store.rootURL, includingPropertiesForKeys: nil)
++        XCTAssertEqual(serviceDirs.count, 1)
++        let entryFiles = try FileManager.default.contentsOfDirectory(at: serviceDirs[0], includingPropertiesForKeys: nil)
++        XCTAssertEqual(entryFiles.count, 1)
++        var st = stat()
++        XCTAssertEqual(lstat(entryFiles[0].path, &st), 0)
++        XCTAssertEqual(st.st_mode & 0o777, S_IRUSR | S_IWUSR)
++
++        XCTAssertTrue(store.remove(service: "svc.a", account: "credential"))
++        XCTAssertEqual(store.read(service: "svc.a", account: "credential"), .notFound)
++    }
++
++    func testRefusesSymlinkEntry() throws {
++        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        XCTAssertTrue(store.write(Data("v1".utf8), service: "svc.sym", account: "acct"))
++        let serviceDirs = try FileManager.default.contentsOfDirectory(at: store.rootURL, includingPropertiesForKeys: nil)
++        let entryFiles = try FileManager.default.contentsOfDirectory(at: serviceDirs[0], includingPropertiesForKeys: nil)
++        let entryURL = entryFiles[0]
++        let decoyURL = self.directoryURL.appendingPathComponent("decoy")
++        try Data("decoy".utf8).write(to: decoyURL)
++        try FileManager.default.removeItem(at: entryURL)
++        try FileManager.default.createSymbolicLink(at: entryURL, withDestinationURL: decoyURL)
++        XCTAssertEqual(store.read(service: "svc.sym", account: "acct"), .corrupted)
++    }
++
++    func testRemoveAllByServicePrefix() {
++        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        XCTAssertTrue(store.write(Data("w1".utf8), service: "org.telegram.ton-wallet.secret.a", account: "k1"))
++        XCTAssertTrue(store.write(Data("w2".utf8), service: "org.telegram.ton-wallet.descriptor.a", account: "k2"))
++        XCTAssertTrue(store.write(Data("keep".utf8), service: "org.telegram.passcode.v1", account: "credential"))
++
++        XCTAssertTrue(store.removeAll(servicePrefix: "org.telegram.ton-wallet."))
++        XCTAssertEqual(store.read(service: "org.telegram.ton-wallet.secret.a", account: "k1"), .notFound)
++        XCTAssertEqual(store.read(service: "org.telegram.ton-wallet.descriptor.a", account: "k2"), .notFound)
++        XCTAssertEqual(store.read(service: "org.telegram.passcode.v1", account: "credential"), .found(Data("keep".utf8)))
++    }
++
++    func testReadMigratingLegacySkipsReadWhenAbsentAndMigratesOnceWhenPresent() {
++        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        var legacyReadCalls = 0
++        let absent = store.readMigratingLegacy(
++            service: "svc.m",
++            account: "missing",
++            legacyQuery: [:],
++            legacyExists: { _ in errSecItemNotFound },
++            legacyRead: {
++                legacyReadCalls += 1
++                return (errSecSuccess, Data("nope".utf8))
++            }
++        )
++        XCTAssertEqual(absent.0, errSecItemNotFound)
++        XCTAssertNil(absent.1)
++        XCTAssertEqual(legacyReadCalls, 0)
++
++        var legacyExistsCalls = 0
++        let expected = Data("migrated-secret".utf8)
++        let first = store.readMigratingLegacy(
++            service: "svc.m",
++            account: "present",
++            legacyQuery: [:],
++            legacyExists: { _ in
++                legacyExistsCalls += 1
++                return errSecSuccess
++            },
++            legacyRead: {
++                legacyReadCalls += 1
++                return (errSecSuccess, expected)
++            }
++        )
++        XCTAssertEqual(first.0, errSecSuccess)
++        XCTAssertEqual(first.1, expected)
++        XCTAssertEqual(legacyExistsCalls, 1)
++        XCTAssertEqual(legacyReadCalls, 1)
++
++        let second = store.readMigratingLegacy(
++            service: "svc.m",
++            account: "present",
++            legacyQuery: [:],
++            legacyExists: { _ in
++                legacyExistsCalls += 1
++                return errSecSuccess
++            },
++            legacyRead: {
++                legacyReadCalls += 1
++                return (errSecSuccess, Data("different".utf8))
++            }
++        )
++        XCTAssertEqual(second.0, errSecSuccess)
++        XCTAssertEqual(second.1, expected)
++        XCTAssertEqual(legacyExistsCalls, 1)
++        XCTAssertEqual(legacyReadCalls, 1)
++    }
++
++    func testReadMigratingLegacySuppressesImmediateRetryAfterDenial() {
++        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        var legacyReadCalls = 0
++        let first = store.readMigratingLegacy(
++            service: "svc.deny",
++            account: "credential",
++            legacyQuery: [:],
++            legacyExists: { _ in errSecSuccess },
++            legacyRead: {
++                legacyReadCalls += 1
++                return (errSecUserCanceled, nil)
++            }
++        )
++        XCTAssertEqual(first.0, errSecUserCanceled)
++        XCTAssertEqual(legacyReadCalls, 1)
++
++        let second = store.readMigratingLegacy(
++            service: "svc.deny",
++            account: "credential",
++            legacyQuery: [:],
++            legacyExists: { _ in errSecSuccess },
++            legacyRead: {
++                legacyReadCalls += 1
++                return (errSecSuccess, Data("late".utf8))
++            }
++        )
++        XCTAssertEqual(second.0, errSecUserCanceled)
++        XCTAssertEqual(legacyReadCalls, 1)
++    }
++
++    func testPasscodeKeychainMigratesLegacyOnceAndPersistsLocally() throws {
++        let environment = PasscodeEnvironment()
++        try environment.configure(
++            PasscodeConfiguration(
++                appGroupIdentifier: "app.reza.macos.group",
++                processRole: .mainApp,
++                biometricKeychainService: "app.reza.macos.biometric",
++                keychainScope: "app.reza.macos.test",
++                localStorageDirectory: self.directoryURL.path
++            ),
++            privateAccessGroup: { "app.reza.macos.group" }
++        )
++        let localStore = AdhocLocalKeychainStore(directory: self.directoryURL.path)
++        var legacyData: [String: Data] = ["credential": Data("legacy-cred".utf8)]
++        var legacyReadCalls = 0
++        var legacyDeleteCalls = 0
++
++        let keychain = PasscodeKeychain(
++            environment: environment,
++            localStoreProvider: { localStore },
++            legacyCopy: { query in
++                legacyReadCalls += 1
++                let account = query[kSecAttrAccount as String] as? String ?? ""
++                if let value = legacyData[account] {
++                    return (errSecSuccess, value)
++                }
++                return (errSecItemNotFound, nil)
++            },
++            legacyExists: { query in
++                let account = query[kSecAttrAccount as String] as? String ?? ""
++                return legacyData[account] != nil ? errSecSuccess : errSecItemNotFound
++            },
++            legacyDelete: { query in
++                legacyDeleteCalls += 1
++                let account = query[kSecAttrAccount as String] as? String ?? ""
++                return legacyData.removeValue(forKey: account) != nil ? errSecSuccess : errSecItemNotFound
++            }
++        )
++
++        XCTAssertEqual(try keychain.read("credential"), Data("legacy-cred".utf8))
++        XCTAssertEqual(legacyReadCalls, 1)
++
++        XCTAssertEqual(try keychain.read("credential"), Data("legacy-cred".utf8))
++        XCTAssertEqual(legacyReadCalls, 1)
++
++        XCTAssertNil(try keychain.read("device"))
++        XCTAssertEqual(legacyReadCalls, 1)
++
++        try keychain.write(Data("new-cred".utf8), account: "credential")
++        XCTAssertEqual(legacyDeleteCalls, 1)
++        XCTAssertEqual(try keychain.read("credential"), Data("new-cred".utf8))
++
++        try keychain.remove("credential")
++        XCTAssertNil(try keychain.read("credential"))
++    }
++}
++#endif
+diff --git a/submodules/Postbox/Sources/FileSize.swift b/submodules/Postbox/Sources/FileSize.swift
+index ea23c12f0d..e705ecdfd7 100644
+--- a/submodules/Postbox/Sources/FileSize.swift
++++ b/submodules/Postbox/Sources/FileSize.swift
+@@ -23,7 +23,7 @@ public func fileSize(_ path: String, useTotalFileAllocatedSize: Bool = false) ->
+         }
+         
+         if useTotalFileAllocatedSize {
+-            return Int64(value.st_blocks) * Int64(value.st_blksize)
++            return Int64(value.st_blocks) * 512
+         }
+         
+         return value.st_size
 diff --git a/submodules/Postbox/Sources/MediaBox.swift b/submodules/Postbox/Sources/MediaBox.swift
 index 1e4743c84a..d0fb84f50d 100644
 --- a/submodules/Postbox/Sources/MediaBox.swift
@@ -2221,7 +3000,7 @@ index 2992179759..383e434838 100644
          if let predicate {
              let globalNotificationSettings = self.getGlobalNotificationSettings(transaction: transaction)
 diff --git a/submodules/TelegramCore/Package.swift b/submodules/TelegramCore/Package.swift
-index 9b1878067a..ce80191255 100644
+index 9b1878067a..f99710bc1e 100644
 --- a/submodules/TelegramCore/Package.swift
 +++ b/submodules/TelegramCore/Package.swift
 @@ -18,6 +18,7 @@ let package = Package(
@@ -2243,7 +3022,7 @@ index 9b1878067a..ce80191255 100644
                              .product(name: "MtProtoKit", package: "MtProtoKit", condition: nil),
                             .product(name: "WebProxyTransport", package: "WebProxyTransport", condition: nil),
 diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
-index 08c26a7267..79f47730a3 100644
+index 08c26a7267..33d8441ba1 100644
 --- a/submodules/TelegramCore/Sources/Account/Account.swift
 +++ b/submodules/TelegramCore/Sources/Account/Account.swift
 @@ -1,4 +1,7 @@
@@ -2301,6 +3080,65 @@ index 6e92795fe5..b92e25b0b0 100644
      declareEncodable(TranslationMessageAttribute.Additional.self, f: { TranslationMessageAttribute.Additional(decoder: $0) })
      declareEncodable(SynchronizeAutosaveItemOperation.self, f: { SynchronizeAutosaveItemOperation(decoder: $0) })
      declareEncodable(TelegramMediaStory.self, f: { TelegramMediaStory(decoder: $0) })
+diff --git a/submodules/TelegramCore/Sources/ApiUtils/ReactionsMessageAttribute.swift b/submodules/TelegramCore/Sources/ApiUtils/ReactionsMessageAttribute.swift
+index 26b1523583..dc5ec147d0 100644
+--- a/submodules/TelegramCore/Sources/ApiUtils/ReactionsMessageAttribute.swift
++++ b/submodules/TelegramCore/Sources/ApiUtils/ReactionsMessageAttribute.swift
+@@ -21,7 +21,7 @@ extension ReactionsMessageAttribute {
+                     }
+                 }
+             }
+-            let parsedRecentReactions: [ReactionsMessageAttribute.RecentPeer]
++            var parsedRecentReactions: [ReactionsMessageAttribute.RecentPeer]
+             if let recentReactions = recentReactions {
+                 parsedRecentReactions = recentReactions.compactMap { recentReaction -> ReactionsMessageAttribute.RecentPeer? in
+                     switch recentReaction {
+@@ -46,7 +46,6 @@ extension ReactionsMessageAttribute {
+                 for reaction in self.reactions {
+                     if let chosenOrder = reaction.chosenOrder {
+                         currentSelectedReactions[reaction.value] = chosenOrder
+-                        break
+                     }
+                 }
+                 if !currentSelectedReactions.isEmpty {
+@@ -56,6 +55,37 @@ extension ReactionsMessageAttribute {
+                         }
+                     }
+                 }
++                if !self.recentPeers.isEmpty {
++                    let existingReactionValues = Set(reactions.map(\.value))
++                    var existingByPeerAndValue: [String: ReactionsMessageAttribute.RecentPeer] = [:]
++                    for recent in self.recentPeers {
++                        let key = "\(recent.peerId.toInt64()):\(recent.value)"
++                        existingByPeerAndValue[key] = recent
++                    }
++                    if !parsedRecentReactions.isEmpty {
++                        for i in 0 ..< parsedRecentReactions.count {
++                            let item = parsedRecentReactions[i]
++                            let key = "\(item.peerId.toInt64()):\(item.value)"
++                            if let existing = existingByPeerAndValue[key] {
++                                parsedRecentReactions[i] = ReactionsMessageAttribute.RecentPeer(
++                                    value: item.value,
++                                    isLarge: item.isLarge,
++                                    isUnseen: item.isUnseen || existing.isUnseen,
++                                    isMy: item.isMy || existing.isMy,
++                                    peerId: item.peerId,
++                                    timestamp: item.timestamp
++                                )
++                            }
++                        }
++                    }
++                    let parsedKeys = Set(parsedRecentReactions.map { "\($0.peerId.toInt64()):\($0.value)" })
++                    for existing in self.recentPeers where existing.isUnseen && existingReactionValues.contains(existing.value) {
++                        let key = "\(existing.peerId.toInt64()):\(existing.value)"
++                        if !parsedKeys.contains(key) {
++                            parsedRecentReactions.append(existing)
++                        }
++                    }
++                }
+             }
+             
+             var topPeers: [ReactionsMessageAttribute.TopPeer] = []
 diff --git a/submodules/TelegramCore/Sources/MacOS/RegramConditionalRead.swift b/submodules/TelegramCore/Sources/MacOS/RegramConditionalRead.swift
 new file mode 100644
 index 0000000000..0c2f3c4a15
@@ -2381,8 +3219,39 @@ index 0000000000..1f8a5bf8ab
 +        }
 +    }
 +}
+diff --git a/submodules/TelegramCore/Sources/Network/Download.swift b/submodules/TelegramCore/Sources/Network/Download.swift
+index e11e9b816b..f697b5afaa 100644
+--- a/submodules/TelegramCore/Sources/Network/Download.swift
++++ b/submodules/TelegramCore/Sources/Network/Download.swift
+@@ -108,7 +108,7 @@ class Download: NSObject {
+             saveFilePart = Api.functions.upload.saveFilePart(fileId: fileId, filePart: Int32(index), bytes: Buffer(data: data))
+         }
+         
+-        return multiplexedManager.request(to: .main(datacenterId), consumerId: consumerId, resourceId: nil, data: wrapMethodBody(saveFilePart, useCompression: useCompression), tag: tag, continueInBackground: true, onFloodWaitError: onFloodWaitError, expectedResponseSize: nil)
++        return multiplexedManager.request(to: .main(datacenterId), consumerId: consumerId, resourceId: nil, data: wrapMethodBody(saveFilePart, useCompression: useCompression), tag: tag, continueInBackground: true, onFloodWaitError: onFloodWaitError, expectedResponseSize: nil, needsTimeoutTimer: false)
+         |> mapError { error -> UploadPartError in
+             if error.errorCode == 400 {
+                 return .invalidMedia
+@@ -346,7 +346,7 @@ class Download: NSObject {
+         }
+     }
+     
+-    func rawRequest(_ data: (FunctionDescription, Buffer, (Buffer) -> Any?), automaticFloodWait: Bool = true, onFloodWaitError: ((String) -> Void)? = nil, failOnServerErrors: Bool = false, logPrefix: String = "", expectedResponseSize: Int32? = nil) -> Signal<(Any, NetworkResponseInfo), (MTRpcError, Double)> {
++    func rawRequest(_ data: (FunctionDescription, Buffer, (Buffer) -> Any?), automaticFloodWait: Bool = true, onFloodWaitError: ((String) -> Void)? = nil, failOnServerErrors: Bool = false, logPrefix: String = "", expectedResponseSize: Int32? = nil, needsTimeoutTimer: Bool = true) -> Signal<(Any, NetworkResponseInfo), (MTRpcError, Double)> {
+         let requestService = self.requestService
+         let requestGate = self.requestGate
+         return Signal { [requestService, requestGate] subscriber in
+@@ -360,7 +360,7 @@ class Download: NSObject {
+                     }
+                     return nil
+                 },
+-                options: NetworkEngineRequestOptions(expectedResponseSize: expectedResponseSize ?? 0, needsTimeoutTimer: self.useRequestTimeoutTimers),
++                options: NetworkEngineRequestOptions(expectedResponseSize: expectedResponseSize ?? 0, needsTimeoutTimer: needsTimeoutTimer && self.useRequestTimeoutTimers),
+                 shouldContinueAfterError: networkRequestErrorPolicy(automaticFloodWait: automaticFloodWait, onFloodWaitError: onFloodWaitError, failOnServerErrors: failOnServerErrors),
+                 dependsOn: nil,
+                 acknowledged: nil,
 diff --git a/submodules/TelegramCore/Sources/Network/FetchV2.swift b/submodules/TelegramCore/Sources/Network/FetchV2.swift
-index c916f267d9..94a62860fa 100644
+index c916f267d9..288ad1319c 100644
 --- a/submodules/TelegramCore/Sources/Network/FetchV2.swift
 +++ b/submodules/TelegramCore/Sources/Network/FetchV2.swift
 @@ -1,4 +1,7 @@
@@ -2540,7 +3409,26 @@ index c916f267d9..94a62860fa 100644
                      case .failure:
                          self.state = .failed
                      }
-@@ -1206,6 +1236,11 @@ private final class FetchImpl {
+@@ -1118,7 +1148,8 @@ private final class FetchImpl {
+                     self.update()
+                 })
+             } else {
+-                //assertionFailure()
++                self.state = .failed
++                self.update()
+             }
+         }
+         
+@@ -1155,7 +1186,7 @@ private final class FetchImpl {
+                         return
+                     }
+                     
+-                    if self.fastDownloads, case let .cdn(cdnData) = state.fetchLocation {
++                    if case let .cdn(cdnData) = state.fetchLocation {
+                         let filledRange = result.map { self.storeHashes($0, into: state) } ?? RangeSet<Int64>()
+                         if let hashRange, let index = state.pendingHashRanges.firstIndex(where: { $0 === hashRange }) {
+                             if filledRange.contains(hashRange.range.lowerBound) {
+@@ -1206,6 +1237,11 @@ private final class FetchImpl {
                              }
                          }
                          Logger.shared.log("FetchV2", "\(self.loggingIdentifier): received hashes for \(filledRange)")
@@ -2629,19 +3517,21 @@ index 1a792489bb..de3a225057 100644
              }
              return disposable
 diff --git a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
-index 75d6f4f303..5656555977 100644
+index 75d6f4f303..52ce3c2e17 100644
 --- a/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
 +++ b/submodules/TelegramCore/Sources/Network/MultipartFetch.swift
-@@ -915,7 +915,7 @@ private final class MultipartFetchManager {
+@@ -915,7 +915,9 @@ private final class MultipartFetchManager {
                  let _ = strongSelf.fetchingParts.removeValue(forKey: downloadRange.lowerBound)
                  switch error {
                      case .generic:
 -                        break
-+                        strongSelf.finishWithError(.generic)
++                        strongSelf.queue.after(0.5, { [weak strongSelf] in
++                            strongSelf?.checkState()
++                        })
                      case .fatal:
                          strongSelf.finishWithError(.generic)
                      case .revalidateMediaReference:
-@@ -944,9 +944,15 @@ private final class MultipartFetchManager {
+@@ -944,9 +946,15 @@ private final class MultipartFetchManager {
                                          strongSelf.checkState()
                                      }
                                  }, error: { _ in
@@ -2658,7 +3548,7 @@ index 75d6f4f303..5656555977 100644
                          }
                      case let .switchToCdn(id, token, key, iv, partHashes):
 diff --git a/submodules/TelegramCore/Sources/Network/MultipartUpload.swift b/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
-index 1dba02a704..26b401f816 100644
+index 1dba02a704..5433fe9c77 100644
 --- a/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
 +++ b/submodules/TelegramCore/Sources/Network/MultipartUpload.swift
 @@ -1,4 +1,7 @@
@@ -2669,6 +3559,15 @@ index 1dba02a704..26b401f816 100644
  import Postbox
  internal import TelegramApi
  import SwiftSignalKit
+@@ -154,7 +157,7 @@ final class MultipartUploadManager {
+         self.fileId = fileId
+         
+         if increaseParallelParts {
+-            self.parallelParts = 30
++            self.parallelParts = 8
+         } else {
+             self.parallelParts = 3
+         }
 @@ -501,7 +504,11 @@ func multipartUpload(network: Network, postbox: Postbox, source: MultipartUpload
                  }
              }
@@ -2682,8 +3581,74 @@ index 1dba02a704..26b401f816 100644
                  switch uploadInterface {
                  case let .download(download):
                      return download.uploadPart(fileId: part.fileId, index: part.index, data: part.data, asBigPart: part.bigPart, bigTotalParts: part.bigTotalParts, useCompression: useCompression, onFloodWaitError: onFloodWaitError)
+diff --git a/submodules/TelegramCore/Sources/Network/MultiplexedRequestManager.swift b/submodules/TelegramCore/Sources/Network/MultiplexedRequestManager.swift
+index f4d94fd7dd..2104a85c4d 100644
+--- a/submodules/TelegramCore/Sources/Network/MultiplexedRequestManager.swift
++++ b/submodules/TelegramCore/Sources/Network/MultiplexedRequestManager.swift
+@@ -35,11 +35,12 @@ private final class RequestData {
+     let automaticFloodWait: Bool
+     let onFloodWaitError: ((String) -> Void)?
+     let expectedResponseSize: Int32?
++    let needsTimeoutTimer: Bool
+     let deserializeResponse: (Buffer) -> Any?
+     let completed: (Any, NetworkResponseInfo) -> Void
+     let error: (MTRpcError, Double) -> Void
+     
+-    init(id: Int32, consumerId: Int64, resourceId: String?, target: MultiplexedRequestTarget, functionDescription: FunctionDescription, payload: Buffer, tag: MediaResourceFetchTag?, continueInBackground: Bool, automaticFloodWait: Bool, onFloodWaitError: ((String) -> Void)?, expectedResponseSize: Int32?, deserializeResponse: @escaping (Buffer) -> Any?, completed: @escaping (Any, NetworkResponseInfo) -> Void, error: @escaping (MTRpcError, Double) -> Void) {
++    init(id: Int32, consumerId: Int64, resourceId: String?, target: MultiplexedRequestTarget, functionDescription: FunctionDescription, payload: Buffer, tag: MediaResourceFetchTag?, continueInBackground: Bool, automaticFloodWait: Bool, onFloodWaitError: ((String) -> Void)?, expectedResponseSize: Int32?, needsTimeoutTimer: Bool, deserializeResponse: @escaping (Buffer) -> Any?, completed: @escaping (Any, NetworkResponseInfo) -> Void, error: @escaping (MTRpcError, Double) -> Void) {
+         self.id = id
+         self.consumerId = consumerId
+         self.resourceId = resourceId
+@@ -50,6 +51,7 @@ private final class RequestData {
+         self.automaticFloodWait = automaticFloodWait
+         self.onFloodWaitError = onFloodWaitError
+         self.expectedResponseSize = expectedResponseSize
++        self.needsTimeoutTimer = needsTimeoutTimer
+         self.payload = payload
+         self.deserializeResponse = deserializeResponse
+         self.completed = completed
+@@ -161,12 +163,12 @@ private final class MultiplexedRequestManagerContext {
+         }
+     }
+     
+-    func request(to target: MultiplexedRequestTarget, consumerId: Int64, resourceId: String?, data: (FunctionDescription, Buffer, (Buffer) -> Any?), tag: MediaResourceFetchTag?, continueInBackground: Bool, automaticFloodWait: Bool, onFloodWaitError: ((String) -> Void)? = nil, expectedResponseSize: Int32?, completed: @escaping (Any, NetworkResponseInfo) -> Void, error: @escaping (MTRpcError, Double) -> Void) -> Disposable {
++    func request(to target: MultiplexedRequestTarget, consumerId: Int64, resourceId: String?, data: (FunctionDescription, Buffer, (Buffer) -> Any?), tag: MediaResourceFetchTag?, continueInBackground: Bool, automaticFloodWait: Bool, onFloodWaitError: ((String) -> Void)? = nil, expectedResponseSize: Int32?, needsTimeoutTimer: Bool = true, completed: @escaping (Any, NetworkResponseInfo) -> Void, error: @escaping (MTRpcError, Double) -> Void) -> Disposable {
+         let targetKey = MultiplexedRequestTargetKey(target: target, continueInBackground: continueInBackground)
+         
+         let requestId = self.nextId
+         self.nextId += 1
+-        self.queuedRequests.append(RequestData(id: requestId, consumerId: consumerId, resourceId: resourceId, target: target, functionDescription: data.0, payload: data.1, tag: tag, continueInBackground: continueInBackground, automaticFloodWait: automaticFloodWait, onFloodWaitError: onFloodWaitError, expectedResponseSize: expectedResponseSize, deserializeResponse: { buffer in
++        self.queuedRequests.append(RequestData(id: requestId, consumerId: consumerId, resourceId: resourceId, target: target, functionDescription: data.0, payload: data.1, tag: tag, continueInBackground: continueInBackground, automaticFloodWait: automaticFloodWait, onFloodWaitError: onFloodWaitError, expectedResponseSize: expectedResponseSize, needsTimeoutTimer: needsTimeoutTimer, deserializeResponse: { buffer in
+             return data.2(buffer)
+         }, completed: { result, info in
+             completed(result, info)
+@@ -331,7 +333,7 @@ private final class MultiplexedRequestManagerContext {
+                 #else
+                 let deserializeResponse = request.deserializeResponse
+                 #endif
+-                disposable.set(selectedContext.worker.rawRequest((request.functionDescription, request.payload, deserializeResponse), automaticFloodWait: request.automaticFloodWait, onFloodWaitError: request.onFloodWaitError, expectedResponseSize: request.expectedResponseSize).start(next: { [weak self, weak selectedContext] result, info in
++                disposable.set(selectedContext.worker.rawRequest((request.functionDescription, request.payload, deserializeResponse), automaticFloodWait: request.automaticFloodWait, onFloodWaitError: request.onFloodWaitError, expectedResponseSize: request.expectedResponseSize, needsTimeoutTimer: request.needsTimeoutTimer).start(next: { [weak self, weak selectedContext] result, info in
+                     queue.async {
+                         guard let strongSelf = self else {
+                             return
+@@ -444,13 +446,13 @@ final class MultiplexedRequestManager {
+         return disposable
+     }
+     
+-    func request<T>(to target: MultiplexedRequestTarget, consumerId: Int64, resourceId: String?, data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: MediaResourceFetchTag?, continueInBackground: Bool, automaticFloodWait: Bool = true, onFloodWaitError: ((String) -> Void)? = nil, expectedResponseSize: Int32?) -> Signal<T, MTRpcError> {
++    func request<T>(to target: MultiplexedRequestTarget, consumerId: Int64, resourceId: String?, data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: MediaResourceFetchTag?, continueInBackground: Bool, automaticFloodWait: Bool = true, onFloodWaitError: ((String) -> Void)? = nil, expectedResponseSize: Int32?, needsTimeoutTimer: Bool = true) -> Signal<T, MTRpcError> {
+         return Signal { subscriber in
+             let disposable = MetaDisposable()
+             self.context.with { context in
+                 disposable.set(context.request(to: target, consumerId: consumerId, resourceId: resourceId, data: (data.0, data.1, { buffer in
+                     return data.2.parse(buffer)
+-                }), tag: tag, continueInBackground: continueInBackground, automaticFloodWait: automaticFloodWait, onFloodWaitError: onFloodWaitError, expectedResponseSize: expectedResponseSize, completed: { result, _ in
++                }), tag: tag, continueInBackground: continueInBackground, automaticFloodWait: automaticFloodWait, onFloodWaitError: onFloodWaitError, expectedResponseSize: expectedResponseSize, needsTimeoutTimer: needsTimeoutTimer, completed: { result, _ in
+                     if let result = result as? T {
+                         subscriber.putNext(result)
+                         subscriber.putCompletion()
 diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
-index 733fe86fd4..0975dd8f00 100644
+index 733fe86fd4..490beaadaa 100644
 --- a/submodules/TelegramCore/Sources/Network/Network.swift
 +++ b/submodules/TelegramCore/Sources/Network/Network.swift
 @@ -1,3 +1,6 @@
@@ -2802,7 +3767,7 @@ index 0000000000..f1a27665c8
 +#endif
 diff --git a/submodules/TelegramCore/Sources/Network/RegramNetworkPolicyBinding.swift b/submodules/TelegramCore/Sources/Network/RegramNetworkPolicyBinding.swift
 new file mode 100644
-index 0000000000..9248f51cd5
+index 0000000000..653fd39098
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/Network/RegramNetworkPolicyBinding.swift
 @@ -0,0 +1,40 @@
@@ -3463,7 +4428,7 @@ index 855eb22c07..2a68d34a07 100644
      
      // A channel's dialog above its stored pts (the core path leaves the pts to the channel machine) counts updates still on
 diff --git a/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift b/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
-index 7256668bf9..1842c56e87 100644
+index 7256668bf9..888fdce28d 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedAccountPresence.swift
 @@ -1,4 +1,7 @@
@@ -3533,7 +4498,7 @@ index 7256668bf9..1842c56e87 100644
          if isOnline {
              let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in
 diff --git a/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift b/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
-index 580977cf6a..c66bd51e40 100644
+index 580977cf6a..3d10eae5c5 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift
 @@ -1,4 +1,7 @@
@@ -3568,7 +4533,7 @@ index 580977cf6a..c66bd51e40 100644
                              _internal_deleteMessages(transaction: transaction, mediaBox: postbox.mediaBox, ids: [entry.messageId])
                          } else {
 diff --git a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
-index e8e08874bb..1aebc60549 100644
+index e8e08874bb..0ca30ecbb1 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedLocalInputActivities.swift
 @@ -1,4 +1,7 @@
@@ -3773,7 +4738,7 @@ index 02997efcd8..b4af8b51c4 100644
                  transaction.updateCurrentPeerNotificationSettings(notificationSettings)
                  
 diff --git a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
-index 342fef3208..6a755032ad 100644
+index 342fef3208..e146aa515e 100644
 --- a/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
 +++ b/submodules/TelegramCore/Sources/State/ManagedSynchronizeViewStoriesOperations.swift
 @@ -1,4 +1,7 @@
@@ -3857,7 +4822,7 @@ index a3ff510890..6df58dd818 100644
                                  context.forcedReuploadOnce = true
                                  strongSelf.beginSendingMessages([messageId])
 diff --git a/submodules/TelegramCore/Sources/State/ProcessSecretChatIncomingDecryptedOperations.swift b/submodules/TelegramCore/Sources/State/ProcessSecretChatIncomingDecryptedOperations.swift
-index ad9e443fef..2d7bb484c5 100644
+index ad9e443fef..788d3b8c8a 100644
 --- a/submodules/TelegramCore/Sources/State/ProcessSecretChatIncomingDecryptedOperations.swift
 +++ b/submodules/TelegramCore/Sources/State/ProcessSecretChatIncomingDecryptedOperations.swift
 @@ -1,6 +1,9 @@
@@ -4040,7 +5005,7 @@ index 0000000000..7ff5a3f1d8
 +}
 diff --git a/submodules/TelegramCore/Sources/State/RegramMessageRetention.swift b/submodules/TelegramCore/Sources/State/RegramMessageRetention.swift
 new file mode 100644
-index 0000000000..abbf2d9b2a
+index 0000000000..893008b246
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/State/RegramMessageRetention.swift
 @@ -0,0 +1,91 @@
@@ -4137,7 +5102,7 @@ index 0000000000..abbf2d9b2a
 +#endif
 diff --git a/submodules/TelegramCore/Sources/State/RegramRecentStickerPolicy.swift b/submodules/TelegramCore/Sources/State/RegramRecentStickerPolicy.swift
 new file mode 100644
-index 0000000000..023453d92a
+index 0000000000..e344efb756
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/State/RegramRecentStickerPolicy.swift
 @@ -0,0 +1,13 @@
@@ -4506,7 +5471,7 @@ index 6ff83ebff4..3e90915b37 100644
              }
          }
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
-index 5244f7b51f..09ee3a5812 100644
+index 5244f7b51f..128273216e 100644
 --- a/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
 +++ b/submodules/TelegramCore/Sources/State/Sync/StateReplay+Messages.swift
 @@ -324,9 +324,24 @@ extension ReplayContext {
@@ -4593,6 +5558,19 @@ index 5244f7b51f..09ee3a5812 100644
 +        transaction.recordMessageEdit(storedEdit)
          if let generatedEvent = generatedEvent {
              addedReactionEvents.append(generatedEvent)
+         }
+@@ -512,7 +546,11 @@ extension ReplayContext {
+         if !transaction.messageExists(id: messageId) {
+             // A message that is not stored: its reaction membership by id (min reactions carry no unread ones).
+             if case let .messageReactions(messageReactionsData) = reactions, (messageReactionsData.flags & (1 << 0)) == 0 {
+-                updateUnstoredMessageCounters(transaction: transaction, id: messageId, threadId: threadId, kinds: [.reaction], isMember: ReactionsMessageAttribute(apiReactions: reactions).hasUnseen)
++                var resolvedThreadId = threadId
++                if resolvedThreadId == nil, let channel = transaction.getPeer(messageId.peerId) as? TelegramChannel, channel.flags.contains(.isForum) {
++                    resolvedThreadId = 1
++                }
++                updateUnstoredMessageCounters(transaction: transaction, id: messageId, threadId: resolvedThreadId, kinds: [.reaction], isMember: ReactionsMessageAttribute(apiReactions: reactions).hasUnseen)
+             }
+             return
          }
 diff --git a/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift b/submodules/TelegramCore/Sources/State/Sync/StateReplay+ReadStates.swift
 index 1afb731463..a1d676d6fe 100644
@@ -5378,7 +6356,7 @@ index 1257d6ab33..9c6009b9dc 100644
          } else {
              addedMessages.append(storeMessage)
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift
-index d5b37f2cc6..5a21577ee2 100644
+index d5b37f2cc6..0ee39b938e 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/AdMessages.swift
 @@ -2,6 +2,9 @@ import Foundation
@@ -5474,7 +6452,7 @@ index d5b37f2cc6..5a21577ee2 100644
          self.messageId = messageId
          
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
-index 5180a009d7..4a44a8023f 100644
+index 5180a009d7..34fa4d9ced 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MarkMessageContentAsConsumedInteractively.swift
 @@ -2,6 +2,9 @@ import Foundation
@@ -5538,6 +6516,19 @@ index 5180a009d7..4a44a8023f 100644
                      } else {
                          for i in 0 ..< updatedMedia.count {
                              if attribute.timeout == viewOnceTimeout || timestamp >= autoremoveExpiryTimestamp(countdownBeginTime: countdownBeginTime, timeout: attribute.timeout) {
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MessageCounterFill.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MessageCounterFill.swift
+index 606a17941a..d9284faa49 100644
+--- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/MessageCounterFill.swift
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/MessageCounterFill.swift
+@@ -58,6 +58,8 @@ func fillMessageCounterPage(transaction: Transaction, key: MessageCounterKey, ra
+         }
+         if messageCounterKinds(id: messageId, attributes: message.attributes, media: message.media).contains(key.kind) {
+             memberIds.append(id)
++        } else if key.kind == .reaction {
++            memberIds.append(id)
+         }
+     }
+     transaction.fillMessageCounterHole(key, range: range, memberIds: memberIds, count: count)
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/NextUnseenMessage.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/NextUnseenMessage.swift
 index 05cf4a962b..4e0a9bfea3 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/NextUnseenMessage.swift
@@ -5670,7 +6661,7 @@ index d16a100108..3a30e1983d 100644
      }
  }
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift
-index 1974dcae74..8b1f80f4c4 100644
+index 1974dcae74..460e0c3b7a 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/Stories.swift
 @@ -1,4 +1,7 @@
@@ -5731,7 +6722,7 @@ index d8153ec01a..daf8c9c7fb 100644
      _internal_visitStoryListCaches(transaction: transaction, peerId: peerId, id: id) { cacheId, cached in
          var changed = false
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift b/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
-index 7feca91713..8458bdcd6e 100644
+index 7feca91713..1c43939667 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift
 @@ -2,6 +2,9 @@ import Foundation
@@ -6017,6 +7008,337 @@ index 155b71aa8c..101782e4b8 100644
      }
  }
  
+diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/RGInactiveChats.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/RGInactiveChats.swift
+new file mode 100644
+index 0000000000..6c45e385a5
+--- /dev/null
++++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/RGInactiveChats.swift
+@@ -0,0 +1,325 @@
++import Foundation
++import Postbox
++import SwiftSignalKit
++internal import TelegramApi
++
++public struct RGInactiveChatCandidate: Equatable {
++    public let peerId: EnginePeer.Id
++    public let peer: EnginePeer
++    public let title: String
++    public let username: String?
++    public let isChannel: Bool
++    public let isSupergroup: Bool
++    public let isArchived: Bool
++    public let isPinned: Bool
++    public let isCreator: Bool
++    public let isAdmin: Bool
++    public var unreadCount: Int32
++    public var lastMessageTimestamp: Int32
++    public var serverVerified: Bool
++    public var hasNoLocalMessages: Bool
++
++    public var isSafeToAutoSelect: Bool {
++        return !self.isCreator && !self.isAdmin && !self.isPinned && self.unreadCount == 0
++    }
++
++    public init(
++        peerId: EnginePeer.Id,
++        peer: EnginePeer,
++        title: String,
++        username: String?,
++        isChannel: Bool,
++        isSupergroup: Bool,
++        isArchived: Bool,
++        isPinned: Bool,
++        isCreator: Bool,
++        isAdmin: Bool,
++        unreadCount: Int32,
++        lastMessageTimestamp: Int32,
++        serverVerified: Bool,
++        hasNoLocalMessages: Bool
++    ) {
++        self.peerId = peerId
++        self.peer = peer
++        self.title = title
++        self.username = username
++        self.isChannel = isChannel
++        self.isSupergroup = isSupergroup
++        self.isArchived = isArchived
++        self.isPinned = isPinned
++        self.isCreator = isCreator
++        self.isAdmin = isAdmin
++        self.unreadCount = unreadCount
++        self.lastMessageTimestamp = lastMessageTimestamp
++        self.serverVerified = serverVerified
++        self.hasNoLocalMessages = hasNoLocalMessages
++    }
++}
++
++public struct RGInactiveChatsScanResult: Equatable {
++    public let candidates: [RGInactiveChatCandidate]
++    public let hasListHoles: Bool
++
++    public init(candidates: [RGInactiveChatCandidate], hasListHoles: Bool) {
++        self.candidates = candidates
++        self.hasListHoles = hasListHoles
++    }
++}
++
++public struct RGInactiveChatServerInfo: Equatable {
++    public let lastMessageTimestamp: Int32
++    public let unreadCount: Int32
++    public let stillMember: Bool
++    public let isEmptyDialog: Bool
++
++    public init(lastMessageTimestamp: Int32, unreadCount: Int32, stillMember: Bool, isEmptyDialog: Bool) {
++        self.lastMessageTimestamp = lastMessageTimestamp
++        self.unreadCount = unreadCount
++        self.stillMember = stillMember
++        self.isEmptyDialog = isEmptyDialog
++    }
++}
++
++public func rgScanLocalInactiveChats(account: Account, includeArchived: Bool) -> Signal<RGInactiveChatsScanResult, NoError> {
++    return account.postbox.transaction { transaction -> RGInactiveChatsScanResult in
++        var groupIds: [PeerGroupId] = [.root]
++        if includeArchived {
++            groupIds.append(Namespaces.PeerGroup.archive)
++        }
++
++        var hasHoles = false
++        var seenPeerIds = Set<PeerId>()
++        var candidates: [RGInactiveChatCandidate] = []
++
++        for groupId in groupIds {
++            if transaction.doesChatListGroupContainHoles(groupId: groupId) {
++                hasHoles = true
++            }
++            for peerId in transaction.chatListGetAllPeerIds(groupId: groupId) {
++                guard seenPeerIds.insert(peerId).inserted else { continue }
++                guard let peer = transaction.getPeer(peerId) else { continue }
++
++                let title: String
++                let username: String?
++                let isChannel: Bool
++                let isSupergroup: Bool
++                let isCreator: Bool
++                let isAdmin: Bool
++
++                if let group = peer as? TelegramGroup {
++                    guard group.membership == .Member,
++                        !group.flags.contains(.deactivated),
++                        group.migrationReference == nil
++                    else {
++                        continue
++                    }
++                    title = group.title
++                    username = nil
++                    isChannel = false
++                    isSupergroup = false
++                    switch group.role {
++                    case .creator:
++                        isCreator = true
++                        isAdmin = false
++                    case .admin:
++                        isCreator = false
++                        isAdmin = true
++                    case .member:
++                        isCreator = false
++                        isAdmin = false
++                    }
++                } else if let channel = peer as? TelegramChannel {
++                    guard channel.participationStatus == .member,
++                        !channel.flags.contains(.isMonoforum)
++                    else {
++                        continue
++                    }
++                    title = channel.title
++                    username = channel.usernames.first(where: { $0.isActive })?.username ?? channel.username
++                    switch channel.info {
++                    case .broadcast:
++                        isChannel = true
++                        isSupergroup = false
++                    case .group:
++                        isChannel = false
++                        isSupergroup = true
++                    }
++                    isCreator = channel.flags.contains(.isCreator)
++                    isAdmin = !isCreator && channel.adminRights != nil
++                } else {
++                    continue
++                }
++
++                let indexPair = transaction.getPeerChatListIndex(peerId)
++                let isArchived = (indexPair?.0 ?? groupId) == Namespaces.PeerGroup.archive
++                let isPinned = indexPair?.1.pinningIndex != nil
++                let chatListTimestamp = indexPair?.1.messageIndex.timestamp ?? 0
++                let topMessageIndex = transaction.getTopPeerMessageIndex(peerId: peerId, namespace: Namespaces.Message.Cloud)
++                let lastTimestamp = max(chatListTimestamp, topMessageIndex?.timestamp ?? 0)
++                let unreadCount = transaction.getCombinedPeerReadState(peerId)?.count ?? 0
++
++                candidates.append(
++                    RGInactiveChatCandidate(
++                        peerId: peerId,
++                        peer: EnginePeer(peer),
++                        title: title,
++                        username: username,
++                        isChannel: isChannel,
++                        isSupergroup: isSupergroup,
++                        isArchived: isArchived,
++                        isPinned: isPinned,
++                        isCreator: isCreator,
++                        isAdmin: isAdmin,
++                        unreadCount: unreadCount,
++                        lastMessageTimestamp: lastTimestamp,
++                        serverVerified: false,
++                        hasNoLocalMessages: topMessageIndex == nil
++                    ))
++            }
++        }
++
++        candidates.sort { lhs, rhs in
++            if lhs.lastMessageTimestamp != rhs.lastMessageTimestamp {
++                return lhs.lastMessageTimestamp < rhs.lastMessageTimestamp
++            }
++            return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
++        }
++
++        return RGInactiveChatsScanResult(candidates: candidates, hasListHoles: hasHoles)
++    }
++}
++
++public func rgVerifyInactiveChatsOnServer(account: Account, peerIds: [EnginePeer.Id]) -> Signal<[EnginePeer.Id: RGInactiveChatServerInfo], NoError> {
++    guard !peerIds.isEmpty else {
++        return .single([:])
++    }
++
++    let batchSize = 40
++    var batches: [[EnginePeer.Id]] = []
++    var start = 0
++    while start < peerIds.count {
++        let end = min(peerIds.count, start + batchSize)
++        batches.append(Array(peerIds[start ..< end]))
++        start = end
++    }
++
++    func fetchBatch(_ ids: [EnginePeer.Id]) -> Signal<[EnginePeer.Id: RGInactiveChatServerInfo], NoError> {
++        return account.postbox.transaction { transaction -> [Api.InputDialogPeer] in
++            var inputPeers: [Api.InputDialogPeer] = []
++            for peerId in ids {
++                if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
++                    inputPeers.append(.inputDialogPeer(.init(peer: inputPeer)))
++                }
++            }
++            return inputPeers
++        }
++        |> mapToSignal { inputPeers -> Signal<[EnginePeer.Id: RGInactiveChatServerInfo], NoError> in
++            guard !inputPeers.isEmpty else { return .single([:]) }
++            return account.network.request(Api.functions.messages.getPeerDialogs(peers: inputPeers))
++            |> map { result -> [EnginePeer.Id: RGInactiveChatServerInfo] in
++                var infoByPeer: [EnginePeer.Id: RGInactiveChatServerInfo] = [:]
++                switch result {
++                case let .peerDialogs(peerDialogsData):
++                    var maxTimestampByPeer: [PeerId: Int32] = [:]
++                    for apiMessage in peerDialogsData.messages {
++                        if let storeMessage = StoreMessage(apiMessage: apiMessage, accountPeerId: account.peerId, peerIsForum: false) {
++                            let peerId = storeMessage.id.peerId
++                            let existing = maxTimestampByPeer[peerId] ?? 0
++                            if storeMessage.timestamp > existing {
++                                maxTimestampByPeer[peerId] = storeMessage.timestamp
++                            }
++                        }
++                    }
++
++                    var membershipByPeer: [PeerId: Bool] = [:]
++                    for chat in peerDialogsData.chats {
++                        if let parsed = parseTelegramGroupOrChannel(chat: chat) {
++                            if let group = parsed as? TelegramGroup {
++                                membershipByPeer[group.id] = group.membership == .Member && !group.flags.contains(.deactivated)
++                            } else if let channel = parsed as? TelegramChannel {
++                                membershipByPeer[channel.id] = channel.participationStatus == .member
++                            }
++                        }
++                    }
++
++                    for dialog in peerDialogsData.dialogs {
++                        switch dialog {
++                        case let .dialog(dialogData):
++                            let peerId = dialogData.peer.peerId
++                            let timestamp = maxTimestampByPeer[peerId] ?? 0
++                            let stillMember = membershipByPeer[peerId] ?? true
++                            infoByPeer[peerId] = RGInactiveChatServerInfo(
++                                lastMessageTimestamp: timestamp,
++                                unreadCount: dialogData.unreadCount,
++                                stillMember: stillMember,
++                                isEmptyDialog: dialogData.topMessage == 0
++                            )
++                        case .dialogCommunity, .dialogFolder:
++                            break
++                        }
++                    }
++                }
++                return infoByPeer
++            }
++            |> `catch` { _ -> Signal<[EnginePeer.Id: RGInactiveChatServerInfo], NoError> in
++                return .single([:])
++            }
++        }
++    }
++
++    var accumulated: Signal<[EnginePeer.Id: RGInactiveChatServerInfo], NoError> = .single([:])
++    for batch in batches {
++        accumulated = accumulated
++        |> mapToSignal { current in
++            return fetchBatch(batch)
++            |> map { next in
++                var merged = current
++                for (peerId, info) in next {
++                    merged[peerId] = info
++                }
++                return merged
++            }
++        }
++    }
++    return accumulated
++}
++
++public func rgLeaveInactiveChats(account: Account, peerIds: [EnginePeer.Id]) -> Signal<(left: Int, failed: Int), NoError> {
++    guard !peerIds.isEmpty else {
++        return .single((0, 0))
++    }
++    return account.postbox.transaction { transaction -> (left: Int, failed: Int) in
++        var leftCount = 0
++        var failedCount = 0
++        for peerId in peerIds {
++            guard let peer = transaction.getPeer(peerId) else {
++                failedCount += 1
++                continue
++            }
++            if let group = peer as? TelegramGroup {
++                guard group.membership == .Member, !group.flags.contains(.deactivated) else {
++                    failedCount += 1
++                    continue
++                }
++            } else if let channel = peer as? TelegramChannel {
++                guard channel.participationStatus == .member else {
++                    failedCount += 1
++                    continue
++                }
++            } else {
++                failedCount += 1
++                continue
++            }
++            _internal_removePeerChat(
++                account: account,
++                transaction: transaction,
++                mediaBox: account.postbox.mediaBox,
++                peerId: peerId,
++                reportChatSpam: false,
++                deleteGloballyIfPossible: false
++            )
++            leftCount += 1
++        }
++        return (leftCount, failedCount)
++    }
++}
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/SavedMusic.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/SavedMusic.swift
 index 254ca43851..612e60d9d2 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/SavedMusic.swift
@@ -6108,7 +7430,7 @@ index 67433ad785..7a40d2b8f0 100644
              }
              |> ignoreValues
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/Peers/TogglePeerChatPinned.swift b/submodules/TelegramCore/Sources/TelegramEngine/Peers/TogglePeerChatPinned.swift
-index aa11e5220c..e63960c540 100644
+index aa11e5220c..bf4dc3b6aa 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/Peers/TogglePeerChatPinned.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/Peers/TogglePeerChatPinned.swift
 @@ -1,4 +1,7 @@
@@ -6271,7 +7593,7 @@ index ef64c4b825..24c1ce30f3 100644
              return user.flags.contains(.isPremium)
 diff --git a/submodules/TelegramCore/Sources/Utils/RGEditHistory.swift b/submodules/TelegramCore/Sources/Utils/RGEditHistory.swift
 new file mode 100644
-index 0000000000..f27e0c4719
+index 0000000000..69ce4b1b27
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/Utils/RGEditHistory.swift
 @@ -0,0 +1,133 @@
@@ -6597,7 +7919,7 @@ index 0000000000..6e1e882dc9
 +}
 diff --git a/submodules/TelegramCore/Sources/Utils/RegramLocalPremium.swift b/submodules/TelegramCore/Sources/Utils/RegramLocalPremium.swift
 new file mode 100644
-index 0000000000..15b366dab8
+index 0000000000..cae955af76
 --- /dev/null
 +++ b/submodules/TelegramCore/Sources/Utils/RegramLocalPremium.swift
 @@ -0,0 +1,48 @@
@@ -6810,763 +8132,6 @@ index ee1e3f6d5b..8a845e5099 100644
      private let account = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(7))
      private let like = MessageReaction.Reaction.builtin("👍")
  
-diff --git a/submodules/PasscodeCore/Sources/AdhocLocalKeychainStore.swift b/submodules/PasscodeCore/Sources/AdhocLocalKeychainStore.swift
-new file mode 100644
-index 0000000000..634bafd32e
---- /dev/null
-+++ b/submodules/PasscodeCore/Sources/AdhocLocalKeychainStore.swift
-@@ -0,0 +1,314 @@
-+#if os(macOS)
-+import Foundation
-+import Security
-+import CryptoKit
-+import Darwin
-+
-+@available(macOS 10.15, *)
-+public final class AdhocLocalKeychainStore: @unchecked Sendable {
-+    public enum Lookup: Equatable {
-+        case found(Data)
-+        case notFound
-+        case corrupted
-+    }
-+
-+    private struct Entry: Codable {
-+        let version: Int
-+        let service: String
-+        let account: String
-+        let data: Data
-+    }
-+
-+    private struct EntryKey: Hashable {
-+        let service: String
-+        let account: String
-+    }
-+
-+    public static let storeDirectoryName = ".adhoc-keychain.v1"
-+
-+    private static let cachedAdhocSigned: Bool = {
-+        var code: SecCode?
-+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else {
-+            return false
-+        }
-+        var staticCode: SecStaticCode?
-+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else {
-+            return false
-+        }
-+        var info: CFDictionary?
-+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-+              let dictionary = info as NSDictionary?,
-+              let flags = dictionary[kSecCodeInfoFlags as String] as? UInt32 else {
-+            return false
-+        }
-+        return (flags & SecCodeSignatureFlags.adhoc.rawValue) != 0
-+    }()
-+
-+    private static let entitlementsLock = NSLock()
-+    private static var cachedEntitlements: [String: Bool] = [:]
-+
-+    public static func processIsAdhocSigned() -> Bool {
-+        return cachedAdhocSigned
-+    }
-+
-+    public static func hasDataProtectionEntitlement(accessGroup: String?) -> Bool {
-+        let cacheKey = accessGroup ?? ""
-+        entitlementsLock.lock()
-+        if let decision = cachedEntitlements[cacheKey] {
-+            entitlementsLock.unlock()
-+            return decision
-+        }
-+        entitlementsLock.unlock()
-+        guard let task = SecTaskCreateFromSelf(nil) else {
-+            return false
-+        }
-+        let decision: Bool
-+        if let accessGroup, !accessGroup.isEmpty {
-+            let groups = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String] ?? []
-+            if groups.contains(accessGroup) {
-+                decision = true
-+            } else {
-+                let identifier = (SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil)
-+                    ?? SecTaskCopyValueForEntitlement(task, "application-identifier" as CFString, nil)) as? String
-+                let appGroups = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) as? [String] ?? []
-+                decision = (identifier?.isEmpty == false) && appGroups.contains(accessGroup)
-+            }
-+        } else {
-+            let identifier = (SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil)
-+                ?? SecTaskCopyValueForEntitlement(task, "application-identifier" as CFString, nil)) as? String
-+            let groups = SecTaskCopyValueForEntitlement(task, "keychain-access-groups" as CFString, nil) as? [String] ?? []
-+            decision = (identifier?.isEmpty == false) || !groups.isEmpty
-+        }
-+        entitlementsLock.lock()
-+        cachedEntitlements[cacheKey] = decision
-+        entitlementsLock.unlock()
-+        return decision
-+    }
-+
-+    public static func shouldUseLocalStore(accessGroup: String?) -> Bool {
-+        return processIsAdhocSigned() && !hasDataProtectionEntitlement(accessGroup: accessGroup)
-+    }
-+
-+    public static func defaultApplicationSupportDirectory() -> String? {
-+        let identifier = Bundle.main.bundleIdentifier ?? "app.reza.macos"
-+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-+            .appendingPathComponent(identifier, isDirectory: true).path
-+    }
-+
-+    public let rootURL: URL
-+    private let lock = NSLock()
-+    private var deniedUntil: [EntryKey: Date] = [:]
-+
-+    public init(directory: String) {
-+        self.rootURL = URL(fileURLWithPath: directory, isDirectory: true)
-+            .appendingPathComponent(Self.storeDirectoryName, isDirectory: true)
-+    }
-+
-+    private func digestHex(_ value: String) -> String {
-+        return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
-+    }
-+
-+    private func serviceDirectoryURL(_ service: String) -> URL {
-+        return self.rootURL.appendingPathComponent(self.digestHex(service), isDirectory: true)
-+    }
-+
-+    private func entryURL(service: String, account: String) -> URL {
-+        return self.serviceDirectoryURL(service).appendingPathComponent(self.digestHex(account))
-+    }
-+
-+    private func decodeEntry(at url: URL) -> (exists: Bool, entry: Entry?) {
-+        var attributes = stat()
-+        guard lstat(url.path, &attributes) == 0 else {
-+            return (errno != ENOENT, nil)
-+        }
-+        guard (attributes.st_mode & S_IFMT) == S_IFREG, attributes.st_nlink == 1 else {
-+            return (true, nil)
-+        }
-+        guard let raw = try? Data(contentsOf: url),
-+              let entry = try? JSONDecoder().decode(Entry.self, from: raw),
-+              entry.version == 1 else {
-+            return (true, nil)
-+        }
-+        return (true, entry)
-+    }
-+
-+    public func read(service: String, account: String) -> Lookup {
-+        let url = self.entryURL(service: service, account: account)
-+        let decoded = self.decodeEntry(at: url)
-+        guard decoded.exists else {
-+            return .notFound
-+        }
-+        guard let entry = decoded.entry, entry.service == service, entry.account == account else {
-+            return .corrupted
-+        }
-+        return .found(entry.data)
-+    }
-+
-+    public func contains(service: String, account: String) -> Bool {
-+        if case .found = self.read(service: service, account: account) {
-+            return true
-+        }
-+        return false
-+    }
-+
-+    public func write(_ data: Data, service: String, account: String) -> Bool {
-+        let directory = self.serviceDirectoryURL(service)
-+        do {
-+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-+        } catch {
-+            return false
-+        }
-+        _ = chmod(self.rootURL.path, S_IRWXU)
-+        _ = chmod(directory.path, S_IRWXU)
-+        guard let encoded = try? JSONEncoder().encode(Entry(version: 1, service: service, account: account, data: data)) else {
-+            return false
-+        }
-+        let tempURL = directory.appendingPathComponent(".entry.tmp." + UUID().uuidString)
-+        let descriptor = open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
-+        guard descriptor >= 0 else {
-+            return false
-+        }
-+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-+        handle.write(encoded)
-+        _ = fsync(descriptor)
-+        _ = fchmod(descriptor, S_IRUSR | S_IWUSR)
-+        let targetURL = self.entryURL(service: service, account: account)
-+        if rename(tempURL.path, targetURL.path) != 0 {
-+            _ = unlink(tempURL.path)
-+            return false
-+        }
-+        self.clearDenied(service: service, account: account)
-+        return true
-+    }
-+
-+    public func remove(service: String, account: String) -> Bool {
-+        self.clearDenied(service: service, account: account)
-+        let url = self.entryURL(service: service, account: account)
-+        return unlink(url.path) == 0 || errno == ENOENT
-+    }
-+
-+    public func accounts(service: String) -> [String] {
-+        let directory = self.serviceDirectoryURL(service)
-+        guard let children = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
-+            return []
-+        }
-+        var result: [String] = []
-+        for url in children where !url.lastPathComponent.hasPrefix(".") {
-+            let decoded = self.decodeEntry(at: url)
-+            if let entry = decoded.entry, entry.service == service {
-+                result.append(entry.account)
-+            }
-+        }
-+        return result
-+    }
-+
-+    public func removeAll(servicePrefix: String) -> Bool {
-+        guard let directories = try? FileManager.default.contentsOfDirectory(at: self.rootURL, includingPropertiesForKeys: nil) else {
-+            return true
-+        }
-+        var ok = true
-+        for directory in directories where !directory.lastPathComponent.hasPrefix(".") {
-+            guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
-+                continue
-+            }
-+            for file in files where !file.lastPathComponent.hasPrefix(".") {
-+                let decoded = self.decodeEntry(at: file)
-+                if let entry = decoded.entry, entry.service.hasPrefix(servicePrefix) {
-+                    if unlink(file.path) != 0 && errno != ENOENT {
-+                        ok = false
-+                    } else {
-+                        self.clearDenied(service: entry.service, account: entry.account)
-+                    }
-+                }
-+            }
-+            _ = rmdir(directory.path)
-+        }
-+        return ok
-+    }
-+
-+    public func isRecentlyDenied(service: String, account: String) -> Bool {
-+        self.lock.lock()
-+        defer { self.lock.unlock() }
-+        let key = EntryKey(service: service, account: account)
-+        guard let until = self.deniedUntil[key] else {
-+            return false
-+        }
-+        if until > Date() {
-+            return true
-+        }
-+        self.deniedUntil.removeValue(forKey: key)
-+        return false
-+    }
-+
-+    public func markDenied(service: String, account: String) {
-+        self.lock.lock()
-+        defer { self.lock.unlock() }
-+        self.deniedUntil[EntryKey(service: service, account: account)] = Date().addingTimeInterval(5)
-+    }
-+
-+    public func clearDenied(service: String, account: String) {
-+        self.lock.lock()
-+        defer { self.lock.unlock() }
-+        self.deniedUntil.removeValue(forKey: EntryKey(service: service, account: account))
-+    }
-+
-+    public func legacyExists(query: [String: Any]) -> OSStatus {
-+        var search = query
-+        search[kSecReturnAttributes as String] = true
-+        search[kSecMatchLimit as String] = kSecMatchLimitOne
-+        var result: CFTypeRef?
-+        return SecItemCopyMatching(search as CFDictionary, &result)
-+    }
-+
-+    public func legacyDeleteIfPresent(
-+        query: [String: Any],
-+        legacyExists: (([String: Any]) -> OSStatus)? = nil,
-+        delete: ([String: Any]) -> OSStatus = { SecItemDelete($0 as CFDictionary) }
-+    ) -> OSStatus {
-+        let status = legacyExists?(query) ?? self.legacyExists(query: query)
-+        if status == errSecItemNotFound || status == errSecNoSuchKeychain {
-+            return errSecItemNotFound
-+        }
-+        guard status == errSecSuccess else {
-+            return status
-+        }
-+        return delete(query)
-+    }
-+
-+    public func readMigratingLegacy(
-+        service: String,
-+        account: String,
-+        legacyQuery: [String: Any],
-+        legacyExists: (([String: Any]) -> OSStatus)? = nil,
-+        legacyRead: () -> (OSStatus, Data?)
-+    ) -> (OSStatus, Data?) {
-+        switch self.read(service: service, account: account) {
-+        case let .found(data):
-+            return (errSecSuccess, data)
-+        case .corrupted:
-+            return (errSecDecode, nil)
-+        case .notFound:
-+            break
-+        }
-+        let existsStatus = legacyExists?(legacyQuery) ?? self.legacyExists(query: legacyQuery)
-+        if existsStatus == errSecItemNotFound || existsStatus == errSecNoSuchKeychain {
-+            return (errSecItemNotFound, nil)
-+        }
-+        guard existsStatus == errSecSuccess else {
-+            return (existsStatus, nil)
-+        }
-+        if self.isRecentlyDenied(service: service, account: account) {
-+            return (errSecUserCanceled, nil)
-+        }
-+        let (status, data) = legacyRead()
-+        if status == errSecSuccess, let data {
-+            _ = self.write(data, service: service, account: account)
-+            return (errSecSuccess, data)
-+        }
-+        if status == errSecUserCanceled || status == errSecAuthFailed {
-+            self.markDenied(service: service, account: account)
-+        }
-+        return (status, data)
-+    }
-+}
-+#endif
-diff --git a/submodules/PasscodeCore/Tests/PasscodeCoreTests/AdhocLocalKeychainStoreTests.swift b/submodules/PasscodeCore/Tests/PasscodeCoreTests/AdhocLocalKeychainStoreTests.swift
-new file mode 100644
-index 0000000000..2aae8ade75
---- /dev/null
-+++ b/submodules/PasscodeCore/Tests/PasscodeCoreTests/AdhocLocalKeychainStoreTests.swift
-@@ -0,0 +1,213 @@
-+#if os(macOS)
-+import Foundation
-+import Security
-+import Darwin
-+import XCTest
-+@testable import PasscodeCore
-+
-+@available(macOS 10.15, *)
-+final class AdhocLocalKeychainStoreTests: XCTestCase {
-+    private var directoryURL: URL!
-+
-+    override func setUpWithError() throws {
-+        self.directoryURL = FileManager.default.temporaryDirectory
-+            .appendingPathComponent("passcode-adhoc-store-\(UUID().uuidString)", isDirectory: true)
-+        try FileManager.default.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
-+    }
-+
-+    override func tearDownWithError() throws {
-+        if let directoryURL = self.directoryURL {
-+            try? FileManager.default.removeItem(at: directoryURL)
-+        }
-+    }
-+
-+    func testWriteReadPermissionsAndRemove() throws {
-+        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
-+        let payload = Data("secret-passcode-record".utf8)
-+        XCTAssertEqual(store.read(service: "svc.a", account: "credential"), .notFound)
-+        XCTAssertFalse(store.contains(service: "svc.a", account: "credential"))
-+        XCTAssertTrue(store.write(payload, service: "svc.a", account: "credential"))
-+        XCTAssertEqual(store.read(service: "svc.a", account: "credential"), .found(payload))
-+        XCTAssertTrue(store.contains(service: "svc.a", account: "credential"))
-+        XCTAssertEqual(store.accounts(service: "svc.a"), ["credential"])
-+
-+        let serviceDirs = try FileManager.default.contentsOfDirectory(at: store.rootURL, includingPropertiesForKeys: nil)
-+        XCTAssertEqual(serviceDirs.count, 1)
-+        let entryFiles = try FileManager.default.contentsOfDirectory(at: serviceDirs[0], includingPropertiesForKeys: nil)
-+        XCTAssertEqual(entryFiles.count, 1)
-+        var st = stat()
-+        XCTAssertEqual(lstat(entryFiles[0].path, &st), 0)
-+        XCTAssertEqual(st.st_mode & 0o777, S_IRUSR | S_IWUSR)
-+
-+        XCTAssertTrue(store.remove(service: "svc.a", account: "credential"))
-+        XCTAssertEqual(store.read(service: "svc.a", account: "credential"), .notFound)
-+    }
-+
-+    func testRefusesSymlinkEntry() throws {
-+        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
-+        XCTAssertTrue(store.write(Data("v1".utf8), service: "svc.sym", account: "acct"))
-+        let serviceDirs = try FileManager.default.contentsOfDirectory(at: store.rootURL, includingPropertiesForKeys: nil)
-+        let entryFiles = try FileManager.default.contentsOfDirectory(at: serviceDirs[0], includingPropertiesForKeys: nil)
-+        let entryURL = entryFiles[0]
-+        let decoyURL = self.directoryURL.appendingPathComponent("decoy")
-+        try Data("decoy".utf8).write(to: decoyURL)
-+        try FileManager.default.removeItem(at: entryURL)
-+        try FileManager.default.createSymbolicLink(at: entryURL, withDestinationURL: decoyURL)
-+        XCTAssertEqual(store.read(service: "svc.sym", account: "acct"), .corrupted)
-+    }
-+
-+    func testRemoveAllByServicePrefix() {
-+        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
-+        XCTAssertTrue(store.write(Data("w1".utf8), service: "org.telegram.ton-wallet.secret.a", account: "k1"))
-+        XCTAssertTrue(store.write(Data("w2".utf8), service: "org.telegram.ton-wallet.descriptor.a", account: "k2"))
-+        XCTAssertTrue(store.write(Data("keep".utf8), service: "org.telegram.passcode.v1", account: "credential"))
-+
-+        XCTAssertTrue(store.removeAll(servicePrefix: "org.telegram.ton-wallet."))
-+        XCTAssertEqual(store.read(service: "org.telegram.ton-wallet.secret.a", account: "k1"), .notFound)
-+        XCTAssertEqual(store.read(service: "org.telegram.ton-wallet.descriptor.a", account: "k2"), .notFound)
-+        XCTAssertEqual(store.read(service: "org.telegram.passcode.v1", account: "credential"), .found(Data("keep".utf8)))
-+    }
-+
-+    func testReadMigratingLegacySkipsReadWhenAbsentAndMigratesOnceWhenPresent() {
-+        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
-+        var legacyReadCalls = 0
-+        let absent = store.readMigratingLegacy(
-+            service: "svc.m",
-+            account: "missing",
-+            legacyQuery: [:],
-+            legacyExists: { _ in errSecItemNotFound },
-+            legacyRead: {
-+                legacyReadCalls += 1
-+                return (errSecSuccess, Data("nope".utf8))
-+            }
-+        )
-+        XCTAssertEqual(absent.0, errSecItemNotFound)
-+        XCTAssertNil(absent.1)
-+        XCTAssertEqual(legacyReadCalls, 0)
-+
-+        var legacyExistsCalls = 0
-+        let expected = Data("migrated-secret".utf8)
-+        let first = store.readMigratingLegacy(
-+            service: "svc.m",
-+            account: "present",
-+            legacyQuery: [:],
-+            legacyExists: { _ in
-+                legacyExistsCalls += 1
-+                return errSecSuccess
-+            },
-+            legacyRead: {
-+                legacyReadCalls += 1
-+                return (errSecSuccess, expected)
-+            }
-+        )
-+        XCTAssertEqual(first.0, errSecSuccess)
-+        XCTAssertEqual(first.1, expected)
-+        XCTAssertEqual(legacyExistsCalls, 1)
-+        XCTAssertEqual(legacyReadCalls, 1)
-+
-+        let second = store.readMigratingLegacy(
-+            service: "svc.m",
-+            account: "present",
-+            legacyQuery: [:],
-+            legacyExists: { _ in
-+                legacyExistsCalls += 1
-+                return errSecSuccess
-+            },
-+            legacyRead: {
-+                legacyReadCalls += 1
-+                return (errSecSuccess, Data("different".utf8))
-+            }
-+        )
-+        XCTAssertEqual(second.0, errSecSuccess)
-+        XCTAssertEqual(second.1, expected)
-+        XCTAssertEqual(legacyExistsCalls, 1)
-+        XCTAssertEqual(legacyReadCalls, 1)
-+    }
-+
-+    func testReadMigratingLegacySuppressesImmediateRetryAfterDenial() {
-+        let store = AdhocLocalKeychainStore(directory: self.directoryURL.path)
-+        var legacyReadCalls = 0
-+        let first = store.readMigratingLegacy(
-+            service: "svc.deny",
-+            account: "credential",
-+            legacyQuery: [:],
-+            legacyExists: { _ in errSecSuccess },
-+            legacyRead: {
-+                legacyReadCalls += 1
-+                return (errSecUserCanceled, nil)
-+            }
-+        )
-+        XCTAssertEqual(first.0, errSecUserCanceled)
-+        XCTAssertEqual(legacyReadCalls, 1)
-+
-+        let second = store.readMigratingLegacy(
-+            service: "svc.deny",
-+            account: "credential",
-+            legacyQuery: [:],
-+            legacyExists: { _ in errSecSuccess },
-+            legacyRead: {
-+                legacyReadCalls += 1
-+                return (errSecSuccess, Data("late".utf8))
-+            }
-+        )
-+        XCTAssertEqual(second.0, errSecUserCanceled)
-+        XCTAssertEqual(legacyReadCalls, 1)
-+    }
-+
-+    func testPasscodeKeychainMigratesLegacyOnceAndPersistsLocally() throws {
-+        let environment = PasscodeEnvironment()
-+        try environment.configure(
-+            PasscodeConfiguration(
-+                appGroupIdentifier: "app.reza.macos.group",
-+                processRole: .mainApp,
-+                biometricKeychainService: "app.reza.macos.biometric",
-+                keychainScope: "app.reza.macos.test",
-+                localStorageDirectory: self.directoryURL.path
-+            ),
-+            privateAccessGroup: { "app.reza.macos.group" }
-+        )
-+        let localStore = AdhocLocalKeychainStore(directory: self.directoryURL.path)
-+        var legacyData: [String: Data] = ["credential": Data("legacy-cred".utf8)]
-+        var legacyReadCalls = 0
-+        var legacyDeleteCalls = 0
-+
-+        let keychain = PasscodeKeychain(
-+            environment: environment,
-+            localStoreProvider: { localStore },
-+            legacyCopy: { query in
-+                legacyReadCalls += 1
-+                let account = query[kSecAttrAccount as String] as? String ?? ""
-+                if let value = legacyData[account] {
-+                    return (errSecSuccess, value)
-+                }
-+                return (errSecItemNotFound, nil)
-+            },
-+            legacyExists: { query in
-+                let account = query[kSecAttrAccount as String] as? String ?? ""
-+                return legacyData[account] != nil ? errSecSuccess : errSecItemNotFound
-+            },
-+            legacyDelete: { query in
-+                legacyDeleteCalls += 1
-+                let account = query[kSecAttrAccount as String] as? String ?? ""
-+                return legacyData.removeValue(forKey: account) != nil ? errSecSuccess : errSecItemNotFound
-+            }
-+        )
-+
-+        XCTAssertEqual(try keychain.read("credential"), Data("legacy-cred".utf8))
-+        XCTAssertEqual(legacyReadCalls, 1)
-+
-+        XCTAssertEqual(try keychain.read("credential"), Data("legacy-cred".utf8))
-+        XCTAssertEqual(legacyReadCalls, 1)
-+
-+        XCTAssertNil(try keychain.read("device"))
-+        XCTAssertEqual(legacyReadCalls, 1)
-+
-+        try keychain.write(Data("new-cred".utf8), account: "credential")
-+        XCTAssertEqual(legacyDeleteCalls, 1)
-+        XCTAssertEqual(try keychain.read("credential"), Data("new-cred".utf8))
-+
-+        try keychain.remove("credential")
-+        XCTAssertNil(try keychain.read("credential"))
-+    }
-+}
-+#endif
-diff --git a/submodules/PasscodeCore/Sources/Passcode.swift b/submodules/PasscodeCore/Sources/Passcode.swift
-index 549dd26c85..ad87a7614b 100644
---- a/submodules/PasscodeCore/Sources/Passcode.swift
-+++ b/submodules/PasscodeCore/Sources/Passcode.swift
-@@ -14,12 +14,14 @@ public struct PasscodeConfiguration: Equatable, Sendable {
-     public let processRole: ProcessRole
-     public let biometricKeychainService: String?
-     public let keychainScope: String?
-+    public let localStorageDirectory: String?
- 
--    public init(appGroupIdentifier: String, processRole: ProcessRole, biometricKeychainService: String? = nil, keychainScope: String? = nil) {
-+    public init(appGroupIdentifier: String, processRole: ProcessRole, biometricKeychainService: String? = nil, keychainScope: String? = nil, localStorageDirectory: String? = nil) {
-         self.appGroupIdentifier = appGroupIdentifier
-         self.processRole = processRole
-         self.biometricKeychainService = biometricKeychainService
-         self.keychainScope = keychainScope
-+        self.localStorageDirectory = localStorageDirectory
-     }
- }
- 
-@@ -30,6 +32,8 @@ public final class PasscodeEnvironment: @unchecked Sendable {
-     private var configuration: PasscodeConfiguration?
-     private var resolvePrivateAccessGroup: (() -> String?)?
-     private var resolvedPrivateAccessGroup: String?
-+    private var fallbackLocalStorageDirectory: String?
-+    private var cachedLocalKeychainStoreStorage: AnyObject?
- 
-     init() {
-         
-@@ -63,6 +67,61 @@ public final class PasscodeEnvironment: @unchecked Sendable {
-         return scope
-     }
- 
-+    public var localStorageDirectory: String? {
-+        self.mutex.lock()
-+        defer { self.mutex.unlock() }
-+        if let directory = self.configuration?.localStorageDirectory, !directory.isEmpty {
-+            return directory
-+        }
-+        if let fallback = self.fallbackLocalStorageDirectory, !fallback.isEmpty {
-+            return fallback
-+        }
-+        return nil
-+    }
-+
-+    func setFallbackLocalStorageDirectory(_ directory: String) {
-+        guard !directory.isEmpty else { return }
-+        self.mutex.lock()
-+        defer { self.mutex.unlock() }
-+        if self.fallbackLocalStorageDirectory == nil {
-+            self.fallbackLocalStorageDirectory = directory
-+        }
-+    }
-+
-+    #if os(macOS)
-+    @available(macOS 10.15, *)
-+    public func adhocLocalKeychainStore() -> AdhocLocalKeychainStore? {
-+        self.mutex.lock()
-+        let accessGroup = self.configuration?.appGroupIdentifier
-+        let directory: String?
-+        if let configured = self.configuration?.localStorageDirectory, !configured.isEmpty {
-+            directory = configured
-+        } else if let fallback = self.fallbackLocalStorageDirectory, !fallback.isEmpty {
-+            directory = fallback
-+        } else {
-+            directory = nil
-+        }
-+        guard let directory else {
-+            self.mutex.unlock()
-+            return nil
-+        }
-+        if let cached = self.cachedLocalKeychainStoreStorage as? AdhocLocalKeychainStore,
-+           cached.rootURL.deletingLastPathComponent().path == URL(fileURLWithPath: directory, isDirectory: true).path {
-+            self.mutex.unlock()
-+            return AdhocLocalKeychainStore.shouldUseLocalStore(accessGroup: accessGroup) ? cached : nil
-+        }
-+        self.mutex.unlock()
-+        guard AdhocLocalKeychainStore.shouldUseLocalStore(accessGroup: accessGroup) else {
-+            return nil
-+        }
-+        let store = AdhocLocalKeychainStore(directory: directory)
-+        self.mutex.lock()
-+        self.cachedLocalKeychainStoreStorage = store
-+        self.mutex.unlock()
-+        return store
-+    }
-+    #endif
-+
-     public var isMainApp: Bool {
-         self.mutex.lock()
-         defer { self.mutex.unlock() }
-@@ -114,7 +173,35 @@ protocol PasscodeStorage {
- @available(macOS 10.15, *)
- final class PasscodeKeychain: PasscodeStorage {
-     private let environment: PasscodeEnvironment
-+    #if os(macOS)
-+    private let localStoreProvider: (() -> AdhocLocalKeychainStore?)?
-+    private let legacyCopy: (([String: Any]) -> (OSStatus, Data?))?
-+    private let legacyExistsOverride: (([String: Any]) -> OSStatus)?
-+    private let legacyDeleteOverride: (([String: Any]) -> OSStatus)?
-+
-+    init(
-+        environment: PasscodeEnvironment = .shared,
-+        localStoreProvider: (() -> AdhocLocalKeychainStore?)? = nil,
-+        legacyCopy: (([String: Any]) -> (OSStatus, Data?))? = nil,
-+        legacyExists: (([String: Any]) -> OSStatus)? = nil,
-+        legacyDelete: (([String: Any]) -> OSStatus)? = nil
-+    ) {
-+        self.environment = environment
-+        self.localStoreProvider = localStoreProvider
-+        self.legacyCopy = legacyCopy
-+        self.legacyExistsOverride = legacyExists
-+        self.legacyDeleteOverride = legacyDelete
-+    }
-+
-+    private func resolveLocalStore() -> AdhocLocalKeychainStore? {
-+        if let provider = self.localStoreProvider {
-+            return provider()
-+        }
-+        return self.environment.adhocLocalKeychainStore()
-+    }
-+    #else
-     init(environment: PasscodeEnvironment = .shared) { self.environment = environment }
-+    #endif
- 
-     func query(_ account: String) throws -> [String: Any] {
-         var query: [String: Any] = [
-@@ -139,6 +226,33 @@ final class PasscodeKeychain: PasscodeStorage {
-     }
- 
-     func read(_ account: String, context: LAContext? = nil) throws -> Data? {
-+        #if os(macOS)
-+        if !account.hasPrefix("biometric."), let localStore = self.resolveLocalStore() {
-+            let service = try self.service(account)
-+            let legacyQuery = try self.query(account)
-+            let (status, data) = localStore.readMigratingLegacy(
-+                service: service,
-+                account: account,
-+                legacyQuery: legacyQuery,
-+                legacyExists: self.legacyExistsOverride
-+            ) {
-+                var search = legacyQuery
-+                search[kSecReturnData as String] = true
-+                search[kSecMatchLimit as String] = kSecMatchLimitOne
-+                if let context { search[kSecUseAuthenticationContext as String] = context }
-+                if let override = self.legacyCopy {
-+                    return override(search)
-+                }
-+                var result: CFTypeRef?
-+                let readStatus = SecItemCopyMatching(search as CFDictionary, &result)
-+                return (readStatus, result as? Data)
-+            }
-+            if status == errSecItemNotFound { return nil }
-+            if status == errSecUserCanceled { throw PasscodeError.cancelled }
-+            guard status == errSecSuccess, let data else { throw PasscodeError.keychain(status) }
-+            return data
-+        }
-+        #endif
-         if let value = try self.rawRead(account, context: context) {
-             return value
-         }
-@@ -185,6 +299,20 @@ final class PasscodeKeychain: PasscodeStorage {
- 
-     func write(_ data: Data, account: String, biometric: Bool = false) throws {
-         let query = try self.query(account)
-+        #if os(macOS)
-+        if !biometric, !account.hasPrefix("biometric."), let localStore = self.resolveLocalStore() {
-+            let service = try self.service(account)
-+            guard localStore.write(data, service: service, account: account) else {
-+                throw PasscodeError.keychain(errSecIO)
-+            }
-+            if let deleteOverride = self.legacyDeleteOverride {
-+                _ = localStore.legacyDeleteIfPresent(query: query, legacyExists: self.legacyExistsOverride, delete: deleteOverride)
-+            } else if self.legacyExistsOverride == nil {
-+                _ = localStore.legacyDeleteIfPresent(query: query)
-+            }
-+            return
-+        }
-+        #endif
-         if !biometric {
-             let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-             if status == errSecSuccess { return }
-@@ -210,7 +338,26 @@ final class PasscodeKeychain: PasscodeStorage {
-     }
- 
-     func remove(_ account: String) throws {
--        let status = SecItemDelete(try self.query(account) as CFDictionary)
-+        let query = try self.query(account)
-+        #if os(macOS)
-+        if !account.hasPrefix("biometric."), let localStore = self.resolveLocalStore() {
-+            let service = try self.service(account)
-+            guard localStore.remove(service: service, account: account) else {
-+                throw PasscodeError.keychain(errSecIO)
-+            }
-+            let status: OSStatus
-+            if let deleteOverride = self.legacyDeleteOverride {
-+                status = localStore.legacyDeleteIfPresent(query: query, legacyExists: self.legacyExistsOverride, delete: deleteOverride)
-+            } else {
-+                status = localStore.legacyDeleteIfPresent(query: query, legacyExists: self.legacyExistsOverride)
-+            }
-+            guard status == errSecSuccess || status == errSecItemNotFound || status == errSecNoSuchKeychain else {
-+                throw PasscodeError.keychain(status)
-+            }
-+            return
-+        }
-+        #endif
-+        let status = SecItemDelete(query as CFDictionary)
-         guard status == errSecSuccess || status == errSecItemNotFound else { throw PasscodeError.keychain(status) }
-     }
- }
-@@ -306,6 +453,7 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
-         self.mutex.lock()
-         self.lockPath = directory + "/passcode-v1.lock"
-         self.mutex.unlock()
-+        PasscodeEnvironment.shared.setFallbackLocalStorageDirectory(directory)
-     }
- 
-     /// Whether a credential record is present. Answering this must not depend on
 diff --git a/submodules/WalletContext/Sources/WalletSecurity.swift b/submodules/WalletContext/Sources/WalletSecurity.swift
 index 3d13bc4dc3..d2966bab30 100644
 --- a/submodules/WalletContext/Sources/WalletSecurity.swift

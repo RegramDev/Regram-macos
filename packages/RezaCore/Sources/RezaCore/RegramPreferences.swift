@@ -221,6 +221,7 @@ public struct RegramSetting: Equatable {
         .init("showDC", .appearance, .bool(false)),
         .init("showCreationDate", .appearance, .bool(true)),
         .init("showRegDate", .appearance, .bool(true)),
+        .init("showMutualContact", .appearance, .bool(true)),
         .init("confirmCalls", .appearance, .bool(true)),
         .init("compactChatList", .messages, .bool(false)),
         .init("chatListLines", .messages, .string("2"), choices: [.string("1"), .string("2")]),
@@ -276,6 +277,10 @@ public struct RegramAccountSettings: Codable, Equatable {
         self["reSieveEnabled"].bool && !self["reSieveDisabledPeerIds"].strings.contains(String(peerId))
     }
 
+    public func reSieveRecordingEnabled(accountId: Int64, peerId: Int64) -> Bool {
+        chatPreferences(accountId: accountId, peerId: peerId).adRecording != false
+    }
+
     public mutating func toggleReSieve(for peerId: Int64) {
         guard self["reSieveEnabled"].bool else { return }
         let id = String(peerId)
@@ -321,6 +326,16 @@ public struct RegramAccountSettings: Codable, Equatable {
         guard let data = self["chatPreferences"].string.data(using: .utf8),
               let preferences = try? JSONDecoder().decode([String: RGChatPreferences].self, from: data) else { return RGChatPreferences() }
         return preferences[RGChatPreferences.key(accountId: accountId, peerId: peerId)] ?? RGChatPreferences()
+    }
+
+    public mutating func updateChatPreferences(accountId: Int64, peerId: Int64, _ transform: (inout RGChatPreferences) -> Void) {
+        var values = (try? JSONDecoder().decode([String: RGChatPreferences].self, from: Data(self["chatPreferences"].string.utf8))) ?? [:]
+        var value = chatPreferences(accountId: accountId, peerId: peerId)
+        transform(&value)
+        values[RGChatPreferences.key(accountId: accountId, peerId: peerId)] = value.isEmpty ? nil : value
+        if let data = try? JSONEncoder().encode(values), let text = String(data: data, encoding: .utf8) {
+            self["chatPreferences"] = .string(text)
+        }
     }
 
     mutating func migratePeerPreferences(legacyAccountId: Int64) {

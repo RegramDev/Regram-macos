@@ -9,7 +9,7 @@ public struct RegramSettingsRoute: Equatable {
         "pro.home", "pro.messages", "pro.input", "pro.privacy", "pro.translation", "pro.media", "pro.appearance", "pro.notifications", "pro.network", "pro.tools",
         "settings.appearance", "settings.folders", "settings.chatList", "settings.profiles", "settings.stories", "settings.translation", "settings.messageActions", "settings.media", "settings.photos", "settings.stickers", "settings.recording", "settings.app",
         "settings.input", "settings.transfer", "settings.privacy",
-        "inlineBots", "groupProfile", "startupFolder", "networkPolicy", "bottomBar", "llm", "stt", "updates", "linkPreview", "antiFeatures", "revokedMarker", "ghostMode", "backup", "diagnostics", "datacenters", "bookmarks", "chatPreferences", "messageFilter", "hiddenUsers", "antiRevokeChats", "revokedMessages", "localGifts", "contextMenu"
+        "inlineBots", "groupProfile", "startupFolder", "networkPolicy", "bottomBar", "llm", "stt", "updates", "linkPreview", "antiFeatures", "revokedMarker", "ghostMode", "backup", "diagnostics", "datacenters", "bookmarks", "chatPreferences", "messageFilter", "hiddenUsers", "antiRevokeChats", "revokedMessages", "localGifts", "contextMenu", "inactiveChats"
     ]
     public static func normalized(page: String, item: String? = nil) -> (page: String, item: String?)? {
         guard Self.pages.contains(page), item.map(Self.validItem) ?? true else { return nil }
@@ -78,5 +78,22 @@ public struct RegramSettingsRoute: Equatable {
         components.path = "/settings"
         components.queryItems = [URLQueryItem(name: "page", value: page)] + (item.map { [URLQueryItem(name: "item", value: $0)] } ?? [])
         return components.url!
+    }
+
+    public static func normalizedExternalURL(_ raw: String) -> String? {
+        guard let separator = raw.range(of: "://") else { return raw }
+        let scheme = raw[..<separator.lowerBound].lowercased()
+        let aliases = ["rg", "regram", "reza"]
+        guard aliases.contains(scheme) else { return raw }
+        if let parsed = URL(string: raw), RegramSettingsRoute(url: parsed) != nil { return raw }
+        let rest = raw[separator.upperBound...]
+        let authorityAndPath = rest.split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: { $0 == "?" || $0 == "#" }).first ?? ""
+        let parts = authorityAndPath.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        let host = parts.first?.lowercased() ?? ""
+        let path = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased() : ""
+        guard !host.isEmpty else { return nil }
+        if host == "settings" && path.isEmpty && rest.contains("?") { return nil }
+        if aliases.contains(host) && path == "settings" { return nil }
+        return "tg://" + rest
     }
 }

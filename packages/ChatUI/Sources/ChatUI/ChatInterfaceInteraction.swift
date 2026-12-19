@@ -1194,6 +1194,14 @@ public final class ChatInteraction: NSObject {
             self.forwardMessagesObserved(messages, analyticsContext: origin, entry: .messageSelection, journey: journey)
         })
     }
+
+    public func forceForwardSelectedMessages() {
+        guard let ids = presentation.selectionState?.selectedIds, !ids.isEmpty else { return }
+        _ = (context.account.postbox.messagesAtIds(Array(ids)) |> deliverOnMainQueue).startStandalone(next: { [weak self] messages in
+            guard let self, self.presentation.selectionState?.selectedIds == ids else { return }
+            regramForceForwardMessages(messages, interaction: self, directToSavedMessages: false, resetSelection: true)
+        })
+    }
     
     public func deleteSelectedMessages(morphSource: (() -> NSView?)? = nil) {
         if let ids = presentation.selectionState?.selectedIds {

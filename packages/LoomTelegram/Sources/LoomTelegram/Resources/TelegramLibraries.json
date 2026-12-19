@@ -5150,7 +5150,8 @@
       {"name": "toggleAutomaticCheck","kind": "action","access": "app","summary": "Toggles automatic update checks."},
       {"name": "toggleAutomaticDownload","kind": "action","access": "app","summary": "Toggles automatic update downloads."},
       {"name": "toggleInstallOnQuit","kind": "action","access": "app","summary": "Toggles installing ready updates on quit."},
-      {"name": "openGitHub","kind": "action","access": "app","summary": "Opens the Regram macOS GitHub releases page."}
+      {"name": "openGitHub","kind": "action","access": "app","summary": "Opens the Regram macOS GitHub releases page."},
+      {"name": "openSource","kind": "action","access": "app","summary": "Opens the Reza Cloudflare update source page."}
     ]
   },
   {

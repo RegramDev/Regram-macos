@@ -81,6 +81,7 @@ final class RegramAdChatListPreview {
             self.preferencesRevision = preferencesRevision
             self.preparationRevision = preparationRevision
             for id in Array(fallbacks.keys) { removeFallback(id) }
+            settled.removeAll()
             pending.removeAll()
             runningBatch = nil
             query.set(nil)

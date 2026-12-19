@@ -17,9 +17,40 @@ public struct RegramUpdateRelease: Equatable {
     public let build: Int64
     public let version: String
     public let downloadURL: URL
+    public let fallbackDownloadURL: URL?
     public let size: Int64
     public let sha256: String
     public let notes: String
+
+    public init(
+        build: Int64,
+        version: String,
+        downloadURL: URL,
+        fallbackDownloadURL: URL? = nil,
+        size: Int64,
+        sha256: String,
+        notes: String
+    ) {
+        self.build = build
+        self.version = version
+        self.downloadURL = downloadURL
+        self.fallbackDownloadURL = fallbackDownloadURL
+        self.size = size
+        self.sha256 = sha256
+        self.notes = notes
+    }
+
+    public var mirrorDownloadURL: URL? {
+        if let fallbackDownloadURL { return fallbackDownloadURL }
+        guard downloadURL.pathComponents.count == 7,
+              downloadURL.pathComponents[1...4].elementsEqual(["RegramDev", "Regram-macos", "releases", "download"]) else {
+            return nil
+        }
+        let tag = downloadURL.pathComponents[5]
+        let file = downloadURL.lastPathComponent
+        guard !tag.isEmpty, !file.isEmpty else { return nil }
+        return URL(string: "https://\(RegramUpdatePolicy.fallbackOriginHost)/macos/download/\(tag)/\(file)")
+    }
 
     public var appcastData: Data {
         func escaped(_ value: String) -> String {
@@ -35,6 +66,23 @@ public struct RegramUpdateRelease: Equatable {
 }
 
 public enum RegramUpdatePolicy {
+    public static let primaryLatestURL = URL(string: "https://api.github.com/repos/RegramDev/Regram-macos/releases/latest")!
+    public static let fallbackOriginHost = "reza.vki.im"
+    public static let fallbackLatestURL = URL(string: "https://reza.vki.im/macos/update/latest.json")!
+    public static let fallbackHomeURL = URL(string: "https://reza.vki.im")!
+
+    public static func validHTTPS(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host?.isEmpty == false && url.user == nil && url.password == nil && url.fragment == nil
+    }
+
+    public static func allowedDownloadHost(_ host: String) -> Bool {
+        let normalized = host.lowercased()
+        return normalized == "github.com"
+            || normalized == "api.github.com"
+            || normalized.hasSuffix(".githubusercontent.com")
+            || normalized == fallbackOriginHost
+    }
+
     public enum ValidationError: Error, Equatable {
         case invalidRelease
         case noCompatibleAsset
@@ -52,6 +100,7 @@ public enum RegramUpdatePolicy {
     private struct Asset: Decodable {
         let name: String
         let browser_download_url: String
+        let fallback_download_url: String?
         let size: Int64
         let state: String
         let digest: String?
@@ -79,10 +128,19 @@ public enum RegramUpdatePolicy {
         guard let selected = latest.first(where: { $0.3 == architecture.rawValue }) ?? latest.first(where: { $0.3 == "universal" }) else { throw ValidationError.noCompatibleAsset }
         let asset = selected.0
         guard let url = URL(string: asset.browser_download_url), let components = URLComponents(url: url, resolvingAgainstBaseURL: false), components.scheme == "https", components.host == "github.com", components.user == nil, components.password == nil, components.port == nil, components.query == nil, components.fragment == nil, url.pathComponents.count == 7, url.pathComponents[1...4].elementsEqual(["RegramDev", "Regram-macos", "releases", "download"]), url.pathComponents[5] == release.tag_name, url.lastPathComponent == asset.name, asset.size > 0 else { throw ValidationError.invalidRelease }
+        let fallbackURL: URL?
+        if let rawFallback = asset.fallback_download_url {
+            guard let parsed = URL(string: rawFallback), let fbComponents = URLComponents(url: parsed, resolvingAgainstBaseURL: false), fbComponents.scheme == "https", fbComponents.host?.lowercased() == fallbackOriginHost, fbComponents.user == nil, fbComponents.password == nil, fbComponents.port == nil, fbComponents.query == nil, fbComponents.fragment == nil, parsed.pathComponents.count == 5, parsed.pathComponents[1] == "macos", parsed.pathComponents[2] == "download", parsed.pathComponents[3] == release.tag_name, parsed.lastPathComponent == asset.name else {
+                throw ValidationError.invalidRelease
+            }
+            fallbackURL = parsed
+        } else {
+            fallbackURL = nil
+        }
         guard let digest = asset.digest, digest.hasPrefix("sha256:"), digest.count == 71 else { throw ValidationError.invalidChecksum }
         let hash = String(digest.dropFirst(7)).lowercased()
         guard hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw ValidationError.invalidChecksum }
-        return RegramUpdateRelease(build: selected.2, version: selected.1, downloadURL: url, size: asset.size, sha256: hash, notes: release.body ?? "")
+        return RegramUpdateRelease(build: selected.2, version: selected.1, downloadURL: url, fallbackDownloadURL: fallbackURL, size: asset.size, sha256: hash, notes: release.body ?? "")
     }
 }
 

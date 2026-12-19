@@ -1076,7 +1076,7 @@ public final class RegramAdFilterSession {
 
     private func capacity(_ scope: Scope) -> Int {
         switch scope {
-        case .history: return 512
+        case .history: return 1024
         case .pinned: return 128
         case .chatList: return 8192
         case .chatListFallback: return 128
@@ -1163,7 +1163,7 @@ public final class RegramAdFilterSession {
             sourceGroups[message.id.peerId] = group
         }
         let sampleId =
-            knowledge.requiresSnapshot(for: input)
+            knowledge.requiresSnapshot(for: input, sourceGroup: group)
             ? try? RGAdSampleStore.sampleId(
                 input: input, salt: salt, messageKey: rgAdSampleKey(message), mediaIdentity: batch.identities[message.id] ?? "")
             : nil
@@ -1285,7 +1285,9 @@ public final class RegramAdFilterSession {
             let epoch = batch.epoch
             let account = batch.account
             queue.async {
-                guard self.cacheEpoch == epoch, self.canProject(message, accountPeerId: account) else { return }
+                guard self.cacheEpoch == epoch, self.canProject(message, accountPeerId: account),
+                    self.allowsRecording(peerId: message.id.peerId, accountPeerId: account)
+                else { return }
                 try? self.store.recordDetection(
                     input: input, messageKey: rgAdSampleKey(message), mediaKinds: rgAdMediaKinds(message),
                     mediaIdentity: mediaIdentity, projection: projected)
@@ -1339,7 +1341,9 @@ public final class RegramAdFilterSession {
             if hidden != batch.previousHidden { changed(batch.scope, urgent: priority(batch.scope) > 0) }
             for message in batch.messages
             where hidden.contains(message.id) && !shouldHide(message, accountPeerId: batch.account, scope: batch.scope) {
-                if !salt.isEmpty, let input = batch.inputs[message.id] {
+                if !salt.isEmpty, let input = batch.inputs[message.id],
+                    allowsRecording(peerId: message.id.peerId, accountPeerId: batch.account)
+                {
                     let projection = RGAdProjection(
                         disposition: .hide, text: "", entities: [], buttons: [], removedRanges: [], removedButtonIds: [],
                         hideLinkPreview: true)
@@ -1420,6 +1424,12 @@ public final class RegramAdFilterSession {
         let peerId = peerId.toInt64()
         return RegramPreferences.shared.settings(accountId: accountId).reSieveEnabled(for: peerId)
             && !RegramTemporaryReveal.shared.isRevealed(accountId: accountId, peerId: peerId)
+    }
+
+    private func allowsRecording(peerId: PeerId, accountPeerId: PeerId) -> Bool {
+        let accountId = accountPeerId.toInt64()
+        return RegramPreferences.shared.settings(accountId: accountId).reSieveRecordingEnabled(
+            accountId: accountId, peerId: peerId.toInt64())
     }
 
     private func canProjectReply(in message: Message, accountPeerId: PeerId) -> Bool {

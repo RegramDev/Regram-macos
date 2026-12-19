@@ -1508,7 +1508,8 @@ private func regramAppUpdateSnapshot(state: AppUpdateState, settings: RegramUpda
         automaticNotice: updateString("AppUpdate.MacAutomaticNotice"),
         currentVersionLabel: updateString("AppUpdate.CurrentVersion"),
         currentVersion: currentVersion,
-        githubTitle: updateString("AppUpdate.OpenGitHub")
+        githubTitle: updateString("AppUpdate.OpenGitHub"),
+        sourceTitle: updateString("AppUpdate.OpenUpdateSource")
     )
 }
 
@@ -1529,6 +1530,9 @@ func RegramAppUpdateViewController(account: AnyObject? = nil) -> ViewController?
             if let url = URL(string: "https://github.com/RegramDev/Regram-macos/releases") {
                 NSWorkspace.shared.open(url)
             }
+        },
+        openSource: {
+            NSWorkspace.shared.open(RegramUpdatePolicy.fallbackHomeURL)
         }
     )
     return RegramAppUpdateLoomController(
@@ -1605,10 +1609,22 @@ private final class RegramArchiveDownload: NSObject, URLSessionDownloadDelegate 
         }
     }
 
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let url = request.url, RegramUpdatePolicy.validHTTPS(url), let host = url.host, RegramUpdatePolicy.allowedDownloadHost(host) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         do {
             if let status = (downloadTask.response as? HTTPURLResponse)?.statusCode, status != 200 {
                 saveError = updateError(code: status, key: "AppUpdate.NetworkError")
+                return
+            }
+            if let finalURL = downloadTask.response?.url, !(RegramUpdatePolicy.validHTTPS(finalURL) && finalURL.host.map(RegramUpdatePolicy.allowedDownloadHost) == true) {
+                saveError = updateError(code: 6, key: "AppUpdate.NetworkError")
                 return
             }
             try? FileManager.default.removeItem(at: destination)
@@ -1659,6 +1675,8 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
     private var releaseTask: URLSessionDataTask?
     private var archiveDownload: RegramArchiveDownload?
     private var expectedSHA256: String?
+    private var releaseFallbackDownloadURL: URL?
+    private var usedFallbackSource = false
     private var checkInProgress = false
     private var pendingDownloadReply: ((SPUUserUpdateChoice) -> Void)?
     private var feedGeneration = UUID()
@@ -1723,6 +1741,8 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
         archiveDownload = nil
         pendingDownloadReply = nil
         expectedSHA256 = nil
+        releaseFallbackDownloadURL = nil
+        usedFallbackSource = false
         feedGeneration = UUID()
         aborted = false
         checkInProgress = true
@@ -1817,30 +1837,51 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
             failFeed(updateError(code: 4, key: "AppUpdate.MacReadOnly"), generation: generation)
             return
         }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        fetchReleaseMetadata(from: url, isFallback: false, primaryError: nil, host: host, generation: generation)
+    }
+
+    private func fetchReleaseMetadata(from requestURL: URL, isFallback: Bool, primaryError: Error?, host: UpdateHost, generation: UUID) {
+        var request = URLRequest(url: requestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        if isFallback {
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+        } else {
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        }
         request.setValue("Reza-macOS", forHTTPHeaderField: "User-Agent")
         releaseTask = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             DispatchQueue.main.async {
                 guard let self, self.feedGeneration == generation, self.acceptsCallbacks else { return }
-                self.feedGeneration = UUID()
                 self.releaseTask = nil
                 let status = (response as? HTTPURLResponse)?.statusCode
-                guard error == nil, status == 200, let data else {
-                    self.abortUpdateWithError(error ?? updateError(code: status ?? 0, key: status == 404 ? "AppUpdate.InvalidRelease" : "AppUpdate.NetworkError"))
+                let requestFailure: Error?
+                var parsedRelease: RegramUpdateRelease?
+                if error != nil || status != 200 || data == nil || (data?.count ?? 0) > 1024 * 1024 {
+                    requestFailure = error ?? updateError(code: status ?? 0, key: status == 404 ? "AppUpdate.InvalidRelease" : "AppUpdate.NetworkError")
+                } else if let data {
+                    do {
+                        let build = Int64(host.version ?? "0") ?? 0
+                        parsedRelease = try RegramUpdatePolicy.release(from: data, currentBuild: build, architecture: .current)
+                        requestFailure = nil
+                    } catch {
+                        NSLog("Reza updater rejected release metadata from %@: %@", requestURL.absoluteString, String(describing: error))
+                        requestFailure = updateError(code: 1, key: "AppUpdate.InvalidRelease")
+                    }
+                } else {
+                    requestFailure = updateError(code: 0, key: "AppUpdate.NetworkError")
+                }
+                if let failure = requestFailure {
+                    if !isFallback && requestURL != RegramUpdatePolicy.fallbackLatestURL {
+                        self.fetchReleaseMetadata(from: RegramUpdatePolicy.fallbackLatestURL, isFallback: true, primaryError: failure, host: host, generation: generation)
+                        return
+                    }
+                    self.feedGeneration = UUID()
+                    self.abortUpdateWithError(primaryError ?? failure)
                     return
                 }
-                let release: RegramUpdateRelease?
-                do {
-                    let build = Int64(host.version ?? "0") ?? 0
-                    release = try RegramUpdatePolicy.release(from: data, currentBuild: build, architecture: .current)
-                } catch {
-                    NSLog("Reza updater rejected release metadata: %@", String(describing: error))
-                    self.abortUpdateWithError(updateError(code: 1, key: "AppUpdate.InvalidRelease"))
-                    return
-                }
-                guard let release else {
+                self.feedGeneration = UUID()
+                guard let release = parsedRelease else {
                     self.checkInProgress = false
                     let wasCurrent = self.isCurrentDriver
                     if stagedDriver === self { dropStagedUpdate(self) }
@@ -1855,6 +1896,8 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
                     }
                 }
                 self.expectedSHA256 = release.sha256
+                self.releaseFallbackDownloadURL = release.mirrorDownloadURL
+                self.usedFallbackSource = isFallback
                 do {
                     try self.startSparkleSession(feedData: release.appcastData, host: host)
                 } catch {
@@ -1915,35 +1958,15 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
         if let expectedSHA256, let remoteURL = item.fileURL, let directory = workDirectory {
             let fileName = remoteURL.lastPathComponent.isEmpty ? "Reza.dmg" : remoteURL.lastPathComponent
             let target = directory.appendingPathComponent(fileName)
-            var request = URLRequest(url: remoteURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
-            request.setValue("Reza-macOS", forHTTPHeaderField: "User-Agent")
-            updateSharedState { $0.withUpdatedLoadingState(.loading(item: item, current: 0, total: Int(item.contentLength))) }
-            archiveDownload = RegramArchiveDownload(request: request, destination: target, progress: { [weak self] written, expected in
-                guard let self, self.acceptsCallbacks else { return }
-                let total = expected > 0 ? Int(clamping: expected) : Int(item.contentLength)
-                self.updateSharedState { $0.withUpdatedLoadingState(.loading(item: item, current: Int(clamping: written), total: total)) }
-            }, completion: { [weak self] result in
-                guard let self else { return }
-                self.archiveDownload = nil
-                guard self.acceptsCallbacks else { return }
-                switch result {
-                case let .success(fileURL):
-                    self.updateSharedState { $0.withUpdatedLoadingState(.unarchiving(item)) }
-                    resourcesQueue.async { [weak self] in
-                        let matches = updateArchiveMatchesSHA256(at: fileURL.path, expectedSHA256: expectedSHA256, expectedSize: item.contentLength)
-                        DispatchQueue.main.async {
-                            guard let self, self.acceptsCallbacks else { return }
-                            if matches {
-                                completion(.success(fileURL))
-                            } else {
-                                completion(.failure(updateError(code: 3, key: "AppUpdate.HashMismatch")))
-                            }
-                        }
-                    }
-                case let .failure(error):
-                    completion(.failure(error))
-                }
-            })
+            var candidates: [URL] = []
+            if usedFallbackSource, let fallback = releaseFallbackDownloadURL {
+                candidates.append(fallback)
+                if fallback != remoteURL { candidates.append(remoteURL) }
+            } else {
+                candidates.append(remoteURL)
+                if let fallback = releaseFallbackDownloadURL, fallback != remoteURL { candidates.append(fallback) }
+            }
+            downloadArchiveCandidate(candidates, index: 0, item: item, expectedSHA256: expectedSHA256, target: target, completion: completion)
             return
         }
         #if DEBUG
@@ -1954,6 +1977,48 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
         }
         #endif
         completion(.success(item.fileURL!))
+    }
+
+    private func downloadArchiveCandidate(_ candidates: [URL], index: Int, item: SUAppcastItem, expectedSHA256: String, target: URL, completion: @escaping (Result<URL, Error>) -> Void) {
+        let candidateURL = candidates[index]
+        var request = URLRequest(url: candidateURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        request.setValue("Reza-macOS", forHTTPHeaderField: "User-Agent")
+        updateSharedState { $0.withUpdatedLoadingState(.loading(item: item, current: 0, total: Int(item.contentLength))) }
+        archiveDownload = RegramArchiveDownload(request: request, destination: target, progress: { [weak self] written, expected in
+            guard let self, self.acceptsCallbacks else { return }
+            let total = expected > 0 ? Int(clamping: expected) : Int(item.contentLength)
+            self.updateSharedState { $0.withUpdatedLoadingState(.loading(item: item, current: Int(clamping: written), total: total)) }
+        }, completion: { [weak self] result in
+            guard let self else { return }
+            self.archiveDownload = nil
+            guard self.acceptsCallbacks else { return }
+            switch result {
+            case let .success(fileURL):
+                self.updateSharedState { $0.withUpdatedLoadingState(.unarchiving(item)) }
+                resourcesQueue.async { [weak self] in
+                    let matches = updateArchiveMatchesSHA256(at: fileURL.path, expectedSHA256: expectedSHA256, expectedSize: item.contentLength)
+                    DispatchQueue.main.async {
+                        guard let self, self.acceptsCallbacks else { return }
+                        if matches {
+                            self.usedFallbackSource = candidateURL.host?.lowercased() == RegramUpdatePolicy.fallbackOriginHost
+                            completion(.success(fileURL))
+                        } else if index + 1 < candidates.count {
+                            try? FileManager.default.removeItem(at: target)
+                            self.downloadArchiveCandidate(candidates, index: index + 1, item: item, expectedSHA256: expectedSHA256, target: target, completion: completion)
+                        } else {
+                            completion(.failure(updateError(code: 3, key: "AppUpdate.HashMismatch")))
+                        }
+                    }
+                }
+            case let .failure(error):
+                if index + 1 < candidates.count {
+                    try? FileManager.default.removeItem(at: target)
+                    self.downloadArchiveCandidate(candidates, index: index + 1, item: item, expectedSHA256: expectedSHA256, target: target, completion: completion)
+                } else {
+                    completion(.failure(error))
+                }
+            }
+        })
     }
 
     func storeArchive(_ source: URL, item: SUAppcastItem, move: Bool = false) throws -> URL {
@@ -2137,6 +2202,8 @@ private class ExternalUpdateDriver: NSObject, SPUUpdaterDelegate, SPUUserDriver 
         releaseTask = nil
         archiveDownload?.cancel()
         archiveDownload = nil
+        releaseFallbackDownloadURL = nil
+        usedFallbackSource = false
         let pending = pendingDownloadReply
         pendingDownloadReply = nil
         pending?(.dismiss)
@@ -2236,7 +2303,7 @@ func updateAppIfNeeded(completion: @escaping () -> Void = {}) -> Bool {
 
 
 private var updateFeedURL: URL {
-    URL(string: "https://api.github.com/repos/RegramDev/Regram-macos/releases/latest")!
+    RegramUpdatePolicy.primaryLatestURL
 }
 
 private let managedDisableUpdatesKey = "TelegramDisableUpdates"

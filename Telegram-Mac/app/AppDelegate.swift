@@ -1907,8 +1907,8 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     private func processURL(_ url: String?, receivedWhileLocked: Bool = false) {
         AppDelegate.eventProcessed = url
         
-        if let url = AppDelegate.eventProcessed {
-            if let parsed = URL(string: url), ["regram", "reza"].contains(parsed.scheme?.lowercased() ?? ""), RegramSettingsRoute(url: parsed) == nil {
+        if let rawUrl = AppDelegate.eventProcessed {
+            guard let url = RegramSettingsRoute.normalizedExternalURL(rawUrl) else {
                 AppDelegate.eventProcessed = nil
                 return
             }

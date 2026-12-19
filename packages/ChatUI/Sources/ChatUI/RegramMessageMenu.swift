@@ -181,6 +181,19 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
                 forward.forward(object, peerId: context.peerId, threadId: nil)
             }, itemImage: MenuAnimation.menu_bookmark.value).regramAction(.saveToCloud))
         }
+    } else if serverCopyProtected, !message.containsSecretMedia,
+              message.id.namespace == Namespaces.Message.Cloud,
+              message.id.peerId.namespace != Namespaces.Peer.SecretChat,
+              settings["allowSavingProtectedContent"].bool,
+              !regramFilterForceForwardableMessages(messages).isEmpty {
+        result.append(ContextMenuItem(menuTitle("ContextMenu.ForceForward"), handler: {
+            regramForceForwardMessages(messages, interaction: interaction)
+        }, itemImage: MenuAnimation.menu_forward.value))
+        if message.id.peerId != context.peerId {
+            result.append(ContextMenuItem(menuTitle("menu.saveToCloud"), handler: {
+                regramForceForwardMessages(messages, interaction: interaction, directToSavedMessages: true)
+            }, itemImage: MenuAnimation.menu_bookmark.value).regramAction(.saveToCloud))
+        }
     }
     if canReply, !saveProtected, regramCanRepeatHere(messages, interaction: interaction), regramRepeatCopyMessages(messages, interaction: interaction) != nil {
         let action = interaction.captureDeferredSendAction()
