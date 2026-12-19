@@ -87,6 +87,7 @@ func installFeatureNavigationHooks() {
         }
         if parts.count == 2, let id = Int64(parts[1]) {
             switch parts[0] {
+            case "peerPro": return RegramPeerProSettingsController(context: context, peerId: PeerId(id))
             case "chat": return RegramChatSettingsController(context: context, peerId: PeerId(id))
             case "remark": return RegramGroupRemarkController(context: context, peerId: PeerId(id))
             case "outgoingTranslation": return RegramOutgoingLanguageController(context: context, peerId: PeerId(id))

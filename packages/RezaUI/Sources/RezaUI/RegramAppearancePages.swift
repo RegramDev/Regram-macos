@@ -54,6 +54,7 @@ func regramAppendProfilesSettings(to page: RegramLoomDeclarativePage, context: a
             ("showDC", "Settings.ShowDC", nil),
             ("showRegDate", "Settings.ShowRegDate", "Settings.ShowRegDate.Notice"),
             ("showCreationDate", "Settings.ShowCreationDate", "Settings.ShowCreationDate.Notice"),
+            ("showMutualContact", "Settings.ShowMutualContact", nil),
             ("profileDefaultTabGroupsInCommon", "Settings.Profiles.DefaultTabGroupsInCommon", "Settings.Profiles.DefaultTabGroupsInCommon.Notice"),
             ("confirmCalls", "Settings.CallConfirmation", "Settings.CallConfirmation.Notice")
         ]

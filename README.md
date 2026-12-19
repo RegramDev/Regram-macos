@@ -7,7 +7,7 @@
   <h1>Reza for macOS</h1>
   <p>基于 Telegram 原生 Swift / AppKit macOS 客户端，集成离线 AI 广告过滤、多引擎翻译、隐私增强与外观定制。</p>
   <p>
-    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.5.0-283728"><img src="https://img.shields.io/badge/Release-13.5.0%20(283728)-007AFF?style=flat-square" alt="Release 13.5.0 (283728)"></a>
+    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.5.0-283729"><img src="https://img.shields.io/badge/Release-13.5.0%20(283729)-007AFF?style=flat-square" alt="Release 13.5.0 (283729)"></a>
     <img src="https://img.shields.io/badge/macOS-12.0%2B-34C759?style=flat-square" alt="macOS 12.0+">
     <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%7C%20Intel-5856D6?style=flat-square" alt="Apple Silicon and Intel">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-orange?style=flat-square" alt="GPL-2.0 License"></a>
@@ -31,7 +31,7 @@
 
 ### 本机广告过滤（ReSieve）
 
-- **离线语义识别**：内置预编译 Core ML 模型（ReSieve 1.5.0），支持 Apple Silicon 神经网络引擎本机加速，在群组与频道中离线过滤中文广告，并联动更新聊天列表预览、置顶消息、回复引用与富文本消息。
+- **离线语义识别**：内置预编译 Core ML 模型（ReSieve 1.6.0），支持 Apple Silicon 神经网络引擎本机加速，在群组与频道中离线过滤中文广告，并联动更新聊天列表预览、置顶消息、回复引用与富文本消息。
 - **可控与可纠错**：群组与频道资料页提供「ReSieve 过滤记录」，可查看当前会话被过滤的原文、纠正误判或删除记录；在「消息过滤器」中支持管理本机样本以及关键词、正则表达式过滤规则和规则导入。
 
 ### 隐私与消息保留
@@ -72,14 +72,15 @@
 
 ## 下载与安装
 
-Reza **13.5.0 (283728)** 要求 **macOS 12.0 或更高版本**，按芯片架构提供独立安装包：
+Reza **13.5.0 (283729)** 要求 **macOS 12.0 或更高版本**，按芯片架构提供独立安装包：
 
 | 机型架构 | 安装包 |
 | --- | --- |
-| Apple Silicon（M 系列芯片） | [Reza-13.5.0-283728-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283728/Reza-13.5.0-283728-arm64.dmg) |
-| Intel 处理器 | [Reza-13.5.0-283728-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283728/Reza-13.5.0-283728-x86_64.dmg) |
+| Apple Silicon（M 系列芯片） | [Reza-13.5.0-283729-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283729/Reza-13.5.0-283729-arm64.dmg) |
+| Intel 处理器 | [Reza-13.5.0-283729-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283729/Reza-13.5.0-283729-x86_64.dmg) |
 
-- SHA-256 校验值：[SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283728/SHA256SUMS.txt)
+- SHA-256 校验值：[SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283729/SHA256SUMS.txt)
+- 备用镜像与更新源：[reza.vki.im](https://reza.vki.im)（应用内更新在 GitHub 限流或不可达时自动回退并校验 SHA-256）
 - 详细变更记录：[更新日志](CHANGELOG.md) · [所有发布版本](https://github.com/RegramDev/Regram-macos/releases)
 
 打开下载的 DMG，将 **Reza** 拖入 `Applications`（应用程序）文件夹（`/Applications/Reza.app`）后从该文件夹启动。自 `13.5.0` 起应用包标识（`app.reza.macos`）、安装包前缀与自动更新通道已正式切换为 `Reza`，与官方 Telegram 及旧版 Regram 数据相互独立；旧版 Regram 用户需手动下载安装一次，之后可通过应用内更新平滑升级。

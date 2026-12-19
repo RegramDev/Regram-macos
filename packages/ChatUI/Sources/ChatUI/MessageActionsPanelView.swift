@@ -276,8 +276,12 @@ public class MessageActionsPanelView: Control {
             guard let chatInteraction else {
                 return
             }
-            if !chatInteraction.presentation.canInvokeBasicActions.forward, let text = self?.forwardingRestrictionText {
-                chatInteraction.showRestrictionToast(text)
+            if !chatInteraction.presentation.canInvokeBasicActions.forward {
+                if regramCanForceForwardSelection(chatInteraction.presentation, accountId: chatInteraction.context.peerId.toInt64()) {
+                    chatInteraction.forceForwardSelectedMessages()
+                } else if let text = self?.forwardingRestrictionText {
+                    chatInteraction.showRestrictionToast(text)
+                }
             } else {
                 chatInteraction.forwardSelectedMessages()
             }
@@ -286,7 +290,7 @@ public class MessageActionsPanelView: Control {
             chatInteraction?.deleteSelectedMessages(morphSource: { [weak self] in self?.deleteButton })
         }, for: .Click)
 
-        if let selection = ChatInputSelectionPresentation(chatInteraction.presentation) {
+        if let selection = ChatInputSelectionPresentation(chatInteraction.presentation, accountId: chatInteraction.context.peerId.toInt64()) {
             applySelection(selection)
         }
         

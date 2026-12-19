@@ -84,6 +84,9 @@ public func RegramChatPreferencesController(context: any AccountContextProtocol,
                             guard currentPeerId() == peerId else { return }
                             RegramPreferences.shared.update(accountId: accountId) { $0.toggleReSieve(for: peerId.toInt64()) }
                         }))
+                        rows.append(page.toggleRow(id: "chatPreferences.reSieveRecording", title: regramString("AdSamples.PerChat.Recording"), on: settings.reSieveRecordingEnabled(accountId: accountId, peerId: peerId.toInt64()), enabled: settings["reSieveEnabled"].bool, action: {
+                            saveCurrent { $0.adRecording = $0.adRecording == false ? nil : false }
+                        }))
                     }
                 }
             }

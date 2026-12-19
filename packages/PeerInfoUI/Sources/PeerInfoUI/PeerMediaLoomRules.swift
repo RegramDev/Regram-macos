@@ -286,7 +286,7 @@ func peerMediaProfilePageChange(from previous: PeerMediaCollectionMode?, to mode
 }
 
 func peerMediaProfileUsesRecentOnlineCount(memberCount: Int32?) -> Bool {
-    (memberCount ?? 0) > 200
+    (memberCount ?? 0) > 50
 }
 
 func peerMediaGiftIconFile(_ gift: ProfileGiftsContext.State.StarGift) -> TelegramMediaFile? {

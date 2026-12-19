@@ -13,12 +13,21 @@ import TGUIKit
 import TelegramContext
 import TelegramTheme
 
+private enum RegramAdSampleFilter: String, CaseIterable {
+    case all, pending, reviewed
+}
+
 private struct RegramAdSamplesState: Equatable {
     var modelReady: Bool?
     var samples: [RGAdSample]?
     var error: String?
     var recordingFailed = false
     var limit = 100
+    var filter: RegramAdSampleFilter = .all
+    var selecting = false
+    var selectedIds = Set<String>()
+    var normalScope: RGAdCorrectionScope = .chat
+    var busy = false
 }
 
 private func regramAdSampleError(_ error: Error) -> String {
@@ -27,6 +36,14 @@ private func regramAdSampleError(_ error: Error) -> String {
     case .damaged: return regramString("ReSieve.Damaged")
     case .changed: return regramString("ReSieve.SampleChanged")
     default: return regramString("ReSieve.StorageError")
+    }
+}
+
+private func regramAdScopeTitle(_ scope: RGAdCorrectionScope) -> String {
+    switch scope {
+    case .message: return regramString("AdSamples.Scope.Message")
+    case .chat: return regramString("AdSamples.Scope.Chat")
+    case .global: return regramString("AdSamples.Scope.Global")
     }
 }
 
@@ -41,6 +58,15 @@ public func RegramAdSamplesController(context: any AccountContextProtocol, peerI
 
     func update(_ change: (inout RegramAdSamplesState) -> Void) {
         promise.set(stateBox.modify { previous in var copy = previous; change(&copy); return copy })
+    }
+
+    func filteredSamples(in state: RegramAdSamplesState) -> [RGAdSample] {
+        let all = state.samples ?? []
+        switch state.filter {
+        case .all: return all
+        case .pending: return all.filter { $0.reviewedAt == nil }
+        case .reviewed: return all.filter { $0.reviewedAt != nil }
+        }
     }
 
     func reload() {
@@ -59,10 +85,109 @@ public func RegramAdSamplesController(context: any AccountContextProtocol, peerI
                 case let .success(samples):
                     $0.samples = samples
                     $0.error = nil
+                    let validIds = Set(samples.map(\.id))
+                    $0.selectedIds = $0.selectedIds.intersection(validIds)
                 case let .failure(error):
                     $0.error = regramAdSampleError(error)
                 }
             }
+        })
+    }
+
+    func applyUpdatedSamples(_ updated: [RGAdSample]) {
+        guard !updated.isEmpty else { return }
+        let byId = Dictionary(uniqueKeysWithValues: updated.map { ($0.id, $0) })
+        update {
+            if let existing = $0.samples {
+                $0.samples = existing.map { byId[$0.id] ?? $0 }.sorted { $0.recordedAt > $1.recordedAt }
+            }
+            for id in byId.keys { $0.selectedIds.remove(id) }
+            if $0.selectedIds.isEmpty { $0.selecting = false }
+        }
+    }
+
+    func applyRemovedIds(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        update {
+            if let existing = $0.samples {
+                $0.samples = existing.filter { !ids.contains($0.id) }
+            }
+            $0.selectedIds.subtract(ids)
+            if $0.selectedIds.isEmpty { $0.selecting = false }
+        }
+    }
+
+    func confirm(ids: [String]) {
+        guard !ids.isEmpty, !stateBox.with({ $0.busy }) else { return }
+        update { $0.busy = true }
+        session.perform(changes: true, { store in
+            try store.confirmPending(ids: ids)
+        }, completion: { result in
+            update { $0.busy = false }
+            guard !context.isFrozen else { return }
+            switch result {
+            case let .success(updated):
+                applyUpdatedSamples(updated)
+            case let .failure(error):
+                alert(for: context.window, info: regramAdSampleError(error))
+            }
+        })
+    }
+
+    func markNormal(ids: [String], scope: RGAdCorrectionScope) {
+        guard !ids.isEmpty, !stateBox.with({ $0.busy }) else { return }
+        update { $0.busy = true }
+        session.perform(changes: true, { store in
+            try store.markNormal(ids: ids, scope: scope)
+        }, completion: { result in
+            update { $0.busy = false }
+            guard !context.isFrozen else { return }
+            switch result {
+            case let .success(updated):
+                applyUpdatedSamples(updated)
+            case let .failure(error):
+                alert(for: context.window, info: regramAdSampleError(error))
+            }
+        })
+    }
+
+    func delete(ids: [String]) {
+        guard !ids.isEmpty, !stateBox.with({ $0.busy }) else { return }
+        update { $0.busy = true }
+        session.perform(changes: true, { store in
+            try store.remove(ids: ids)
+            return Set(ids)
+        }, completion: { result in
+            update { $0.busy = false }
+            guard !context.isFrozen else { return }
+            switch result {
+            case let .success(removed):
+                applyRemovedIds(removed)
+            case let .failure(error):
+                alert(for: context.window, info: regramAdSampleError(error))
+            }
+        })
+    }
+
+    func clearPending() {
+        let pendingCount = stateBox.with { ($0.samples ?? []).filter { $0.reviewedAt == nil }.count }
+        guard pendingCount > 0, !stateBox.with({ $0.busy }) else { return }
+        let key = chatPeerId == nil ? "AdSamples.DeleteAllPendingConfirm" : "AdSamples.PerChat.DeleteAllPendingConfirm"
+        let message = regramString(key).replacingOccurrences(of: "%@", with: String(pendingCount))
+        verifyAlert(for: context.window, header: regramString("ReSieve.Delete"), information: message, ok: regramString("ReSieve.Delete"), successHandler: { _ in
+            update { $0.busy = true }
+            session.perform(changes: true, { store in
+                Set(try store.removePending(peerId: chatPeerId))
+            }, completion: { result in
+                update { $0.busy = false }
+                guard !context.isFrozen else { return }
+                switch result {
+                case let .success(removed):
+                    applyRemovedIds(removed)
+                case let .failure(error):
+                    alert(for: context.window, info: regramAdSampleError(error))
+                }
+            })
         })
     }
 
@@ -82,8 +207,61 @@ public func RegramAdSamplesController(context: any AccountContextProtocol, peerI
         }
     }
 
+    func exportSanitizedDataset() {
+        guard !stateBox.with({ $0.busy }) else { return }
+        update { $0.busy = true }
+        session.perform({ store in
+            try store.exportSanitizedDataset(trainingOnly: true)
+        }, completion: { result in
+            update { $0.busy = false }
+            guard !context.isFrozen else { return }
+            switch result {
+            case let .success(export):
+                guard export.count > 0 else { return }
+                let previewSnippet = export.preview.count > 600 ? String(export.preview.prefix(600)) + "…" : export.preview
+                let notice = regramString("AdSamples.ExportSanitizedDatasetNotice").replacingOccurrences(of: "%@", with: String(export.count))
+                let info = previewSnippet.isEmpty ? notice : notice + "\n\n" + previewSnippet
+                verifyAlert(for: context.window, header: regramString("AdSamples.ExportSanitizedDataset"), information: info, ok: regramString("ReSieve.ExportReviewed"), successHandler: { _ in
+                    let panel = NSSavePanel()
+                    panel.nameFieldStringValue = "resieve-sanitized-dataset.jsonl"
+                    panel.beginSheetModal(for: context.window) { response in
+                        guard response == .OK, let url = panel.url, !context.isFrozen else { return }
+                        do {
+                            try export.data.write(to: url, options: .atomic)
+                        } catch {
+                            alert(for: context.window, info: regramAdSampleError(error))
+                        }
+                    }
+                })
+            case let .failure(error):
+                alert(for: context.window, info: regramAdSampleError(error))
+            }
+        })
+    }
+
+    func exemptThisChat() {
+        guard let chatPeerId else { return }
+        RegramPreferences.shared.update(accountId: accountId) { settings in
+            let id = String(chatPeerId)
+            var reSieveDisabled = settings["reSieveDisabledPeerIds"].strings
+            if !reSieveDisabled.contains(id) {
+                reSieveDisabled.append(id)
+                settings["reSieveDisabledPeerIds"] = .strings(reSieveDisabled)
+            }
+            var filterDisabled = settings["messageFilterDisabledPeerIds"].strings
+            if !filterDisabled.contains(id) {
+                filterDisabled.append(id)
+                settings["messageFilterDisabledPeerIds"] = .strings(filterDisabled)
+            }
+            settings.updateChatPreferences(accountId: accountId, peerId: chatPeerId) { $0.adRecording = false }
+        }
+        showModalText(for: context.window, text: regramString("Profile.RezaPro.ExemptChat"))
+    }
+
+    let scopeOptions: [(value: RGAdCorrectionScope, title: String)] = RGAdCorrectionScope.allCases.map { ($0, regramAdScopeTitle($0)) }
+
     let host = RegramLoomPageControllerHost()
-    let signal = combineLatest(promise.get(), regramPreferenceChanges(accountId: accountId, keys: ["reSieveEnabled"]), appearanceSignal) |> map { state, settings, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+    let signal = combineLatest(promise.get(), regramPreferenceChanges(accountId: accountId, keys: ["reSieveEnabled", "reSieveDisabledPeerIds", "messageFilterDisabledPeerIds", "chatPreferences"]), appearanceSignal) |> map { state, settings, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
         let page = RegramLoomDeclarativePage()
         if chatPeerId == nil {
             let modelStatus = state.modelReady.map { $0 ? "ReSieve.Ready" : "ReSieve.Unavailable" } ?? "ReSieve.Checking"
@@ -93,8 +271,35 @@ public func RegramAdSamplesController(context: any AccountContextProtocol, peerI
                 }))
                 rows.append(page.valueRow(id: "reSieve.model", title: regramString("ReSieve.Model"), value: regramString(modelStatus)))
             }
+        } else if let chatPeerId {
+            let recording = settings.reSieveRecordingEnabled(accountId: accountId, peerId: chatPeerId)
+            page.section(id: "reSieve_chat", footer: regramString("AdSamples.PerChat.RecordingNotice")) { rows in
+                rows.append(page.toggleRow(id: "reSieve.chat.recording", title: regramString("AdSamples.PerChat.Recording"), on: recording, action: {
+                    RegramPreferences.shared.update(accountId: accountId) {
+                        $0.updateChatPreferences(accountId: accountId, peerId: chatPeerId) {
+                            $0.adRecording = $0.adRecording == false ? nil : false
+                        }
+                    }
+                }))
+                rows.append(page.actionRow(id: "reSieve.chat.exempt", title: regramString("Profile.RezaPro.ExemptChat"), color: "red", action: exemptThisChat))
+            }
         }
-        let samplesHeader = chatPeerId == nil ? regramString("ReSieve.Samples") : ""
+
+        let allSamples = state.samples ?? []
+        let pendingSamples = allSamples.filter { $0.reviewedAt == nil }
+        let reviewedSamples = allSamples.filter { $0.reviewedAt != nil }
+        let visibleSamples = filteredSamples(in: state)
+        let samplesHeader = chatPeerId == nil ? regramString("ReSieve.Samples") : regramString("AdSamples.ManageSection")
+
+        var tabs: [RegramLoomTab] = []
+        if !allSamples.isEmpty {
+            tabs = [
+                RegramLoomTab(id: RegramAdSampleFilter.all.rawValue, title: "\(regramString("AdSamples.Filter.All")) (\(allSamples.count))"),
+                RegramLoomTab(id: RegramAdSampleFilter.pending.rawValue, title: "\(regramString("ReSieve.Pending")) (\(pendingSamples.count))"),
+                RegramLoomTab(id: RegramAdSampleFilter.reviewed.rawValue, title: "\(regramString("ReSieve.Reviewed")) (\(reviewedSamples.count))")
+            ]
+        }
+
         if let error = state.error {
             page.section(id: "reSieve_error", header: samplesHeader, footer: error, footerRed: true) { _ in }
         } else if let samples = state.samples {
@@ -115,34 +320,135 @@ public func RegramAdSamplesController(context: any AccountContextProtocol, peerI
             } else {
                 if chatPeerId == nil {
                     page.section(id: "reSieve_export", header: samplesHeader, footer: notes.joined(separator: "\n")) { rows in
-                        rows.append(page.actionRow(id: "reSieve.export", title: regramString("ReSieve.ExportAll"), action: { export(trainingOnly: false) }))
-                        rows.append(page.actionRow(id: "reSieve.exportReviewed", title: regramString("ReSieve.ExportReviewed"), enabled: ready > 0, action: { export(trainingOnly: true) }))
+                        rows.append(page.actionRow(id: "reSieve.exportSanitized", title: regramString("AdSamples.ExportSanitizedDataset"), enabled: ready > 0 && !state.busy, action: exportSanitizedDataset))
+                        rows.append(page.actionRow(id: "reSieve.exportReviewed", title: regramString("ReSieve.ExportReviewed"), enabled: ready > 0 && !state.busy, action: { export(trainingOnly: true) }))
+                        rows.append(page.actionRow(id: "reSieve.export", title: regramString("ReSieve.ExportAll"), enabled: !state.busy, action: { export(trainingOnly: false) }))
                     }
                 }
-                page.section(id: "reSieve_list", header: chatPeerId == nil ? "" : samplesHeader, footer: chatPeerId == nil ? "" : notes.joined(separator: "\n")) { rows in
-                    for sample in samples.prefix(state.limit) {
-                        let firstLine = sample.input.text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(120)) }
-                        let title = firstLine ?? sample.input.buttons.first?.first?.title ?? regramString("ReSieve.Media")
-                        var status = regramString(sample.reviewedAt == nil ? "ReSieve.Pending" : "ReSieve.Reviewed")
-                        if let detection = sample.detection {
-                            let outcome: String
-                            if detection.hidMessage {
-                                outcome = "ReSieve.HiddenMessage"
-                            } else if !detection.removedRanges.isEmpty {
-                                outcome = "ReSieve.TrimmedText"
-                            } else {
-                                outcome = "ReSieve.HiddenButtons"
-                            }
-                            status = regramString(outcome) + " · " + status
+                if state.selecting || !pendingSamples.isEmpty {
+                    let selectedVisibleIds = visibleSamples.map(\.id).filter { state.selectedIds.contains($0) }
+                    let selectedPendingIds = visibleSamples.filter { $0.reviewedAt == nil && state.selectedIds.contains($0.id) }.map(\.id)
+                    let allVisibleSelected = !visibleSamples.isEmpty && selectedVisibleIds.count == visibleSamples.count
+                    page.section(id: "reSieve_manage", header: regramString("AdSamples.ManageSection")) { rows in
+                        if state.selecting {
+                            rows.append(page.actionRow(
+                                id: "reSieve.selectAll",
+                                title: regramString(allVisibleSelected ? "AdSamples.DeselectAll" : "AdSamples.SelectAll"),
+                                enabled: !visibleSamples.isEmpty && !state.busy,
+                                action: {
+                                    update {
+                                        if allVisibleSelected {
+                                            $0.selectedIds.subtract(visibleSamples.map(\.id))
+                                        } else {
+                                            $0.selectedIds.formUnion(visibleSamples.map(\.id))
+                                        }
+                                    }
+                                }
+                            ))
+                            rows.append(page.selectorRow(
+                                id: "reSieve.normalScope",
+                                title: regramString("AdSamples.Scope"),
+                                current: state.normalScope,
+                                options: scopeOptions,
+                                enabled: !state.busy,
+                                onSelect: { scope in update { $0.normalScope = scope } }
+                            ))
+                            let normalTitle = regramString("AdSamples.MarkNormalSelected").replacingOccurrences(of: "%@", with: String(selectedVisibleIds.count))
+                            rows.append(page.actionRow(
+                                id: "reSieve.markNormalSelected",
+                                title: normalTitle,
+                                enabled: !selectedVisibleIds.isEmpty && !state.busy,
+                                action: { markNormal(ids: selectedVisibleIds, scope: state.normalScope) }
+                            ))
+                            let confirmTitle = regramString("AdSamples.ConfirmSelected").replacingOccurrences(of: "%@", with: String(selectedPendingIds.count))
+                            rows.append(page.actionRow(
+                                id: "reSieve.confirmSelected",
+                                title: confirmTitle,
+                                enabled: !selectedPendingIds.isEmpty && !state.busy,
+                                action: { confirm(ids: selectedPendingIds) }
+                            ))
+                            rows.append(page.actionRow(
+                                id: "reSieve.deleteSelected",
+                                title: "\(regramString("ReSieve.Delete")) (\(selectedVisibleIds.count))",
+                                color: "red",
+                                enabled: !selectedVisibleIds.isEmpty && !state.busy,
+                                action: {
+                                    verifyAlert(for: context.window, header: regramString("ReSieve.Delete"), information: regramString("ReSieve.DeleteNotice"), ok: regramString("ReSieve.Delete"), successHandler: { _ in
+                                        delete(ids: selectedVisibleIds)
+                                    })
+                                }
+                            ))
                         }
-                        rows.append(page.linkRow(id: "sample." + sample.id, title: title, desc: status, action: {
-                            context.bindings.rootNavigation().push(regramAdSampleEditor(context: context, original: nil, sample: sample))
-                        }))
+                        if !pendingSamples.isEmpty {
+                            let clearKey = chatPeerId == nil ? "AdSamples.DeleteAllPending" : "AdSamples.PerChat.DeleteAllPending"
+                            let clearTitle = regramString(clearKey).replacingOccurrences(of: "%@", with: String(pendingSamples.count))
+                            rows.append(page.actionRow(id: "reSieve.clearPending", title: clearTitle, color: "red", enabled: !state.busy, action: clearPending))
+                        }
                     }
-                    if samples.count > state.limit {
-                        rows.append(page.actionRow(id: "reSieve.more", title: regramString("ReSieve.More"), action: {
-                            update { $0.limit += 100 }
-                        }))
+                }
+                page.section(id: "reSieve_list", footer: chatPeerId == nil ? "" : notes.joined(separator: "\n")) { rows in
+                    if visibleSamples.isEmpty {
+                        rows.append(page.emptyRow(id: "reSieve.filterEmpty", title: regramString("AdSamples.Filter.Empty")))
+                    } else {
+                        for sample in visibleSamples.prefix(state.limit) {
+                            let firstLine = sample.input.text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(120)) }
+                            let title = firstLine ?? sample.input.buttons.first?.first?.title ?? regramString("ReSieve.Media")
+                            var parts: [String] = []
+                            if let detection = sample.detection {
+                                let outcome: String
+                                if detection.hidMessage {
+                                    outcome = "ReSieve.HiddenMessage"
+                                } else if !detection.removedRanges.isEmpty {
+                                    outcome = "ReSieve.TrimmedText"
+                                } else {
+                                    outcome = "ReSieve.HiddenButtons"
+                                }
+                                parts.append(regramString(outcome))
+                            }
+                            parts.append(regramString(sample.reviewedAt == nil ? "ReSieve.Pending" : "ReSieve.Reviewed"))
+                            if sample.reviewedAt != nil {
+                                parts.append(regramAdScopeTitle(sample.effectiveScope))
+                            }
+                            if sample.effectiveHitCount > 1 {
+                                parts.append("×\(sample.effectiveHitCount)")
+                            }
+                            var menu: [(id: String, title: String, destructive: Bool, handler: () -> Void)] = []
+                            if sample.reviewedAt == nil {
+                                menu.append(("confirm", regramString("AdSamples.ConfirmAction"), false, { confirm(ids: [sample.id]) }))
+                            }
+                            menu.append(("normalChat", "\(regramString("AdSamples.MarkNormalAction")) (\(regramAdScopeTitle(.chat)))", false, { markNormal(ids: [sample.id], scope: .chat) }))
+                            menu.append(("normalGlobal", "\(regramString("AdSamples.MarkNormalAction")) (\(regramAdScopeTitle(.global)))", false, { markNormal(ids: [sample.id], scope: .global) }))
+                            menu.append(("edit", regramString("ReSieve.Correct"), false, {
+                                context.bindings.rootNavigation().push(regramAdSampleEditor(context: context, original: nil, sample: sample))
+                            }))
+                            menu.append(("delete", regramString("ReSieve.Delete"), true, { delete(ids: [sample.id]) }))
+                            rows.append(page.messageRow(
+                                id: "sample." + sample.id,
+                                title: title,
+                                desc: parts.joined(separator: " · "),
+                                selecting: state.selecting,
+                                selected: state.selectedIds.contains(sample.id),
+                                menu: menu,
+                                action: {
+                                    if stateBox.with({ $0.selecting }) {
+                                        update {
+                                            if $0.selectedIds.contains(sample.id) {
+                                                $0.selectedIds.remove(sample.id)
+                                            } else {
+                                                $0.selectedIds.insert(sample.id)
+                                            }
+                                        }
+                                    } else {
+                                        context.bindings.rootNavigation().push(regramAdSampleEditor(context: context, original: nil, sample: sample))
+                                    }
+                                }
+                            ))
+                        }
+                        if visibleSamples.count > state.limit {
+                            rows.append(page.actionRow(id: "reSieve.more", title: regramString("ReSieve.More"), action: {
+                                update { $0.limit += 100 }
+                            }))
+                        }
                     }
                 }
             }
@@ -151,7 +457,14 @@ public func RegramAdSamplesController(context: any AccountContextProtocol, peerI
                 rows.append(page.emptyRow(id: "reSieve.loading", title: regramString("ReSieve.Loading"), loading: true))
             }
         }
-        return (page, page.buildState())
+        let selectedTabIndex = RegramAdSampleFilter.allCases.firstIndex(of: state.filter) ?? 0
+        let doneBar = RegramLoomDoneBar(
+            title: state.selecting ? L.navigation.done : L.navigation.edit,
+            enabled: !state.busy,
+            loading: state.busy,
+            hidden: allSamples.isEmpty
+        )
+        return (page, page.buildState(tabs: tabs, selectedTab: selectedTabIndex, doneBar: doneBar))
     }
     return host.makeController(
         context: context,
@@ -159,7 +472,21 @@ public func RegramAdSamplesController(context: any AccountContextProtocol, peerI
         identifier: chatPeerId == nil ? "regram.reSieve" : "regram.reSieve.chat",
         state: signal,
         onAppear: reload,
-        onDisappear: { _ = generation.swap(UUID()) }
+        onDisappear: { _ = generation.swap(UUID()) },
+        onTab: { tabId in
+            if let next = RegramAdSampleFilter(rawValue: tabId) {
+                update {
+                    $0.filter = next
+                    $0.limit = 100
+                }
+            }
+        },
+        onDone: {
+            update {
+                $0.selecting.toggle()
+                if !$0.selecting { $0.selectedIds.removeAll() }
+            }
+        }
     )
 }
 
@@ -235,7 +562,7 @@ private func regramAdSampleEditor(context: any AccountContextProtocol, original:
         guard !context.isFrozen, !draft.with({ $0.saving }) else { return }
         update { $0.saving = true }
         session.perform(changes: true, { store in
-            if remove { try store.remove(sample) } else { try store.save(sample) }
+            if remove { try store.remove(sample) } else { _ = try store.save(sample) }
         }, completion: { result in
             update { $0.saving = false }
             guard visible.with({ $0 }), !context.isFrozen else { return }
@@ -257,6 +584,7 @@ private func regramAdSampleEditor(context: any AccountContextProtocol, original:
     }
 
     let labelOptions: [(value: RGAdLabel, title: String)] = RGAdLabel.allCases.map { ($0, labelTitle($0)) }
+    let scopeOptions: [(value: RGAdCorrectionScope, title: String)] = RGAdCorrectionScope.allCases.map { ($0, regramAdScopeTitle($0)) }
 
     let media: LoomNativeControlFactory = { element, _ in
         guard element.style.image == "regram:adSampleText" else { return nil }
@@ -303,6 +631,16 @@ private func regramAdSampleEditor(context: any AccountContextProtocol, original:
                     }))
                 }
             }
+        }
+        page.section(id: "scope", footer: regramString("AdSamples.ScopeNotice")) { rows in
+            rows.append(page.selectorRow(
+                id: "reSieve.sample.scope",
+                title: regramString("AdSamples.Scope"),
+                current: sample.effectiveScope,
+                options: scopeOptions,
+                enabled: !state.saving,
+                onSelect: { next in edit { $0.scope = next } }
+            ))
         }
         page.section(id: "actions") { rows in
             rows.append(page.actionRow(id: "reSieve.sample.allNormal", title: regramString("ReSieve.AllNormal"), enabled: !state.saving, action: { markAll(.normal) }))

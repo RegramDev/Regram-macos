@@ -46,7 +46,7 @@ public struct RegramSettingsCatalogEntry {
     public var pageTitleKey: String {
         if page.hasPrefix("pro.") { return "Settings.ProCategory." + page.dropFirst(4) }
         if page.hasPrefix("settings.") { return "Settings.ProCategory." + category.rawValue }
-        return ["inlineBots": "features.InlineBots.Title", "groupProfile": "features.GroupProfileSettings", "startupFolder": "features.ChatListStartupFolder", "networkPolicy": "NetworkPolicy.Title", "bottomBar": "RG.BottomBarLayout", "llm": "LLMTranslation.Title", "stt": "RG.STTSettings", "updates": "AppUpdate.Title", "linkPreview": "LinkPreview.Repair", "antiFeatures": "AntiFeatures.Header", "revokedMarker": "RevokedMarker.Title", "ghostMode": "Ghost.Header", "backup": "Backup.Title", "diagnostics": "Diagnostics.Title", "datacenters": "Diagnostics.DC.Title", "bookmarks": "Bookmarks.Title", "chatPreferences": "ChatPreferences.Title", "localGifts": "Showroom.Title"][page] ?? "Settings.Pro.Title"
+        return ["inlineBots": "features.InlineBots.Title", "groupProfile": "features.GroupProfileSettings", "startupFolder": "features.ChatListStartupFolder", "networkPolicy": "NetworkPolicy.Title", "bottomBar": "RG.BottomBarLayout", "llm": "LLMTranslation.Title", "stt": "RG.STTSettings", "updates": "AppUpdate.Title", "linkPreview": "LinkPreview.Repair", "antiFeatures": "AntiFeatures.Header", "revokedMarker": "RevokedMarker.Title", "ghostMode": "Ghost.Header", "backup": "Backup.Title", "diagnostics": "Diagnostics.Title", "datacenters": "Diagnostics.DC.Title", "bookmarks": "Bookmarks.Title", "chatPreferences": "ChatPreferences.Title", "localGifts": "Showroom.Title", "inactiveChats": "InactiveChats.Title"][page] ?? "Settings.Pro.Title"
     }
     public func alternate(language: String) -> [String] {
         let pageContext = ["llm": "LLM OpenAI Anthropic 大模型", "stt": "STT ASR OpenAI Whisper 自定义识别 自訂辨識"]
@@ -131,6 +131,7 @@ public enum RegramSettingsCatalog {
         .init("settings.profiles", "showDC", "Settings.ShowDC"),
         .init("settings.profiles", "showRegDate", "Settings.ShowRegDate"),
         .init("settings.profiles", "showCreationDate", "Settings.ShowCreationDate"),
+        .init("settings.profiles", "showMutualContact", "Settings.ShowMutualContact", keywords: "mutual contact 双向联系人 互为联系人 雙向聯絡人"),
         .init("settings.profiles", "profileDefaultTabGroupsInCommon", "Settings.Profiles.DefaultTabGroupsInCommon"),
         .init("settings.profiles", "confirmCalls", "Settings.CallConfirmation"),
         .init("settings.stories", "hideStories", "Settings.Stories.Hide"),
@@ -281,6 +282,7 @@ public enum RegramSettingsCatalog {
         .init("chatPreferences", "formatting", "OutgoingFormatting.Title"),
         .init("chatPreferences", "panguSpacing", "Pangu.Title"),
         .init("chatPreferences", "reset", "ChatPreferences.Reset"),
+        .init("pro.tools", "inactiveChats", "InactiveChats.Title", keywords: "inactive stale dead groups channels cleanup leave quit 不活跃 僵尸 群组 频道 清理 退出 不活躍 殭屍 群組 頻道"),
     ]
 
     static let aliases: [String: [String]] = [
@@ -321,6 +323,7 @@ public enum RegramSettingsCatalog {
         "transferSettings": ["Settings.Category.transfer", "network download upload tcp 网络 传输 下载 上传"],
         "privacySettings": ["Settings.Category.privacy", "phone sensitive 隐私 手机 敏感"],
         "diagnostics": ["Diagnostics.Title", "diagnostics speed performance 速度 性能 诊断 診斷"],
+        "inactiveChats": ["InactiveChats.Title", "InactiveChats.Description", "inactive stale dead groups channels leave quit cleanup 不活跃 僵尸 群组 频道 清理 退出 不活躍 殭屍 群組 頻道"],
         "filterNotifications": ["Notifications.ContentFilter", "notification filter 通知 过滤 過濾"],
     ]
 }

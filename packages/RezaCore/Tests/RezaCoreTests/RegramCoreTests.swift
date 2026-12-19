@@ -53,6 +53,20 @@ final class RezaCoreTests: XCTestCase {
         }
     }
 
+    func testExternalRezaAndRegramURLsNormalizeToTelegramLinks() {
+        XCTAssertEqual(RegramSettingsRoute.normalizedExternalURL("reza://resolve?domain=durov"), "tg://resolve?domain=durov")
+        XCTAssertEqual(RegramSettingsRoute.normalizedExternalURL("REGRAM://join?invite=AbC-123"), "tg://join?invite=AbC-123")
+        XCTAssertEqual(RegramSettingsRoute.normalizedExternalURL("rg://privatepost?channel=12345&post=9"), "tg://privatepost?channel=12345&post=9")
+        XCTAssertEqual(RegramSettingsRoute.normalizedExternalURL("reza://resolve?domain=test&text=你好"), "tg://resolve?domain=test&text=你好")
+        XCTAssertEqual(RegramSettingsRoute.normalizedExternalURL("reza://settings?page=privacy&item=antiRevoke"), "reza://settings?page=privacy&item=antiRevoke")
+        XCTAssertEqual(RegramSettingsRoute.normalizedExternalURL("regram://rg/settings?page=pro.home"), "regram://rg/settings?page=pro.home")
+        XCTAssertNil(RegramSettingsRoute.normalizedExternalURL("reza://settings?page=unknown"))
+        XCTAssertNil(RegramSettingsRoute.normalizedExternalURL("regram://rg/settings?page=unknown"))
+        XCTAssertNil(RegramSettingsRoute.normalizedExternalURL("reza://"))
+        XCTAssertEqual(RegramSettingsRoute.normalizedExternalURL("tg://resolve?domain=durov"), "tg://resolve?domain=durov")
+        XCTAssertEqual(RegramSettingsRoute.normalizedExternalURL("https://t.me/durov"), "https://t.me/durov")
+    }
+
     func testRetiredTranslationBackendsAndPreviewHostsMigrate() throws {
         for backend in ["googleCN", "microsoft", "gtranslate"] {
             let stored = RegramAccountSettings(values: ["translationBackend": .string(backend), "linkPreviewInstagramHost": .string("ddinstagram.com")])
@@ -131,6 +145,29 @@ final class RezaCoreTests: XCTestCase {
     func testInvalidAndDisabledRegexStayVisible() {
         XCTAssertEqual(RGMessageFilter.matchResult(rule: RGMessageFilterRule(pattern: "[", isRegex: true), text: "text"), .invalidRegex)
         XCTAssertEqual(RGMessageFilter.matchResult(rule: RGMessageFilterRule(pattern: ".*", isRegex: true, isEnabled: false), text: "text"), .disabled)
+    }
+
+    func testRuleNameNormalizationAndReplacingImport() throws {
+        let longName = "  " + String(repeating: "a", count: 140) + "  "
+        let named = RGMessageFilterRule(pattern: "spam", name: longName)
+        XCTAssertEqual(named.displayName?.count, 120)
+        let blank = RGMessageFilterRule(pattern: "ads", name: "   \n  ")
+        XCTAssertNil(blank.displayName)
+
+        let decoded = RGMessageFilter.decode(RGMessageFilter.encode([named, blank]))
+        XCTAssertEqual(decoded.first?.displayName?.count, 120)
+        XCTAssertNil(decoded.last?.displayName)
+
+        let imported = [
+            RGMessageFilterRule(id: "a", pattern: "promo", name: "Promo rule"),
+            RGMessageFilterRule(id: "b", pattern: "promo", name: "Duplicate"),
+            RGMessageFilterRule(id: "c", pattern: "casino", isRegex: true, name: "Casino")
+        ]
+        let replaced = RGMessageFilter.replacing(with: imported)
+        XCTAssertEqual(replaced.count, 2)
+        XCTAssertEqual(replaced.map(\.pattern), ["promo", "casino"])
+        XCTAssertEqual(replaced.map(\.displayName), ["Promo rule", "Casino"])
+        XCTAssertNotEqual(replaced[0].id, "a")
     }
 
     func testSettingsPersistAndResetAcrossAccounts() throws {

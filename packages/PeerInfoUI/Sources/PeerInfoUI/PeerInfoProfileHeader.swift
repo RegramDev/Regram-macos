@@ -1072,7 +1072,7 @@ class PeerInfoProfileHeader<Context: AccountContextProtocol>: PeerInfoRowItem, P
         
         if let cachedData = peerView.cachedData as? CachedChannelData, threadData == nil, let peer = peer, peer.isGroup || peer.isSupergroup || peer.isGigagroup {
             let onlineMemberCount: Signal<(total: Int32?, recent: Int32)?, NoError>
-            if (cachedData.participantsSummary.memberCount ?? 0) > 200 {
+            if (cachedData.participantsSummary.memberCount ?? 0) > 50 {
                 onlineMemberCount = context.peerChannelMemberCategoriesContextsManager.recentOnline(peerId: peerView.peerId) |> map { value -> (total: Int32?, recent: Int32)? in (total: nil, recent: value) } |> deliverOnMainQueue
             } else {
                 onlineMemberCount = context.peerChannelMemberCategoriesContextsManager.recentOnlineSmallCounts(peerId: peerView.peerId) |> map { value -> (total: Int32?, recent: Int32)? in (total: value.total, recent: value.recent) } |> deliverOnMainQueue

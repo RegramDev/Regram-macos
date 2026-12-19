@@ -155,6 +155,19 @@ public final class LoomContextMenuRecords {
                 if let submenu = item.submenu as? ContextMenu {
                     guard let children = convert(submenu.contextItems) else { return nil }
                     record["items"] = .list(children)
+                    if let handler = item.handler {
+                        let id = handlers.count
+                        record["id"] = .int(id)
+                        record["picksWithSubmenu"] = .bool(true)
+                        handlers.append { [item] in
+                            guard item.isEnabled, !item.isHidden else { return }
+                            handler()
+                        }
+                        if let hover = item.hover {
+                            record["hover"] = .bool(true)
+                            hovers[id] = hover
+                        }
+                    }
                 } else if let submenu = item.submenu {
                     return reject(item, "submenu \(type(of: submenu))")
                 } else {
@@ -210,7 +223,8 @@ public enum LoomMenuDocument {
         var leaves: [LoomMenuItem] = []
         func entry(_ item: LoomMenuItem) -> LoomMenuEntry {
             let submenu = item.submenu.map(entry)
-            let pick = item.separator || !submenu.isEmpty ? -1 : leaves.count
+            let canPick = !item.separator && (submenu.isEmpty || item.picksWithSubmenu)
+            let pick = canPick ? leaves.count : -1
             if pick >= 0 { leaves.append(item) }
             let icon = item.icon.flatMap { hasIcon($0) ? $0 : nil } ?? ""
             var fields: [String: Value] = [
@@ -238,7 +252,9 @@ public enum LoomMenuDocument {
                 fields["ring"] = .bool(item.ring)
                 fields["lock"] = .bool(item.lock)
             }
-            return LoomMenuEntry(title: item.title, enabled: item.enabled, separator: item.separator, key: item.key, submenu: submenu, data: .record(LoomRecord(fields)), hovers: item.hovers && pick >= 0)
+            var result = LoomMenuEntry(title: item.title, enabled: item.enabled, separator: item.separator, key: item.key, submenu: submenu, data: .record(LoomRecord(fields)), hovers: item.hovers && pick >= 0)
+            result.picksWithSubmenu = !submenu.isEmpty && item.picksWithSubmenu
+            return result
         }
         let entries = items.map(entry)
         return (entries, leaves)
