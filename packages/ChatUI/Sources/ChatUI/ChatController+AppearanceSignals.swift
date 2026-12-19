@@ -172,7 +172,7 @@ extension ChatController {
             guard let peerView = view as? PeerView, let peer = peerViewMainPeer(peerView), peer.isSupergroup || peer.isGigagroup, let cachedData = peerView.cachedData as? CachedChannelData else {
                 return 0
             }
-            return (cachedData.participantsSummary.memberCount ?? 0) > 200 ? 2 : 1
+            return (cachedData.participantsSummary.memberCount ?? 0) > 50 ? 2 : 1
         } |> distinctUntilChanged
 
         let counters: Signal<ChatTitleCounters, NoError> = combineLatest(onlineCounterMode, self.chatLocationValue) |> mapToSignal { onlineCounterMode, chatLocation in

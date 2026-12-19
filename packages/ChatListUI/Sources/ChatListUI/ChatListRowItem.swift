@@ -1774,9 +1774,7 @@ public class ChatListRowItem: ChatListRow {
                 if context.peerId != peer.id, !isAd, !mode.savedMessages {
                     let muteItem = ContextMenuItem(isMuted ? L.chatList.contextUnmute : L.chatList.contextMute, handler: toggleMute, itemImage: isMuted ? MenuAnimation.menu_unmuted.value : MenuAnimation.menu_mute.value)
                     
-                    let sound: ContextMenuItem = ContextMenuItem(L.chatList.contextSound, handler: {
-                        
-                    }, itemImage: MenuAnimation.menu_music.value)
+                    let sound: ContextMenuItem = ContextMenuItem(L.chatList.contextSound, handler: nil, itemImage: MenuAnimation.menu_music.value)
                     
                     let soundList = ContextMenu()
                     

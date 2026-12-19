@@ -25,7 +25,8 @@ state data = [
     "automaticNotice": "",
     "currentVersionLabel": "",
     "currentVersion": "",
-    "githubTitle": ""
+    "githubTitle": "",
+    "sourceTitle": ""
 ] from rezaAppUpdate.state()
 
 func noteLines(text) = filter(map(split(text ?? "", "\n") ?? [], l => trim(l)), l => l != "")
@@ -39,6 +40,8 @@ on open(id) {
         else if data.status == "uptodate" || data.status == "failed" { rezaAppUpdate.check() }
     } else if id == "github" {
         rezaAppUpdate.openGitHub()
+    } else if id == "source" {
+        rezaAppUpdate.openSource()
     }
 }
 
@@ -105,5 +108,9 @@ SettingsScreen {
         }
         RowSeparator()
         LinkRow(title: data.githubTitle, id: "github")
+        if data.sourceTitle != "" {
+            RowSeparator()
+            LinkRow(title: data.sourceTitle, id: "source")
+        }
     }
 }

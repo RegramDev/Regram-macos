@@ -31,6 +31,7 @@
 			<array>
 				<string>reza</string>
 				<string>regram</string>
+				<string>rg</string>
 			</array>
 		</dict>
 		<dict>
@@ -51,7 +52,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>283728</string>
+	<string>283729</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSApplicationCategoryType</key>

@@ -2819,6 +2819,10 @@ func inApp(for url:NSString, context: AccountContext? = nil, peerId:PeerId? = ni
             }
         })
     }
+    guard let normalizedSource = RegramSettingsRoute.normalizedExternalURL(source) else {
+        return .nothing
+    }
+    let parseSource: NSString = normalizedSource == source ? url : (normalizedSource as NSString)
     if #available(macOS 10.15, *), let context, let walletContext = context.walletContext, WalletContext.isTonConnectUrl(source) {
         return .callback(source, { link in
             context.withWalletAvailability { [weak context, weak walletContext] available in
@@ -2843,7 +2847,7 @@ func inApp(for url:NSString, context: AccountContext? = nil, peerId:PeerId? = ni
         hasApplyProxy: applyProxy != nil,
         confirm: confirm
     )
-    switch parseInAppLink(url, options: options) {
+    switch parseInAppLink(parseSource, options: options) {
     case let .external(link, confirm):
         return .external(link: link, confirm)
     case let .tonsite(link):

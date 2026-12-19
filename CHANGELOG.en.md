@@ -2,6 +2,18 @@
 
 [简体中文](CHANGELOG.md) · **English**
 
+## 13.5.0 (283729) — 2026-12-20
+
+- Fix **#23** where opening external links routed to Reza failed to navigate to the target channel or group: register the `rg://` URL scheme and normalize non-settings `reza://`, `regram://`, and `rg://` links to `tg://` while preserving Reza settings deep links.
+- Fix **#24** where clicking Unmute on a muted chat in the chat-list context menu did nothing because the item also carries a Sound submenu: support direct clicks on submenu items (`picksWithSubmenu`) and clear the no-op click handler on the Sound row.
+- Fix group online member counts diverging from iOS by lowering the supergroup server-side `messages.getOnlines` threshold from `> 200` to `> 50` members across chat headers and profile views.
+- Upgrade on-device ad filtering to **ReSieve 1.6.0** (`2026-12-19.1` Core ML weights) with full engine and UI parity: entity boundary alignment, normalized template and char-3-gram Jaccard similarity protection for explicit chat/global normal corrections (including captioned media), deterministic newest-first global ordering, message/chat/global correction scopes, 10,000-sample oldest-pending auto-eviction, per-chat pending deduplication, local PII-redacted sanitized dataset export, per-chat recording toggle and exemption, and upgraded native Loom Samples UI with All/Pending/Reviewed tabs and batch actions.
+- Add **Inactive Groups & Channels Cleanup** under Settings → Reza Pro → Tools: filter by 30/90/180/365-day threshold, All/Groups/Channels tabs, archived toggle, search, read-only server verification, and safe batch leave (`deleteGloballyIfPossible: false`).
+- Add **Forced Forward for Copy-Protected Chats**: when "Allow saving protected content" is enabled, force-forward single or multi-selected messages via the native Share modal while preserving albums, rich text entities, spoilers, and captions (excluding secret, self-destructing, paid, and expired content).
+- Add **Cloudflare Update Source & Auto-Update Fallback** (`https://reza.vki.im`): serve `/macos/update/latest.json`, `/macos/download/:tag/:filename`, and `/macos/appcast.xml` from `cloudflare/reza-source/`, automatically fall back between GitHub and `reza.vki.im` on rate limits or download errors with strict HTTPS host allowlisting, exact byte-size, and SHA-256 verification, and link the update source in the App Update screen.
+- Enhance Message Filters & Profiles: add optional rule names/notes, Clear All Rules, and Merge vs Replace import choice; add Mutual Contact indicator (enabled by default in Appearance settings); consolidate per-chat controls into a single Profile "Reza Pro" entry.
+- Port shared core fixes: skip `/commands` and protected entities for default outgoing formatting; fix APFS partial-file disk usage 8× inflation (`st_blocks * 512`), Rust worker `PROTOCOL_ERROR_ANSWER_LOST` stalls, proxy timeout/replay caps, multipart upload/download/CDN/V1 fetch stalls, and unread reaction counter jumps.
+
 ## 13.5.0 (283728) — 2026-12-14
 
 - Fix **#20** where the in-app updater always failed with `"Unable to find valid update information for this Mac"` when `SUPublicEDKey` is absent and a local `file://` appcast feed is used: allow local `file://` feeds in Sparkle 2, validate extracted updates without `SUPublicEDKey` via content length, expected build version, and `TGVerifyUpdate` bundle/signature verification (supporting both certificate-signed and `--unsigned` ad-hoc builds), and preserve real updater session errors instead of masking them as invalid release errors.

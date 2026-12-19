@@ -85,8 +85,12 @@ public struct RegramFilterImport: Equatable {
     public func merging(into existing: [RGMessageFilterRule]) -> (rules: [RGMessageFilterRule], addedCount: Int) {
         let plan = self.plan(existing: existing)
         let additions = plan.entries.filter { $0.disposition != .duplicate }.map { entry in
-            RGMessageFilterRule(pattern: entry.rule.pattern, isRegex: entry.rule.isRegex, peerIds: entry.rule.peerIds, isEnabled: entry.rule.isEnabled, isException: entry.rule.isException)
+            RGMessageFilterRule(pattern: entry.rule.pattern, isRegex: entry.rule.isRegex, peerIds: entry.rule.peerIds, isEnabled: entry.rule.isEnabled, isException: entry.rule.isException, name: entry.rule.displayName)
         }
         return (existing + additions, additions.count)
+    }
+
+    public func replacing() -> [RGMessageFilterRule] {
+        RGMessageFilter.replacing(with: rules)
     }
 }
