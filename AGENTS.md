@@ -16,7 +16,7 @@ Guidance for coding agents in this repository. Every agent loads this file, so i
 - **Strings:** `Telegram-Mac/en.lproj/Localizable.strings` is UTF-16, so never append UTF-8 to it. After adding a key or changing the keys a target uses, run `python3 -B tools/l10n gen` and commit the generated `Strings+<Target>.swift`. CI fails on stale output.
 - **Performance and memory:** one Core Animation commit per frame, no CPU drawing in a commit, native images decoded off the main thread, Release lab numbers before any speed claim. Normal use stays under about 100 MB footprint ([START_HERE §8](docs/START_HERE.md#8-performance-rules)).
 - **Build light:** run package tests and labs first, and at most one Debug app build at a time. Command-line `xcodebuild` needs `-skipPackagePluginValidation`. Never run the app on the owner's profile: always set `TG_ISOLATED_PROFILE=<name>`.
-- **Commits:** author `tmacos` with an empty email, Dubai time (`TZ=Asia/Dubai git -c user.name=tmacos -c user.email= commit`). No `Co-Authored-By` or "Generated with" lines. Stage explicit paths. Never commit `.loomb` files, symlinks in place of submodule gitlinks, or pin moves you didn't intend ([START_HERE §9](docs/START_HERE.md#9-common-bugs-and-how-to-avoid-them)).
+- **Commits:** use the configured local Git identity (`Reukix <reukix@gmail.com>` via `git config user.name` / `user.email`); do not override author/committer with `tmacos`. No `Co-Authored-By` or "Generated with" lines. Stage explicit paths. Never commit `.loomb` files, symlinks in place of submodule gitlinks, or pin moves you didn't intend ([START_HERE §9](docs/START_HERE.md#9-common-bugs-and-how-to-avoid-them)).
 
 
 ## Where to look
