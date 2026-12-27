@@ -222,4 +222,32 @@ final class ProfileBusinessRowTests: XCTestCase {
         XCTAssertEqual(about.hasMore, true)
         XCTAssertGreaterThan(about.height, 60)
     }
+
+    func testActionRowUsesColoredProfileAppearanceAndTintedChevron() {
+        let size = CGSize(width: 400, height: 40)
+        let row = PeerInfoActionRowItem(size, stableId: "rezaPro", name: "Reza Pro", type: .nextContext("2 Active"), viewType: .singleItem)
+
+        XCTAssertEqual(PeerInfoLoomRowsItem.actionSecondaryColor(for: row, appearance: nil), theme.colors.grayText)
+        XCTAssertEqual(PeerInfoLoomRowsItem.actionNextImageName(appearance: nil), "next")
+        XCTAssertEqual(PeerInfoLoomRowsItem.actionValueBackgroundColor(for: row, appearance: nil), theme.colors.background)
+
+        let purple = PeerInfoCardAppearance(edge: NSColor(srgbRed: 0.56, green: 0.36, blue: 0.82, alpha: 1))
+        let dark = PeerInfoCardAppearance(edge: NSColor(srgbRed: 0.14, green: 0.12, blue: 0.22, alpha: 1))
+        let images = PeerInfoLoomRowsImages()
+
+        for appearance in [purple, dark] {
+            XCTAssertEqual(PeerInfoLoomRowsItem.actionSecondaryColor(for: row, appearance: appearance), appearance.label)
+            XCTAssertEqual(PeerInfoLoomRowsItem.actionValueBackgroundColor(for: row, appearance: appearance), .clear)
+
+            let imageName = PeerInfoLoomRowsItem.actionNextImageName(appearance: appearance)
+            XCTAssertEqual(imageName, PeerInfoLoomRowsImages.nextName(tint: appearance.label))
+            XCTAssertTrue(images.handles(imageName))
+
+            var loaded: CGImage?
+            _ = images.loadImage(imageName, size: CGSize(width: 7, height: 12), scale: 2) { image, _ in
+                loaded = image
+            }
+            XCTAssertNotNil(loaded)
+        }
+    }
 }

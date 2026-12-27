@@ -677,8 +677,9 @@ struct ChatLoomDrawnRowChrome {
         "\(sourcePrefix)\(kind):\(key)"
     }
 
-    func value(key: Int, spans: [Value], names: ArraySlice<String>) -> Value {
-        guard !isEmpty, spans.count == parts.count, names.count == pictures.count else { return .null }
+    func value(key: Int, spans: [Value], names: ArraySlice<String>, sliceRanges: [(start: Int, yOffsets: [CGFloat])]? = nil) -> Value {
+        let expectedSpans = sliceRanges?.reduce(0) { $0 + $1.yOffsets.count } ?? parts.count
+        guard !isEmpty, spans.count == expectedSpans, names.count == pictures.count else { return .null }
         var index = names.startIndex
         func next() -> Value {
             defer { index += 1 }
@@ -738,18 +739,38 @@ struct ChatLoomDrawnRowChrome {
         var routed: [String: (span: Value, origin: CGPoint)] = [:]
         var partValues: [Value] = []
         var overlayPartValues: [Value] = []
-        for (part, span) in zip(parts, spans) {
-            if part.suffix.hasPrefix("fc") || part.suffix.hasPrefix("sa") {
-                routed[part.suffix] = (span, part.text.origin)
-            } else if part.suffix.hasPrefix("co") {
-                overlayPartValues.append(ChatLoomDrawnRecord.part(span, origin: part.text.origin))
-            } else {
-                var record = ChatLoomDrawnRecord.partRecord(span, origin: part.text.origin)
-                if part.suffix == Self.topicSuffix {
-                    record["ps"] = ChatLoomDrawnRecord.number(Self.topicPressScale)
-                    record["id"] = .string(Self.topicPressId(key))
+        for (partIndex, part) in parts.enumerated() {
+            if let sliceRanges {
+                let range = sliceRanges[partIndex]
+                if part.suffix.hasPrefix("fc") || part.suffix.hasPrefix("sa") {
+                    routed[part.suffix] = (spans[range.start], part.text.origin)
+                } else if part.suffix.hasPrefix("co") {
+                    overlayPartValues.append(ChatLoomDrawnRecord.part(spans[range.start], origin: part.text.origin))
+                } else {
+                    for (sliceIndex, yOffset) in range.yOffsets.enumerated() {
+                        let origin = part.text.origin.offsetBy(dx: 0, dy: yOffset)
+                        var record = ChatLoomDrawnRecord.partRecord(spans[range.start + sliceIndex], origin: origin)
+                        if part.suffix == Self.topicSuffix, sliceIndex == 0 {
+                            record["ps"] = ChatLoomDrawnRecord.number(Self.topicPressScale)
+                            record["id"] = .string(Self.topicPressId(key))
+                        }
+                        partValues.append(.record(record))
+                    }
                 }
-                partValues.append(.record(record))
+            } else {
+                let span = spans[partIndex]
+                if part.suffix.hasPrefix("fc") || part.suffix.hasPrefix("sa") {
+                    routed[part.suffix] = (span, part.text.origin)
+                } else if part.suffix.hasPrefix("co") {
+                    overlayPartValues.append(ChatLoomDrawnRecord.part(span, origin: part.text.origin))
+                } else {
+                    var record = ChatLoomDrawnRecord.partRecord(span, origin: part.text.origin)
+                    if part.suffix == Self.topicSuffix {
+                        record["ps"] = ChatLoomDrawnRecord.number(Self.topicPressScale)
+                        record["id"] = .string(Self.topicPressId(key))
+                    }
+                    partValues.append(.record(record))
+                }
             }
         }
         var factValue: Value = .null
@@ -862,10 +883,12 @@ struct ChatLoomDrawnRowChrome {
         return .record(record)
     }
 
-    func hostTexts(prefix: String, palette: Int) -> (batch: [(id: String, layout: LoomHostTextLayout)], links: [String: ChatLoomTextBubble.Link])? {
+    func hostTexts(prefix: String, palette: Int) -> (batch: [(id: String, layout: LoomHostTextLayout)], links: [String: ChatLoomTextBubble.Link], sliceRanges: [(start: Int, yOffsets: [CGFloat])])? {
         let textUse = families.intersection([.links, .entities])
         var links: [String: ChatLoomTextBubble.Link] = [:]
         var batch: [(id: String, layout: LoomHostTextLayout)] = []
+        var sliceRanges: [(start: Int, yOffsets: [CGFloat])] = []
+        sliceRanges.reserveCapacity(parts.count)
         for part in parts {
             let id = "\(prefix).\(part.suffix)"
             let use = part.suffix == Self.topicSuffix ? textUse.union(.richText) : textUse
@@ -878,9 +901,21 @@ struct ChatLoomDrawnRowChrome {
             guard let layout = ChatLoomTextBubble.hostLayout(part.text.layout, drawingSize: part.text.drawingSize, paletteIdentity: palette,
                                                              families: use, links: table.ranges) else { return nil }
             links.merge(table.values) { current, _ in current }
-            batch.append((id: id, layout: layout))
+            let allowsSlicing = !part.suffix.hasPrefix("fc") && !part.suffix.hasPrefix("sa") && !part.suffix.hasPrefix("co") && part.suffix != Self.topicSuffix
+            let slices = allowsSlicing
+                ? ChatLoomTextSlices.slice(layout, source: part.text.layout, fold: part.text.fold, drawingSize: part.text.drawingSize)
+                : [ChatLoomTextSlices.Slice(yOffset: 0, layout: layout)]
+            let batchStart = batch.count
+            var yOffsets: [CGFloat] = []
+            yOffsets.reserveCapacity(slices.count)
+            for (sliceIndex, slice) in slices.enumerated() {
+                let sliceId = slices.count == 1 ? id : "\(id)#\(sliceIndex)"
+                batch.append((id: sliceId, layout: slice.layout))
+                yOffsets.append(slice.yOffset)
+            }
+            sliceRanges.append((batchStart, yOffsets))
         }
-        return (batch, links)
+        return (batch, links, sliceRanges)
     }
 
     func admit(key: Int, prefix: String, palette: Int, registry: LoomHostText, images: ChatLoomBubbleImages,
@@ -897,7 +932,7 @@ struct ChatLoomDrawnRowChrome {
         guard let spans = admitted.makeSpans(),
               let names = images.admit(pictures) else { return nil }
         if let account { images.chrome.register(avatars, account: account) }
-        var published = value(key: key, spans: spans, names: names[...])
+        var published = value(key: key, spans: spans, names: names[...], sliceRanges: texts.sliceRanges)
         if !badges.isEmpty, case var .record(record) = published {
             record["badges"] = .list(badges.map { $0.value(key: key, account: account, images: images) })
             published = .record(record)

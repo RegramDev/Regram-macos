@@ -2,6 +2,7 @@ import XCTest
 import SwiftSignalKit
 import TGUIKit
 import LocalAnimations
+import LottiePlayer
 import LoomCompiler
 import LoomCore
 import LoomTelegram
@@ -330,5 +331,166 @@ final class MainTabBarCapsuleTests: XCTestCase {
         XCTAssertEqual(opened.map(\.0), ["Chats"], legacyBehaviors[2])
         let anchor = try XCTUnwrap(opened.first?.1)
         XCTAssertEqual(anchor.superview?.convert(anchor.frame, to: loomView), loomView.rect(of: try item("Chats")), legacyBehaviors[2])
+    }
+
+    private func solidIcon() -> CGImage {
+        generateImage(NSMakeSize(48, 32), contextGenerator: { size, ctx in
+            ctx.clear(CGRect(origin: .zero, size: size))
+            ctx.setFillColor(NSColor(srgbRed: 0.62, green: 0.62, blue: 0.62, alpha: 1).cgColor)
+            ctx.fill(CGRect(x: 12, y: 4, width: 24, height: 24))
+        })!
+    }
+
+    private func cgImage(from contents: Any?) -> CGImage? {
+        guard let contents else { return nil }
+        let ref = contents as CFTypeRef
+        guard CFGetTypeID(ref) == CGImage.typeID else { return nil }
+        return (ref as! CGImage)
+    }
+
+    private func centerPixelRGBA(_ image: CGImage) -> (r: Int, g: Int, b: Int, a: Int) {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return (0, 0, 0, 0) }
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return (0, 0, 0, 0)
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let offset = ((height / 2) * width + (width / 2)) * 4
+        return (Int(data[offset]), Int(data[offset + 1]), Int(data[offset + 2]), Int(data[offset + 3]))
+    }
+
+    private func assertRGBA(_ actual: (r: Int, g: Int, b: Int, a: Int), _ expected: (r: Int, g: Int, b: Int, a: Int), tolerance: Int = 2, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertLessThanOrEqual(abs(actual.r - expected.r), tolerance, "r=\(actual.r) expected \(expected.r)", file: file, line: line)
+        XCTAssertLessThanOrEqual(abs(actual.g - expected.g), tolerance, "g=\(actual.g) expected \(expected.g)", file: file, line: line)
+        XCTAssertLessThanOrEqual(abs(actual.b - expected.b), tolerance, "b=\(actual.b) expected \(expected.b)", file: file, line: line)
+        XCTAssertLessThanOrEqual(abs(actual.a - expected.a), tolerance, "a=\(actual.a) expected \(expected.a)", file: file, line: line)
+    }
+
+    private func mediaLayer(for tab: TabItem, in loomView: LoomView) -> LoomLayer? {
+        guard let item = loomView.element(id: "tabs.item." + MainTabBarModel.key(tab)) else { return nil }
+        var found: Element?
+        item.forEachDescendant { element in
+            if found == nil, element.kind == .media { found = element }
+        }
+        return found?.renderObject as? LoomLayer
+    }
+
+    private func verifyAnimatedTabFallback(renderer: ((Data, NSColor?, Int32?) -> LottieRendererBridge?)?) throws {
+        let previousRenderer = makeLottieRenderer
+        makeLottieRenderer = renderer
+        defer { makeLottieRenderer = previousRenderer }
+
+        let host = MainTabContainerHost()
+        host.bar = .init(height: 0)
+        let frame = NSRect(x: 0, y: 0, width: 380, height: 700)
+        host._frameRect = frame
+        host.loadViewIfNeeded()
+
+        let stickers: [(LocalAnimatedSticker, String)] = [
+            (.tab_contacts, "Contacts"),
+            (.tab_chats, "Chats"),
+            (.tab_settings, "Settings"),
+        ]
+        var items: [TabAnimatedItem] = []
+        for (sticker, title) in stickers {
+            let page = Page()
+            page.bar = .init(height: 0)
+            let icon = solidIcon()
+            let item = TabAnimatedItem(sticker, image: icon, selectedImage: icon, controller: page)
+            item.accessibilityTitle = title
+            host.add(tab: item)
+            items.append(item)
+        }
+
+        let lightTheme = LoomTheme(
+            colors: [
+                "text": NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1).cgColor,
+                "accentIcon": NSColor(srgbRed: 0x24 / 255.0, green: 0x81 / 255.0, blue: 0xcc / 255.0, alpha: 1).cgColor,
+                "background": NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1).cgColor,
+                "card": NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1).cgColor,
+            ],
+            isDark: false
+        )
+        let darkTheme = LoomTheme(
+            colors: [
+                "text": NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1).cgColor,
+                "accentIcon": NSColor(srgbRed: 0x4d / 255.0, green: 0xa3 / 255.0, blue: 1, alpha: 1).cgColor,
+                "background": NSColor(srgbRed: 0.1, green: 0.1, blue: 0.1, alpha: 1).cgColor,
+                "card": NSColor(srgbRed: 0.12, green: 0.12, blue: 0.12, alpha: 1).cgColor,
+            ],
+            isDark: true
+        )
+        let environment = LoomUIEnvironment(overrideTrust: .untrusted) {
+            LoomUIContext(theme: lightTheme, localize: { $0 })
+        }
+        let chrome = try XCTUnwrap(makeMainTabBarChrome(container: host, context: nil, environment: environment, menus: nil))
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        window.contentView = host.view
+        host.surface.install(chrome)
+        host.updateFrame(frame, transition: .immediate)
+        host.select(index: 2)
+        let loomView = try XCTUnwrap(chrome.screen.loomView)
+
+        func settle() {
+            let turn = expectation(description: "main queue")
+            DispatchQueue.main.async { turn.fulfill() }
+            wait(for: [turn], timeout: 1)
+            loomView.updateNow()
+        }
+        settle()
+
+        for (index, item) in items.enumerated() {
+            let hosted = try XCTUnwrap(mediaLayer(for: item, in: loomView)?.hosted as? MainTabLottieLayer)
+            let image = try XCTUnwrap(cgImage(from: hosted.layer.contents))
+            let rgba = centerPixelRGBA(image)
+            if index == 2 {
+                assertRGBA(rgba, (0x24, 0x81, 0xcc, 255))
+            } else {
+                assertRGBA(rgba, (0, 0, 0, 255))
+            }
+        }
+
+        host.select(index: 0)
+        settle()
+        let newlySelected = try XCTUnwrap(cgImage(from: (mediaLayer(for: items[0], in: loomView)?.hosted as? MainTabLottieLayer)?.layer.contents))
+        let deselected = try XCTUnwrap(cgImage(from: (mediaLayer(for: items[2], in: loomView)?.hosted as? MainTabLottieLayer)?.layer.contents))
+        assertRGBA(centerPixelRGBA(newlySelected), (0x24, 0x81, 0xcc, 255))
+        assertRGBA(centerPixelRGBA(deselected), (0, 0, 0, 255))
+
+        loomView.update(theme: LoomUIContext(theme: darkTheme, localize: { $0 }))
+        settle()
+        let darkUnselected = try XCTUnwrap(cgImage(from: (mediaLayer(for: items[1], in: loomView)?.hosted as? MainTabLottieLayer)?.layer.contents))
+        let darkSelected = try XCTUnwrap(cgImage(from: (mediaLayer(for: items[0], in: loomView)?.hosted as? MainTabLottieLayer)?.layer.contents))
+        assertRGBA(centerPixelRGBA(darkUnselected), (255, 255, 255, 255))
+        assertRGBA(centerPixelRGBA(darkSelected), (0x4d, 0xa3, 255, 255))
+    }
+
+    func testAnimatedTabIconsRenderTintedStaticFallbackWhenLottieRendererIsUnavailable() throws {
+        try verifyAnimatedTabFallback(renderer: nil)
+    }
+
+    func testAnimatedTabIconsRenderTintedStaticFallbackWhenLottieRendererFails() throws {
+        try verifyAnimatedTabFallback(renderer: { _, _, _ in nil })
+    }
+
+    func testClampedDeviceColorStaysWithinUnitRange() {
+        let extended = NSColor(srgbRed: -0.25, green: 1.35, blue: 0.5, alpha: 1.2).cgColor
+        let clamped = MainTabLottieLayer.clampedDeviceColor(extended)
+        XCTAssertGreaterThanOrEqual(clamped.redComponent, 0)
+        XCTAssertLessThanOrEqual(clamped.redComponent, 1)
+        XCTAssertGreaterThanOrEqual(clamped.greenComponent, 0)
+        XCTAssertLessThanOrEqual(clamped.greenComponent, 1)
+        XCTAssertGreaterThanOrEqual(clamped.blueComponent, 0)
+        XCTAssertLessThanOrEqual(clamped.blueComponent, 1)
+        XCTAssertGreaterThanOrEqual(clamped.alphaComponent, 0)
+        XCTAssertLessThanOrEqual(clamped.alphaComponent, 1)
     }
 }

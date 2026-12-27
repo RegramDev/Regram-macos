@@ -95,6 +95,11 @@ enum ChatCompactCaption {
             return nil
         }
 
+        var richLayout: TextViewLayout? {
+            if case let .host(_, rich) = self { return rich?.layout }
+            return nil
+        }
+
         var size: CGSize {
             switch self {
             case let .host(host, _): return host.size

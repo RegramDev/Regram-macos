@@ -476,7 +476,7 @@ final class ChatCompactAttachmentItem: HostedRowItem, ChatCompactMediaChromeRow,
         if let text = prepared.caption?.host, let captionString {
             let selected = caption?.selectedRange
             let mayItems = regramCanCopyMessageText(attachment, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
-            caption = ChatHostSelectableText(host: text, string: captionString, interactions: captionInteractions, mayItems: mayItems, alwaysStaticItems: true, selectText: presentation.chat.selectText(isIncoming, isBubbled))
+            caption = ChatHostSelectableText(host: text, string: captionString, interactions: captionInteractions, mayItems: mayItems, alwaysStaticItems: true, selectText: presentation.chat.selectText(isIncoming, isBubbled), decorationLayout: prepared.caption?.richLayout)
             if let selected { caption?.selectedRange = selected }
         }
         return super.makeSize(width, oldWidth: oldWidth)
@@ -529,7 +529,8 @@ final class ChatCompactAttachmentItem: HostedRowItem, ChatCompactMediaChromeRow,
                   let name = Self.prepareFileName(fileName, color: parameters.presentation.text, width: labelWidth) else { return nil }
             let statusWidth = max(uploading.size.width, downloading.size.width, finder.layoutSize.width) + left
             contentWidth = min(block, max(statusWidth, name.size.width + left, download.layoutSize.width + left))
-            dateBelow = !hasThumb && contentWidth < statusWidth + right.width + Geometry.dateGap
+            dateBelow = (!hasThumb && contentWidth < statusWidth + right.width + Geometry.dateGap)
+                || (hasThumb && contentWidth < left + right.width + Geometry.dateGap)
             reactionsWidth = block
             duration = nil
             fileLabels = .init(name: name, download: download, finder: finder)
@@ -604,7 +605,7 @@ final class ChatCompactAttachmentItem: HostedRowItem, ChatCompactMediaChromeRow,
         if reactionsLayout == nil, let last = captionLast, last.single, !dateBelow {
             bubbleWidth = max(contentWidth, last.width + right.width + Geometry.dateGap) + Geometry.innerInset
         }
-        bubbleWidth = max(bubbleWidth, max(insets.nameWidth, insets.forwardWidth, compactReply?.model.size.width ?? 0) + Geometry.innerInset, comments?.width ?? 0)
+        bubbleWidth = max(bubbleWidth, max(insets.nameWidth, insets.forwardWidth, compactReply?.model.size.width ?? 0, rightSize.width) + Geometry.innerInset, comments?.width ?? 0)
         let bubble = ChatRowGeometry.bubbleFrame(.init(rowWidth: width,
                                                       layoutFrame: CGRect(x: Geometry.leftInset + insets.avatarInset, y: 2, width: bubbleWidth, height: height - 4),
                                                       leftInset: isLeftAligned ? 0 : Geometry.leftInset, isIncoming: isLeftAligned, isCenteredThread: insets.centeredThread))

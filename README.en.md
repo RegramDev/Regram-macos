@@ -7,7 +7,7 @@
   <h1>Reza for macOS</h1>
   <p>An unofficial native Swift / AppKit macOS client based on Telegram for macOS, with on-device ad filtering, multi-engine translation, privacy tools, and appearance customization.</p>
   <p>
-    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.5.0-283729"><img src="https://img.shields.io/badge/Release-13.5.0%20(283729)-007AFF?style=flat-square" alt="Release 13.5.0 (283729)"></a>
+    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.5.0-283730"><img src="https://img.shields.io/badge/Release-13.5.0%20(283730)-007AFF?style=flat-square" alt="Release 13.5.0 (283730)"></a>
     <img src="https://img.shields.io/badge/macOS-12.0%2B-34C759?style=flat-square" alt="macOS 12.0+">
     <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%7C%20Intel-5856D6?style=flat-square" alt="Apple Silicon and Intel">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-orange?style=flat-square" alt="GPL-2.0 License"></a>
@@ -72,14 +72,14 @@
 
 ## Downloads and Installation
 
-Reza **13.5.0 (283729)** requires **macOS 12.0 or later** and provides separate architecture packages:
+Reza **13.5.0 (283730)** requires **macOS 12.0 or later** and provides separate architecture packages:
 
 | Mac Architecture | Package |
 | --- | --- |
-| Apple Silicon (M series) | [Reza-13.5.0-283729-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283729/Reza-13.5.0-283729-arm64.dmg) |
-| Intel | [Reza-13.5.0-283729-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283729/Reza-13.5.0-283729-x86_64.dmg) |
+| Apple Silicon (M series) | [Reza-13.5.0-283730-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283730/Reza-13.5.0-283730-arm64.dmg) |
+| Intel | [Reza-13.5.0-283730-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283730/Reza-13.5.0-283730-x86_64.dmg) |
 
-- SHA-256 checksums: [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283729/SHA256SUMS.txt)
+- SHA-256 checksums: [SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283730/SHA256SUMS.txt)
 - Fallback mirror & update source: [reza.vki.im](https://reza.vki.im) (automatic fallback on GitHub rate limits or network errors with strict SHA-256 verification)
 - Full release history: [Changelog](CHANGELOG.en.md) · [All Releases](https://github.com/RegramDev/Regram-macos/releases)
 

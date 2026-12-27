@@ -58,6 +58,7 @@ final class ChatSearchController {
     private let searchInputDisposable = MetaDisposable()
     private let chatLocationDisposable = MetaDisposable()
     private var isRemoved = false
+    private var appliedInitialPeerId: PeerId?
     private weak var document: ChatHeaderDocumentView?
 
     var documentRowKey: String {
@@ -107,6 +108,7 @@ final class ChatSearchController {
             _ = self?.searchView.window?.makeFirstResponder(nil)
         }
 
+        self.appliedInitialPeerId = initialPeer?.id
         initialize(state)
 
         parentInteractions.loadingMessage.set(.single(false))
@@ -171,10 +173,19 @@ final class ChatSearchController {
     }
 
     private func initialize(_ state: ChatHeaderState) {
+        var previousTokenState: TokenSearchState = .none
         tokenDisposable.set(searchView.tokenPromise.get().start(next: { [weak self] state in
-            guard let self else { return }
+            guard let self, !self.isRemoved else { return }
             let peerId = self.inputInteraction.state.peerId
             self.inputInteraction.update({ $0.updatedTokenState(state) })
+            if case .none = state, previousTokenState != .none, self.appliedInitialPeerId != nil {
+                self.appliedInitialPeerId = nil
+                self.parentInteractions.update { current in
+                    guard current.searchMode.inSearch, current.searchMode.peer != nil else { return current }
+                    return current.updatedSearchMode(.init(inSearch: true, peer: nil, query: current.searchMode.query, tag: current.searchMode.tag, showAll: current.searchMode.showAll))
+                }
+            }
+            previousTokenState = state
             if peerId != self.inputInteraction.state.peerId {
                 self.searchView.searchInteractions?.textModified(.init(state: self.searchView.state, request: self.searchView.query, responder: true))
             }
@@ -294,9 +305,14 @@ final class ChatSearchController {
     }
 
     func update(with state: ChatHeaderState, animated: Bool) {
-        guard case let .search(_, _, _, tags, tag, chatLocation) = state.main else { return }
-        calendar.hidden = !calendarAbility
-        from.hidden = !fromAbility(chatLocation)
+        guard case let .search(_, initialPeer, _, tags, tag, chatLocation) = state.main else { return }
+        if case .none = inputInteraction.state.tokenState {
+            calendar.hidden = !calendarAbility
+            from.hidden = !fromAbility(chatLocation)
+        } else {
+            calendar.hidden = true
+            from.hidden = true
+        }
         if let tags {
             let selectedTags = tag.flatMap { [$0] } ?? []
             self.selectedTags = selectedTags
@@ -335,6 +351,12 @@ final class ChatSearchController {
             searchView.cancelEmojiToken(animated: animated)
         }
         pushRow()
+        if let initialPeer, initialPeer.id != appliedInitialPeerId {
+            appliedInitialPeerId = initialPeer.id
+            chatInteraction.movePeerToInput(initialPeer)
+            searchView.searchInteractions?.textModified(.init(state: searchView.state, request: searchView.query, responder: true))
+            applySearchResponder(animated)
+        }
     }
 
     func updateTheme(_ theme: TelegramPresentationTheme) {

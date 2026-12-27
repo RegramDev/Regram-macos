@@ -2,6 +2,16 @@
 
 [简体中文](CHANGELOG.md) · **English**
 
+## 13.5.0 (283730) — 2026-12-27
+
+- Fix **#28** where icons in the floating bottom capsule tab bar appeared completely blank when `LottieRenderService.xpc` is unavailable or fails: retain static normal/selected fallback artwork on `TabAnimatedItem` and render tinted in-process fallbacks (`accentIcon` / `text`) in `MainTabLottieLayer` immediately and on XPC failure while seamlessly switching to Lottie frames when available, forward backing scale and clamped `[0, 1]` device RGB colors, and propagate theme updates in `MainTabBarChromeView`.
+- Add **#29** "Other Messages from This User" to group and supergroup message context menus (configurable and reorderable under Reza Pro → Chat & Messages → Context Menu) for quick in-chat author history search, and fix live sender switching and `from:` token clearing when the chat search bar is already open.
+- Fix **#30** where items under Reza Pro → Chat & Messages → Context Menu displayed raw localization keys (such as `menu.saveStickerToCameraRoll`, `menu.speak`, `menu.saveToFiles`): add all missing `menu.*` titles across English, Simplified Chinese, and Traditional Chinese and sync `RegramContextMenuConfiguration.supportedItems`.
+- Fix **#31** profile and chat bubble rendering bugs:
+  - Inherit colored profile card backgrounds (`PeerInfoCardAppearance`) for the Profile "Reza Pro" entry—including the translucent gradient fill, white title, tinted summary count, and tinted disclosure chevron—while preserving plain light/dark theme styling.
+  - Enforce minimum bubble and media widths across compact chat rows so long right-aligned status lines (views, author signature, original forwarded timestamp, `#messageId`, and seconds) never overflow past the left edge of the bubble.
+  - Vertically slice very long message text and media captions (~3,600+ characters exceeding single-bitmap raster limits) along clean line boundaries while preserving quote/code styling, links, inline custom emoji, and continuous cross-slice selection/copying instead of rendering blank regions.
+
 ## 13.5.0 (283729) — 2026-12-20
 
 - Fix **#23** where opening external links routed to Reza failed to navigate to the target channel or group: register the `rg://` URL scheme and normalize non-settings `reza://`, `regram://`, and `rg://` links to `tg://` while preserving Reza settings deep links.

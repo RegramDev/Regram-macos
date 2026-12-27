@@ -621,6 +621,97 @@ final class ChatLoomDrawnTextPainter {
         }
     }
 
+    func slicedDecoration(top: CGFloat, height: CGFloat, isFirst: Bool, isLast: Bool) -> LoomHostTextDecoration {
+        let cost = 512 + quotes.count * 256
+        let minY = isFirst ? min(top, bounds.minY) : top
+        let maxY = isLast ? max(top + height, bounds.maxY) : top + height
+        let clippedTop = max(bounds.minY, minY)
+        let clippedBottom = min(bounds.maxY, maxY)
+        let sliceBounds: CGRect
+        if !bounds.isEmpty, clippedBottom > clippedTop {
+            sliceBounds = CGRect(x: bounds.minX, y: clippedTop - top, width: bounds.width, height: clippedBottom - clippedTop)
+        } else {
+            sliceBounds = .zero
+        }
+        return LoomHostTextDecoration(bounds: sliceBounds, cost: cost) { [self] ctx, pass, glyphs in
+            self.drawSliced(ctx, pass: pass, top: top, height: height, isFirst: isFirst, isLast: isLast, glyphs: glyphs)
+        }
+    }
+
+    func drawSliced(_ ctx: CGContext, pass: LoomHostTextDecoration.Pass, top: CGFloat, height: CGFloat, isFirst: Bool, isLast: Bool, glyphs: () -> Void) {
+        let full = pass == .full
+        let seamMinY: CGFloat = isFirst ? -1000 : 0
+        let seamMaxY: CGFloat = isLast ? height + 1000 : height
+        let seamClip = CGRect(x: -10000, y: seamMinY, width: 20000, height: seamMaxY - seamMinY)
+
+        func drawChrome(_ body: () -> Void) {
+            ctx.saveGState()
+            ctx.clip(to: seamClip)
+            ctx.translateBy(x: 0, y: -top)
+            if let clip {
+                ctx.addPath(clip)
+                ctx.clip()
+            }
+            body()
+            ctx.restoreGState()
+        }
+
+        if full, fill != nil || !highlights.isEmpty || (!folding && !quotes.isEmpty) || (folding && !quotesOverGlyphs && !quotes.isEmpty) {
+            drawChrome {
+                if let fill {
+                    ctx.draw(fill.image, in: fill.rect)
+                }
+                for highlight in highlights {
+                    ctx.setFillColor(highlight.color)
+                    ctx.fill(highlight.rect)
+                }
+                if !folding {
+                    for quote in quotes { drawTextViewQuote(quote, in: ctx) }
+                } else if !quotesOverGlyphs {
+                    for quote in quotes { drawFoldingQuote(quote, in: ctx) }
+                }
+            }
+        }
+        if let fade, !hidesGlyphs {
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: -top)
+            if let clip {
+                ctx.addPath(clip)
+                ctx.clip()
+            }
+            ctx.clip(to: fade.rect)
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: top)
+            glyphs()
+            ctx.restoreGState()
+            ctx.setBlendMode(.destinationIn)
+            Self.drawUpright(fade.image, in: fade.rect, ctx: ctx)
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        } else if !hidesGlyphs {
+            ctx.saveGState()
+            if let clip {
+                ctx.translateBy(x: 0, y: -top)
+                ctx.addPath(clip)
+                ctx.clip()
+                ctx.translateBy(x: 0, y: top)
+            }
+            glyphs()
+            ctx.restoreGState()
+        }
+        if full, (quotesOverGlyphs && !quotes.isEmpty) || arrow != nil {
+            drawChrome {
+                if quotesOverGlyphs {
+                    for quote in quotes { drawFoldingQuote(quote, in: ctx) }
+                }
+                if let arrow {
+                    Self.drawUpright(arrow.image, in: arrow.rect, ctx: ctx)
+                }
+            }
+        }
+    }
+
     func draw(_ ctx: CGContext, pass: LoomHostTextDecoration.Pass, glyphs: () -> Void) {
         let full = pass == .full
         ctx.saveGState()

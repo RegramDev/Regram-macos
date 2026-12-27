@@ -104,6 +104,7 @@ final class ChatHostSelectableText: ChatDrawnSelectableText {
     let interactions: TextViewInteractions
     let mayItems: Bool
     let alwaysStaticItems: Bool
+    let decorationLayout: TextViewLayout?
     fileprivate var relink: Relink?
     let selectText: NSColor
     var selectedRange: TextSelectedRange
@@ -112,7 +113,7 @@ final class ChatHostSelectableText: ChatDrawnSelectableText {
 
     var layoutSize: NSSize { host.size }
 
-    init(host: LoomHostTextLayout, string: NSAttributedString, interactions: TextViewInteractions, mayItems: Bool = true, alwaysStaticItems: Bool = false, selectText: NSColor? = nil, disableTooltips: Bool = false) {
+    init(host: LoomHostTextLayout, string: NSAttributedString, interactions: TextViewInteractions, mayItems: Bool = true, alwaysStaticItems: Bool = false, selectText: NSColor? = nil, disableTooltips: Bool = false, decorationLayout: TextViewLayout? = nil) {
         let selectText = selectText ?? TextSelectedRange().color
         self.selectText = selectText
         self.selectedRange = TextSelectedRange(color: selectText)
@@ -121,6 +122,7 @@ final class ChatHostSelectableText: ChatDrawnSelectableText {
         self.interactions = interactions
         self.mayItems = mayItems
         self.alwaysStaticItems = alwaysStaticItems
+        self.decorationLayout = decorationLayout
         guard !disableTooltips else { return }
         let plain = string.string as NSString
         string.enumerateAttribute(.link, in: NSRange(location: 0, length: string.length), options: []) { value, range, _ in

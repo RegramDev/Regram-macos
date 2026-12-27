@@ -285,6 +285,9 @@ struct ChatCompactRowGeometry: Equatable {
         } else {
             width += Self.innerInset
         }
+        if !isList, rightSize.width > 0 {
+            width = max(width, rightSize.width + Self.innerInset)
+        }
         width = max(max(chrome.nameWidth, chrome.forwardWidth) + Self.innerInset, width)
         if !isList, let badge = input.visibilityBadge {
             width = max(width, badge.width + Self.innerInset)

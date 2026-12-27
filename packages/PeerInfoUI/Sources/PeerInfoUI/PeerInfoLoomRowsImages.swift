@@ -19,6 +19,7 @@ final class PeerInfoLoomRowsImages: LoomImageSource {
     private static let mapPrefix = prefix + "locationMap:"
     private static let locationPinPrefix = prefix + "locationPin:"
     private static let balancePrefix = prefix + "balance:"
+    private static let nextPrefix = prefix + "next:"
     static let secretKeyPrefix = prefix + "secretKey:"
     static let communityNext = prefix + "communityNext"
     static let communityStackSize: CGSize = {
@@ -73,6 +74,10 @@ final class PeerInfoLoomRowsImages: LoomImageSource {
     static func hoursName(revealed: Bool, tint: NSColor?) -> String {
         let direction = revealed ? "hoursUp" : "hoursDown"
         return prefix + direction + "." + (tint.map(PeerInfoLoomRowsItem.hex) ?? "theme")
+    }
+
+    static func nextName(tint: NSColor) -> String {
+        nextPrefix + PeerInfoLoomRowsItem.hex(tint)
     }
 
     private static let agentIconPrefix = prefix + "agentIcon:"
@@ -208,6 +213,20 @@ final class PeerInfoLoomRowsImages: LoomImageSource {
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
         if name == Self.communityNext {
             update(theme.icons.generalNext, false)
+            return nil
+        }
+        if name.hasPrefix(Self.nextPrefix) {
+            if case let .rgba(color)? = ColorRef(string: String(name.dropFirst(Self.nextPrefix.count))) {
+                let tint = NSColor(
+                    srgbRed: CGFloat((color >> 24) & 0xff) / 255,
+                    green: CGFloat((color >> 16) & 0xff) / 255,
+                    blue: CGFloat((color >> 8) & 0xff) / 255,
+                    alpha: CGFloat(color & 0xff) / 255
+                )
+                update(TelegramThemeHooks.shared.image(.iconGeneralNext).precomposed(tint, scale: scale), false)
+            } else {
+                update(theme.icons.generalNext, false)
+            }
             return nil
         }
         if name.hasPrefix(Self.mapPrefix) {

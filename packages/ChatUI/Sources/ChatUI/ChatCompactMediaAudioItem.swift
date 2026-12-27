@@ -288,7 +288,7 @@ final class ChatCompactMediaAudioItem: HostedRowItem, ChatCompactMediaHostedRow,
         let selected = caption?.selectedRange
         let mayItems = regramCanCopyMessageText(parent, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
         caption = ChatHostSelectableText(host: host, string: captionString, interactions: captionInteractions, mayItems: mayItems, alwaysStaticItems: true,
-                                         selectText: presentation.chat.selectText(isIncoming, isBubbled))
+                                         selectText: presentation.chat.selectText(isIncoming, isBubbled), decorationLayout: layout?.richLayout)
         if let selected { caption?.selectedRange = selected }
     }
 
@@ -318,17 +318,18 @@ final class ChatCompactMediaAudioItem: HostedRowItem, ChatCompactMediaHostedRow,
                 let text = captionLayout(width: size.width - ChatHistoryMetrics.defaultContentInnerInset)
                 return (.init(list: list, width: width, size: size, header: header, captionSize: text?.size, commentsHeight: commentsHeight, reactions: reactions?.size), nil, header, text, nil)
             }
-            var dateBelow = music.durationLayout.layoutSize.width + 50 + right.width + Geometry.dateGap > size.width
-            var bubbleWidth: CGFloat?
-            let text = captionLayout(width: size.width - Geometry.innerInset - ChatHistoryMetrics.defaultContentInnerInset)
+            let contentWidth = max(size.width, right.width)
+            var dateBelow = music.durationLayout.layoutSize.width + 50 + right.width + Geometry.dateGap > contentWidth
+            var bubbleWidth: CGFloat? = right.width > 0 ? right.width + Geometry.innerInset : nil
+            let text = captionLayout(width: contentWidth - Geometry.innerInset - ChatHistoryMetrics.defaultContentInnerInset)
             if let last = text?.lastLine {
                 if last.single {
                     dateBelow = Geometry.leftInset + insets.avatarInset + last.width + right.width + Geometry.dateGap > block
                 } else {
-                    dateBelow = max(size.width, insets.nameWidth - 8, insets.forwardWidth) < last.width + right.width + Geometry.dateGap
+                    dateBelow = max(contentWidth, insets.nameWidth - 8, insets.forwardWidth) < last.width + right.width + Geometry.dateGap
                 }
                 if last.single, !dateBelow {
-                    bubbleWidth = max(size.width, last.width + right.width + Geometry.dateGap) + Geometry.innerInset
+                    bubbleWidth = max(bubbleWidth ?? 0, max(size.width, last.width + right.width + Geometry.dateGap) + Geometry.innerInset)
                 }
             }
             if let reactions {
@@ -337,10 +338,10 @@ final class ChatCompactMediaAudioItem: HostedRowItem, ChatCompactMediaHostedRow,
                 if reactions.oneLine {
                     dateBelow = Geometry.leftInset + insets.avatarInset + insets.forwardInset + last + right.width + Geometry.dateGap > block
                 } else {
-                    dateBelow = max(size.width, titleWidth) < last + right.width + Geometry.dateGap
+                    dateBelow = max(contentWidth, titleWidth) < last + right.width + Geometry.dateGap
                 }
                 if !dateBelow, right.width > 0, reactions.oneLine {
-                    bubbleWidth = max(size.width, last + right.width + Geometry.dateGap) + Geometry.innerInset
+                    bubbleWidth = max(bubbleWidth ?? 0, max(size.width, last + right.width + Geometry.dateGap) + Geometry.innerInset)
                 }
                 bubbleWidth = max(bubbleWidth ?? 0, reactions.size.width + Geometry.innerInset)
             }

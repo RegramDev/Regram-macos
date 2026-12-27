@@ -5,7 +5,7 @@ import TGUIKit
 
 struct ChatCompactRichBody {
     let host: LoomHostTextLayout
-    private let layout: TextViewLayout
+    let layout: TextViewLayout
 
     init?(_ text: NSAttributedString, width: CGFloat, selectText: NSColor, strokeLinks: Bool, mayItems: Bool, spoilerColor: NSColor, spoilerRevealed: Bool) {
         let layout = TextViewLayout(text, selectText: selectText, strokeLinks: strokeLinks, alwaysStaticItems: true,

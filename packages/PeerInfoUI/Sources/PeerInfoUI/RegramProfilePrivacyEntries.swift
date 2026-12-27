@@ -88,7 +88,7 @@ func regramProfilePrivacyEntries<Context: AccountContextProtocol>(_ original: [P
     let rows: [PeerInfoEntry] = [
         RegramProfilePrivacyEntry.link(20, "Profile.RezaPro.Title", summary, "peerPro/\(rawPeerId)", viewType: .singleItem)
     ]
-    if let card = PeerInfoLoomRowsEntry.make(rows, id: -81_003, arguments: arguments, preservesLegacyActions: true) {
+    if let card = PeerInfoLoomRowsEntry.make(rows, id: -81_003, arguments: arguments) {
         let additions: [PeerInfoEntry] = [RegramProfilePrivacyEntry.separator(3), card]
         entries.insert(contentsOf: additions, at: min(1, entries.count))
     }
