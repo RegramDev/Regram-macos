@@ -272,7 +272,7 @@ final class MainTabBarModel {
     private weak var menus: MainTabBarMenus?
     private let context: (any AccountContextProtocol)?
     private var lottie: [String: WeakTabLottie] = [:]
-    private var lotties: [String: LocalAnimatedSticker] = [:]
+    private var lotties: [String: TabLottieEntry] = [:]
     let images: MainTabBarImages
     private var imageViews: [ObjectIdentifier: (tab: TabItem, normal: CGImage?, selected: CGImage?)] = [:]
     private var avatarTabs: [ObjectIdentifier: Bool] = [:]
@@ -320,8 +320,8 @@ final class MainTabBarModel {
     var layers: LoomHostedLayerFactory {
         { [weak self] element in
             let name = element.style.image
-            guard name.hasPrefix(MainTabLottieLayer.prefix), let self, let sticker = self.lotties[name] else { return nil }
-            let layer = MainTabLottieLayer(sticker: sticker)
+            guard name.hasPrefix(MainTabLottieLayer.prefix), let self, let entry = self.lotties[name] else { return nil }
+            let layer = MainTabLottieLayer(sticker: entry.sticker, fallbackImage: entry.fallbackImage, fallbackSelectedImage: entry.fallbackSelectedImage)
             self.lottie[name] = WeakTabLottie(layer)
             return layer
         }
@@ -455,7 +455,9 @@ final class MainTabBarModel {
             fields["avatar"] = .string(images.avatarName)
         } else if let animated = tab as? TabAnimatedItem {
             let name = MainTabLottieLayer.prefix + key + ":" + animated.sticker.rawValue
-            lotties[name] = animated.sticker
+            let entry = TabLottieEntry(sticker: animated.sticker, fallbackImage: animated.fallbackImage, fallbackSelectedImage: animated.fallbackSelectedImage)
+            lotties[name] = entry
+            lottie[name]?.layer?.updateFallback(normal: entry.fallbackImage, selected: entry.fallbackSelectedImage)
             fields["lottie"] = .string(name)
         } else {
             let pair = icons(tab)
@@ -480,6 +482,12 @@ final class MainTabBarModel {
         let live = Set(tabs.map(ObjectIdentifier.init))
         imageViews = imageViews.filter { live.contains($0.key) }
         images.retain(Set(tabs.map { MainTabBarModel.imageBase($0) }))
+        let liveLotties = Set(tabs.compactMap { tab -> String? in
+            guard let animated = tab as? TabAnimatedItem else { return nil }
+            return MainTabLottieLayer.prefix + MainTabBarModel.key(tab) + ":" + animated.sticker.rawValue
+        })
+        lotties = lotties.filter { liveLotties.contains($0.key) }
+        lottie = lottie.filter { liveLotties.contains($0.key) && $0.value.layer != nil }
         return tabs.enumerated().map { record($0.element, at: $0.offset) }
     }
 
@@ -517,6 +525,12 @@ private extension TelegramEngine {
     }
 }
 
+private struct TabLottieEntry {
+    let sticker: LocalAnimatedSticker
+    let fallbackImage: CGImage
+    let fallbackSelectedImage: CGImage
+}
+
 private final class WeakTabLottie {
     weak var layer: MainTabLottieLayer?
     init(_ layer: MainTabLottieLayer) { self.layer = layer }
@@ -526,24 +540,52 @@ final class MainTabLottieLayer: LoomHostedLayer {
     static let prefix = "mainTab.lottie:"
     let layer = CALayer()
     private let sticker: LocalAnimatedSticker
+    private let animationData: Data?
+    private var fallbackImage: CGImage
+    private var fallbackSelectedImage: CGImage
     private var context: AnimationPlayerContext?
     private var color: CGColor?
+    private var isSelected = false
     private var size: CGSize = .zero
+    private var backingScale: Int = 2
     private var pendingPlay = false
+    private var generation = 0
+    private var lottieDelivered = false
 
-    init(sticker: LocalAnimatedSticker) {
+    init(sticker: LocalAnimatedSticker, animationData: Data? = nil, fallbackImage: CGImage, fallbackSelectedImage: CGImage) {
         self.sticker = sticker
+        self.animationData = animationData
+        self.fallbackImage = fallbackImage
+        self.fallbackSelectedImage = fallbackSelectedImage
         layer.contentsGravity = .resizeAspect
+        layer.actions = ["contents": NSNull()]
+    }
+
+    func updateFallback(normal: CGImage, selected: CGImage) {
+        guard normal !== fallbackImage || selected !== fallbackSelectedImage else { return }
+        fallbackImage = normal
+        fallbackSelectedImage = selected
+        if !lottieDelivered {
+            applyFallback()
+        }
     }
 
     func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {
         let next = theme.color(element.style.foreground, default: "text")
-        guard next != color || size != self.size else { return }
+        let nextSelected = element.style.foreground == .token("accentIcon")
+        let nextScale = max(1, Int(scale.rounded()))
+        guard next != color || nextSelected != isSelected || size != self.size || nextScale != backingScale || layer.contents == nil else { return }
         color = next
+        isSelected = nextSelected
         self.size = size
-        let playing = pendingPlay
+        backingScale = nextScale
+        layer.contentsScale = CGFloat(nextScale)
+        let playing = pendingPlay && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         pendingPlay = false
-        start(playing: playing && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        if !lottieDelivered || !playing {
+            applyFallback()
+        }
+        start(playing: playing)
     }
 
     func play() {
@@ -555,17 +597,87 @@ final class MainTabLottieLayer: LoomHostedLayer {
         }
     }
 
+    private func applyFallback() {
+        guard size.width > 0, size.height > 0, let color else { return }
+        let source = isSelected ? fallbackSelectedImage : fallbackImage
+        if let tinted = MainTabLottieLayer.tintedImage(source, color: color, size: size, scale: CGFloat(backingScale)) {
+            layer.contents = tinted
+        } else {
+            layer.contents = source
+        }
+    }
+
     private func start(playing: Bool) {
-        guard let data = sticker.data, size.width > 0, size.height > 0, let color else { return }
+        generation &+= 1
+        let current = generation
+        guard makeLottieRenderer != nil, let data = animationData ?? sticker.data, size.width > 0, size.height > 0, let color else {
+            context = nil
+            lottieDelivered = false
+            applyFallback()
+            return
+        }
         let policy: LottiePlayPolicy = playing ? .toEnd(from: 0) : .toEnd(from: .max)
-        let colors = [LottieColor(keyPath: "", color: NSColor(cgColor: color) ?? .black)]
-        let animation = LottieAnimation(compressed: data, key: .init(key: .bundle(sticker.rawValue), size: size), cachePurpose: .none, playPolicy: policy, colors: colors, runOnQueue: .mainQueue())
-        context = AnimationPlayerContext(animation, displayFrame: { [weak layer] frame, _ in
+        let colors = [LottieColor(keyPath: "", color: MainTabLottieLayer.clampedDeviceColor(color))]
+        let animation = LottieAnimation(compressed: data, key: .init(key: .bundle(sticker.rawValue), size: size, backingScale: backingScale), cachePurpose: .none, playPolicy: policy, colors: colors, runOnQueue: .mainQueue())
+        context = AnimationPlayerContext(animation, displayFrame: { [weak self] frame, _ in
             let image = frame.image
             Queue.mainQueue().async {
-                layer?.contents = image
+                guard let self, self.generation == current, let image else { return }
+                self.lottieDelivered = true
+                self.layer.contents = image
             }
-        }, release: {}, updateState: { _ in })
+        }, release: {}, updateState: { [weak self] state in
+            guard state == .failed else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == current else { return }
+                self.lottieDelivered = false
+                self.applyFallback()
+            }
+        })
+    }
+
+    static func clampedDeviceColor(_ cgColor: CGColor) -> NSColor {
+        let base = NSColor(cgColor: cgColor) ?? .black
+        guard let rgb = base.usingColorSpace(.deviceRGB) ?? base.usingColorSpace(.sRGB) else {
+            return .black
+        }
+        func clamp(_ value: CGFloat) -> CGFloat {
+            value.isFinite ? min(max(value, 0), 1) : 0
+        }
+        return NSColor(
+            deviceRed: clamp(rgb.redComponent),
+            green: clamp(rgb.greenComponent),
+            blue: clamp(rgb.blueComponent),
+            alpha: clamp(rgb.alphaComponent)
+        )
+    }
+
+    private static func tintedImage(_ mask: CGImage, color: CGColor, size: CGSize, scale: CGFloat) -> CGImage? {
+        let pixelWidth = max(1, Int((size.width * scale).rounded()))
+        let pixelHeight = max(1, Int((size.height * scale).rounded()))
+        guard mask.width > 0, mask.height > 0 else { return nil }
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: bitmapInfo) else {
+            return nil
+        }
+        let targetWidth = CGFloat(pixelWidth)
+        let targetHeight = CGFloat(pixelHeight)
+        let maskAspect = CGFloat(mask.width) / CGFloat(mask.height)
+        let targetAspect = targetWidth / targetHeight
+        let drawRect: CGRect
+        if maskAspect > targetAspect {
+            let height = targetWidth / maskAspect
+            drawRect = CGRect(x: 0, y: (targetHeight - height) / 2, width: targetWidth, height: height)
+        } else {
+            let width = targetHeight * maskAspect
+            drawRect = CGRect(x: (targetWidth - width) / 2, y: 0, width: width, height: targetHeight)
+        }
+        ctx.interpolationQuality = .high
+        ctx.clip(to: drawRect, mask: mask)
+        ctx.setFillColor(color)
+        ctx.fill(drawRect)
+        return ctx.makeImage()
     }
 }
 
@@ -662,6 +774,7 @@ private final class MainTabBarChromeView: NSView, AppearanceViewProtocol {
     }
 
     func updateLocalizationAndTheme(theme: PresentationTheme) {
+        screen.updateLocalizationAndTheme(theme: theme)
         (anchors.subviews.first as? AppearanceViewProtocol)?.updateLocalizationAndTheme(theme: theme)
     }
 

@@ -522,6 +522,18 @@ extension PeerInfoLoomRowsItem {
         return keyPrefix + "r\(legacyActionIds.isEmpty ? index : legacyActionIds[index])"
     }
 
+    static func actionSecondaryColor(for row: PeerInfoRowItem, appearance: PeerInfoCardAppearance?) -> NSColor {
+        appearance?.label ?? row.customTheme?.grayTextColor ?? theme.colors.grayText
+    }
+
+    static func actionNextImageName(appearance: PeerInfoCardAppearance?) -> String {
+        appearance.map { PeerInfoLoomRowsImages.nextName(tint: $0.label) } ?? "next"
+    }
+
+    static func actionValueBackgroundColor(for row: PeerInfoRowItem, appearance: PeerInfoCardAppearance?) -> NSColor {
+        appearance == nil ? (row.customTheme?.backgroundColor ?? theme.colors.background) : .clear
+    }
+
     private func actionRecord(_ row: PeerInfoRowItem, index: Int, ink: PeerInfoCardAppearance?, text: PeerInfoProfileRowText?,
                               registrations: inout Set<String>) -> Value {
         var noLinks: [Any] = []
@@ -553,10 +565,10 @@ extension PeerInfoLoomRowsItem {
             }
             switch row.type {
             case .next, .nextContext, .nextImage:
-                let color = row.customTheme?.grayTextColor ?? theme.colors.grayText
+                let color = Self.actionSecondaryColor(for: row, appearance: ink)
                 let arrowSize = theme.icons.generalNext.backingSize
                 next = .record([
-                    "image": .string("next"),
+                    "image": .string(Self.actionNextImageName(appearance: ink)),
                     "x": .double(Double(row.blockWidth - insets.right - arrowSize.width)),
                     "y": .double(Double(round((height - arrowSize.height) / 2) - 1)),
                     "width": .double(Double(arrowSize.width)), "height": .double(Double(arrowSize.height)),
@@ -577,7 +589,7 @@ extension PeerInfoLoomRowsItem {
                             value["spans"] = spans
                             registrations.insert(valueID)
                         }
-                        let background = row.customTheme?.backgroundColor ?? theme.colors.background
+                        let background = Self.actionValueBackgroundColor(for: row, appearance: ink)
                         if x < titleX + size.width, background.alphaComponent > 0 {
                             value["background"] = .string(PeerInfoActionText.valueBackgroundName(background))
                         }
@@ -595,10 +607,10 @@ extension PeerInfoLoomRowsItem {
                     ])
                 }
             case let .imageContext(image, value):
-                let color = row.customTheme?.grayTextColor ?? theme.colors.grayText
+                let color = Self.actionSecondaryColor(for: row, appearance: ink)
                 let arrowSize = theme.icons.generalNext.backingSize
                 next = .record([
-                    "image": .string("next"),
+                    "image": .string(Self.actionNextImageName(appearance: ink)),
                     "x": .double(Double(row.blockWidth - insets.right - arrowSize.width)),
                     "y": .double(Double(round((height - arrowSize.height) / 2) - 1)),
                     "width": .double(Double(arrowSize.width)), "height": .double(Double(arrowSize.height)),
@@ -632,7 +644,7 @@ extension PeerInfoLoomRowsItem {
                 }
             case let .context(value):
                 if !value.isEmpty {
-                    let color = row.customTheme?.grayTextColor ?? theme.colors.grayText
+                    let color = Self.actionSecondaryColor(for: row, appearance: ink)
                     let width = max(1, row.blockWidth - size.width - insets.right - row.inset.left - 10)
                     let font = NSFont.normal(.title)
                     let source = NSAttributedString.initialize(string: value, color: color, font: font)
@@ -686,7 +698,7 @@ extension PeerInfoLoomRowsItem {
                 details["loading"] = .record([
                     "x": .double(Double(row.blockWidth - insets.right - 20)),
                     "y": .double(Double(round((height - 20) / 2) - 1)),
-                    "color": .string(Self.hex(row.customTheme?.secondaryColor ?? theme.colors.grayIcon)),
+                    "color": .string(Self.hex(ink?.label ?? row.customTheme?.secondaryColor ?? theme.colors.grayIcon)),
                 ])
             case let .switchable(on):
                 details["permissionSwitch"] = .record([

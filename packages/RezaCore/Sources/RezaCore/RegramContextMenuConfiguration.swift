@@ -2,12 +2,12 @@ import Foundation
 
 public struct RegramContextMenuConfiguration {
     public static let supportedItems: Set<RGContextMenuItemId> = [
-        .favoriteSticker, .saveNotificationSound, .reply, .sendGift,
+        .favoriteSticker, .saveStickerToCameraRoll, .saveNotificationSound, .reply, .sendGift,
         .repeatForward, .repeatCopy, .sendScheduledNow, .editScheduledTime,
-        .copy, .translate, .saveMedia, .messageReplies, .edit, .editHistory,
+        .copy, .translate, .speak, .saveMedia, .saveToFiles, .messageReplies, .edit, .editHistory,
         .bookmark, .unvotePoll, .addTodoTask, .unpin, .pin, .stopPoll,
         .copyLink, .saveGif, .viewStickerPack, .saveToCloud, .forward,
-        .forwardNoQuote, .restrict, .report, .viewStats, .factCheck, .select, .selectFromUser, .delete, .json, .addFilter
+        .forwardNoQuote, .restrict, .report, .viewStats, .factCheck, .select, .otherMessagesFromUser, .selectFromUser, .delete, .json, .addFilter
     ]
 
     public let order: [RGContextMenuItemId]

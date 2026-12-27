@@ -52,6 +52,7 @@ public enum RGContextMenuItemId: String, CaseIterable, Hashable {
     case factCheck
     case viewInChannel
     case select
+    case otherMessagesFromUser
     case selectFromUser
     case selectAll
     case delete
@@ -63,7 +64,7 @@ public enum RGContextMenuItemId: String, CaseIterable, Hashable {
         .reply, .repeatForward, .repeatCopy, .copy, .translate, .speak, .edit, .editHistory, .bookmark,
         .pin, .unpin, .copyLink, .forward, .forwardNoQuote, .saveToCloud, .saveMedia,
         .saveToFiles, .favoriteSticker, .saveStickerToCameraRoll, .saveGif, .viewStickerPack,
-        .select, .selectFromUser, .delete, .report, .json, .addFilter
+        .select, .otherMessagesFromUser, .selectFromUser, .delete, .report, .json, .addFilter
     ]
 
     public var canBeCustomized: Bool {

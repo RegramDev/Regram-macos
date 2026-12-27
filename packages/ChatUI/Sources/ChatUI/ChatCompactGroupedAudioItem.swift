@@ -351,7 +351,7 @@ final class ChatCompactGroupedAudioItem: HostedRowItem, ChatCompactMediaHostedRo
             let selected = caption.host?.selectedRange
             let mayItems = regramCanCopyMessageText(caption.message, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData)
             caption.host = ChatHostSelectableText(host: host, string: caption.string, interactions: caption.interactions, mayItems: mayItems, alwaysStaticItems: true,
-                                                  selectText: presentation.chat.selectText(isIncoming, isBubbled))
+                                                  selectText: presentation.chat.selectText(isIncoming, isBubbled), decorationLayout: layout.richLayout)
             if let selected { caption.host?.selectedRange = selected }
         }
         trackFrames = measured.trackFrames

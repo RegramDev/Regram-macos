@@ -272,11 +272,12 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
             chrome.markup = markupSource.source
             self.chrome = chrome
         }
+        let pinLead = pin?.frame.maxX ?? 0
         let editLead = chrome.channel?.rightLead ?? (isList || entry.additionalData.messageEffect == nil ? 0 : 16)
         guard let edit = isNewsPreview ? .some(nil) : ChatCompactChrome.edit(message, interaction: interaction, presentation: presentation, isIncoming: isIncoming,
-                                                lead: (pin?.frame.maxX ?? 0) + editLead, isList: isList) else { return nil }
+                                                lead: pinLead + editLead, isList: isList) else { return nil }
         self.edit = typingDraft ? nil : edit
-        guard let paid = ChatCompactChrome.paid(message, presentation: presentation, isIncoming: isIncoming, lead: edit?.lead ?? editLead, isList: isList) else { return nil }
+        guard let paid = ChatCompactChrome.paid(message, presentation: presentation, isIncoming: isIncoming, lead: edit?.lead ?? (pinLead + editLead), isList: isList) else { return nil }
         self.paid = paid
         if typingDraft, pin != nil || paid != nil || chrome.channel != nil || entry.additionalData.messageEffect != nil || isFailed || sending { return nil }
         var read = isRead
@@ -765,7 +766,7 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
                 }
                 if body?.host.size != host.size || body?.host.origins != host.origins {
                     body = ChatHostSelectableText(host: host, string: text, interactions: interactions, mayItems: mayItems,
-                                                  alwaysStaticItems: true, selectText: selectText)
+                                                  alwaysStaticItems: true, selectText: selectText, decorationLayout: rich ? richBody?.layout : nil)
                 }
                 let more = showMoreLayout.map { ChatLoomDrawnRichText.showMoreTopInset + $0.layoutSize.height } ?? 0
                 let top = layout.contentSize.height + more + ChatHistoryMetrics.defaultContentInnerInset
@@ -797,7 +798,7 @@ final class ChatCompactTextItem: HostedRowItem, ChatFloatingAvatarRow, ChatCompa
             }
             if body?.host.size != host.size || body?.host.origins != host.origins {
                 body = ChatHostSelectableText(host: host, string: text, interactions: interactions, mayItems: mayItems,
-                                              alwaysStaticItems: true, selectText: selectText)
+                                              alwaysStaticItems: true, selectText: selectText, decorationLayout: rich ? richBody?.layout : nil)
             }
             content = .init(host)
         }

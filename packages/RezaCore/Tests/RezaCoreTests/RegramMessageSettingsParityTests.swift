@@ -9,15 +9,28 @@ final class RegramMessageSettingsParityTests: XCTestCase {
         let inventory = RegramMessageMenuInventory(defaults: defaults)
         XCTAssertFalse(inventory.available().contains(.sendGift))
         XCTAssertTrue(inventory.available().contains(.speak))
+        XCTAssertTrue(inventory.available().contains(.otherMessagesFromUser))
+        XCTAssertTrue(RegramContextMenuConfiguration.supportedItems.contains(.otherMessagesFromUser))
+        XCTAssertTrue(RegramContextMenuConfiguration.supportedItems.contains(.speak))
+        XCTAssertTrue(RegramContextMenuConfiguration.supportedItems.contains(.saveToFiles))
+        XCTAssertTrue(RegramContextMenuConfiguration.supportedItems.contains(.saveStickerToCameraRoll))
         inventory.record([.sendGift, .sendMoney])
         XCTAssertTrue(inventory.available().contains(.sendGift))
         XCTAssertFalse(inventory.available().contains(.sendMoney))
         var settings = RegramAccountSettings()
+        XCTAssertTrue(RegramContextMenuConfiguration(settings: settings).isEnabled(.otherMessagesFromUser))
+        let defaultOrder = RegramContextMenuConfiguration(settings: settings).order
+        if let selectIndex = defaultOrder.firstIndex(of: .select), let otherIndex = defaultOrder.firstIndex(of: .otherMessagesFromUser) {
+            XCTAssertEqual(otherIndex, selectIndex + 1)
+        } else {
+            XCTFail("Expected select and otherMessagesFromUser in default order")
+        }
         XCTAssertFalse(RegramContextMenuConfiguration(settings: settings).isEnabled(.json))
         settings["contextShowJson"] = .bool(true)
-        settings["contextMenuDisabledItems"] = .strings(["json", "copy"])
+        settings["contextMenuDisabledItems"] = .strings(["json", "copy", "otherMessagesFromUser"])
         XCTAssertTrue(RegramContextMenuConfiguration(settings: settings).isEnabled(.json))
         XCTAssertFalse(RegramContextMenuConfiguration(settings: settings).isEnabled(.copy))
+        XCTAssertFalse(RegramContextMenuConfiguration(settings: settings).isEnabled(.otherMessagesFromUser))
         XCTAssertTrue(RegramMessageMenuInventory(defaults: defaults).available().contains(.sendGift))
     }
 

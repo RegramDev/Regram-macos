@@ -17,10 +17,34 @@ import LocalAnimations
 import RezaCore
 import RezaServices
 import ChatHistoryModel
+import ChatModeTypes
 import MessageUtils
 
 private func menuTitle(_ id: String) -> String {
     regramLocalizedString(id, languageCode: appCurrentLanguage.primaryLanguage.languageCode)
+}
+
+func regramOtherMessagesAuthor(
+    message: Message,
+    peer: Peer?,
+    mode: ChatMode,
+    chatLocation: ChatLocation,
+    isLogInteraction: Bool
+) -> Peer? {
+    guard let chatPeer = peer,
+          chatPeer.isGroup || chatPeer.isSupergroup,
+          !chatPeer.isMonoForum,
+          !isLogInteraction,
+          mode == .history || mode.isThreadMode || mode.isTopicMode,
+          chatLocation.threadMsgId != message.id,
+          message.id.peerId == chatLocation.peerId,
+          !(message.extendedMedia is TelegramMediaAction),
+          !Namespaces.Message.allEphemeral.contains(message.id.namespace),
+          let author = message.author,
+          author.id.id._internalGetInt64Value() != 0 else {
+        return nil
+    }
+    return author
 }
 
 func regramMessageMenu(message: Message, messages: [Message], interaction: ChatInteraction, canReply: Bool, canForward: Bool, filterImportData: Data? = nil) -> [ContextMenuItem] {
@@ -201,6 +225,17 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
             guard action.takeIfCurrent() else { return }
             regramRepeatCopy(messages, interaction: interaction)
         }, itemImage: MenuAnimation.menu_plus.value).regramAction(.repeatCopy))
+    }
+    if let author = regramOtherMessagesAuthor(
+        message: message,
+        peer: interaction.peer,
+        mode: interaction.mode,
+        chatLocation: interaction.chatLocation,
+        isLogInteraction: interaction.isLogInteraction
+    ) {
+        result.append(ContextMenuItem(menuTitle("menu.otherMessagesFromUser"), handler: { [weak interaction] in
+            interaction?.searchPeerMessages(author)
+        }, itemImage: MenuAnimation.menu_search.value).regramAction(.otherMessagesFromUser))
     }
     let senderMessages = regramSelectMessagesFromSender(message, interaction: interaction)
     if !senderMessages.isEmpty {

@@ -433,7 +433,7 @@ class ChatCompactMediaItem: HostedRowItem, ChatCompactMediaHostedRow, ChatCompac
         grid = prepared.grid
         captionLayout = prepared.caption
         let captionMayItems = captionMessage.map { regramCanCopyMessageText($0, accountId: context.peerId.toInt64(), cachedData: interaction.presentation.cachedData) } ?? true
-        caption = prepared.caption?.host.flatMap { host in captionString.map { ChatHostSelectableText(host: host, string: $0, interactions: captionInteractions, mayItems: captionMayItems, alwaysStaticItems: true, selectText: presentation.chat.selectText(incoming, bubbled)) } }
+        caption = prepared.caption?.host.flatMap { host in captionString.map { ChatHostSelectableText(host: host, string: $0, interactions: captionInteractions, mayItems: captionMayItems, alwaysStaticItems: true, selectText: presentation.chat.selectText(incoming, bubbled), decorationLayout: prepared.caption?.richLayout) } }
         self.markup = self.markupSource.flatMap { ChatCompactChrome.markup($0, width: list == nil ? prepared.geometry.bubble.width - ChatCompactRowGeometry.additionInset : prepared.geometry.media.width,
                                                                            scale: System.backingScale) }
         self.layoutWidth = size.width
@@ -464,18 +464,25 @@ class ChatCompactMediaItem: HostedRowItem, ChatCompactMediaHostedRow, ChatCompac
         -> (geometry: ChatCompactMediaGeometry, grid: ChatAlbumGrid?, caption: ChatCompactCaption.Layout?, forward: ChatCompactForward.Header?, header: ChatCompactChrome.List.Header?, visibilityBadge: ChatCompactVisibilityBadge.Layout?) {
         let hasBubble = list == nil && (messages.count == 1 || caption != nil || chrome?.forward != nil || comments != nil)
         let invert = caption != nil && messages.contains(where: { Self.invertsMedia($0) })
+        let overlay = caption == nil || invert
         let block = max(1, list?.blockWidth(width) ?? ChatCompactCardGeometry.blockWidth(rowWidth: width, chrome: chrome?.insets ?? .none))
-        let gridWidth = min(max(block, 100), 360)
+        let stampWidth = list == nil ? ChatCompactMediaGeometry.stampSize(date: date, state: state, read: read, sending: sending, failed: failed, incoming: incoming, rightLead: chrome?.insets.rightLead ?? 0, overlay: overlay).size.width : 0
+        let minMediaWidth = hasBubble ? ChatCompactMediaGeometry.minimumMediaWidth(stampWidth: stampWidth, overlay: overlay) : 0
+        let gridWidth = min(max(block, 100), max(360, minMediaWidth))
         let grid = messages.count > 1 ? ChatAlbumGrid(sizes: messages.map { ChatLayoutUtils.contentSize(for: visualMedia($0) ?? $0.media[0], with: 320) },
                                                       maxSize: CGSize(width: gridWidth, height: min(gridWidth, 320)),
                                                       spacing: hasBubble ? 2 : 4, scale: scale) : nil
-        let size = widget?.size(availableWidth: block) ?? grid?.size ?? ChatLayoutUtils.contentSize(for: visualMedia(messages[0]) ?? messages[0].media[0], with: block, hasText: caption != nil, groupedLayout: paidGroup, spacing: hasBubble ? 2 : 4)
-        let forward = ChatCompactForward.measure(chrome?.forward, blockWidth: size.width - ChatCompactRowGeometry.innerInset)
-        let captionWidth = list == nil ? size.width - ChatCompactRowGeometry.innerInset - (grid == nil ? ChatHistoryMetrics.defaultContentInnerInset : 0)
+        var size = widget?.size(availableWidth: block) ?? grid?.size ?? ChatLayoutUtils.contentSize(for: visualMedia(messages[0]) ?? messages[0].media[0], with: block, hasText: caption != nil, groupedLayout: paidGroup, spacing: hasBubble ? 2 : 4)
+        if list == nil, hasBubble, widget == nil, grid == nil, paidGroup == nil, size.width < minMediaWidth {
+            size.width = minMediaWidth
+        }
+        let contentWidth = hasBubble ? max(size.width, minMediaWidth) : size.width
+        let forward = ChatCompactForward.measure(chrome?.forward, blockWidth: contentWidth - ChatCompactRowGeometry.innerInset)
+        let captionWidth = list == nil ? contentWidth - ChatCompactRowGeometry.innerInset - (grid == nil ? ChatHistoryMetrics.defaultContentInnerInset : 0)
             : size.width - (grid == nil ? ChatHistoryMetrics.defaultContentInnerInset : 0)
         let text = caption.flatMap { ChatCompactCaption.layout($0, width: max(1, captionWidth), decorations: decorations, rich: rich, fallbackPlain: true) }
         let visibilityBadge = visibilityTitle.map {
-            ChatCompactVisibilityBadge.Layout(title: $0, color: visibilityColor, maxWidth: list == nil ? size.width - ChatCompactRowGeometry.bubbleInset * 2 : block, scale: scale)
+            ChatCompactVisibilityBadge.Layout(title: $0, color: visibilityColor, maxWidth: list == nil ? contentWidth - ChatCompactRowGeometry.bubbleInset * 2 : block, scale: scale)
         }
         if let list {
             reactions?.measure(for: block)
@@ -483,7 +490,7 @@ class ChatCompactMediaItem: HostedRowItem, ChatCompactMediaHostedRow, ChatCompac
             let header = list.header(width: block)
             return (.init(list: list, width: width, size: size, header: header, captionSize: text?.size, commentsHeight: (comments == nil ? 0 : ChatCompactChrome.Comments.height) + listMarkup, invert: invert, visibilityBadge: visibilityBadge?.size, reactions: reactions?.size), grid, text, list.forwardHeader, header, visibilityBadge)
         }
-        reactions?.measure(for: caption != nil ? max(1, captionWidth) : size.width + 40)
+        reactions?.measure(for: caption != nil ? max(1, captionWidth) : contentWidth + 40)
         let geometry = ChatCompactMediaGeometry(width: width, size: size, incoming: incoming, isLeftAligned: isLeftAligned, hasBubble: hasBubble, blockWidth: block,
                                                 date: date, state: state, read: read, sending: sending, failed: failed, caption: text, reply: reply, chrome: chrome?.insets(forward: forward) ?? .none, reactions: reactions?.size, reactionsInside: caption != nil, invert: invert,
                                                 comments: comments.map { CGSize(width: $0.width, height: ChatCompactChrome.Comments.height) }, visibilityBadge: visibilityBadge?.size,
@@ -514,7 +521,7 @@ class ChatCompactMediaItem: HostedRowItem, ChatCompactMediaHostedRow, ChatCompac
                                                                        scale: System.backingScale) }
             if let text = prepared.caption?.host, let captionString {
                 let captionMayItems = captionMessage.map { regramCanCopyMessageText($0, accountId: context.peerId.toInt64(), cachedData: chatInteraction.presentation.cachedData) } ?? true
-                caption = ChatHostSelectableText(host: text, string: captionString, interactions: captionInteractions, mayItems: captionMayItems, alwaysStaticItems: true, selectText: presentation.chat.selectText(isIncoming, isBubbled))
+                caption = ChatHostSelectableText(host: text, string: captionString, interactions: captionInteractions, mayItems: captionMayItems, alwaysStaticItems: true, selectText: presentation.chat.selectText(isIncoming, isBubbled), decorationLayout: prepared.caption?.richLayout)
                 if let selected { caption?.selectedRange = selected }
             }
             layoutWidth = width

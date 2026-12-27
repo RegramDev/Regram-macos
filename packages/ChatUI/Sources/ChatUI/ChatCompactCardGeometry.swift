@@ -144,6 +144,9 @@ struct ChatCompactCardGeometry: Equatable {
         } else {
             width = max(content.width + Row.innerInset, chrome.nameWidth + Row.innerInset)
         }
+        if rightSize.width > 0 {
+            width = max(width, rightSize.width + Row.innerInset)
+        }
         if let reply {
             reply.measureBubble(blockWidth: Self.blockWidth(rowWidth: rowWidth, chrome: chrome), fillWidth: width - Row.innerInset)
             width = max(width, reply.model.size.width + Row.innerInset)
@@ -155,7 +158,7 @@ struct ChatCompactCardGeometry: Equatable {
         if chrome.headerHeight == 0, reply == nil {
             contentY -= inner + ChatCompactInvoiceCard.mediaBubbleCornerInset * 2 - (fullFilled ? 1 : 0)
         }
-        let realWidth = fullFilled ? content.width - Row.bubbleInset * 2 : content.width
+        let realWidth = fullFilled ? width - Row.additionInset - ChatCompactInvoiceCard.mediaBubbleCornerInset * 2 - Row.bubbleInset * 2 : width - Row.innerInset
         var height = content.height + contentY + topOffset
         if card.lastLineWidth > realWidth - (rightSize.width + Row.dateGap) {
             height += rightSize.height

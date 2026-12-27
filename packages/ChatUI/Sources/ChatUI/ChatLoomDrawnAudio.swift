@@ -486,7 +486,11 @@ struct ChatLoomDrawnAudio {
                shape: ChatLoomBubbleShape, remainingEntries: Int, remainingCost: Int) -> ChatLoomTextBubble.Admission {
         let textUse = families.intersection([.links, .entities, .richText])
         var links: [String: ChatLoomTextBubble.Link] = [:]
-        let batch = entries.compactMap { entry -> (id: String, layout: LoomHostTextLayout)? in
+        var batch: [(id: String, layout: LoomHostTextLayout)] = []
+        batch.reserveCapacity(entries.count)
+        var sliceRanges: [(start: Int, yOffsets: [CGFloat], heights: [CGFloat])] = []
+        sliceRanges.reserveCapacity(entries.count)
+        for entry in entries {
             let id = "\(prefix).\(entry.suffix)"
             let table: (ranges: [(range: NSRange, target: String)], values: [String: ChatLoomTextBubble.Link])
             if entry.isFileAction || textUse.contains(.links) {
@@ -495,13 +499,26 @@ struct ChatLoomDrawnAudio {
                 table = ([], [:])
             }
             guard let layout = ChatLoomTextBubble.hostLayout(entry.text.layout, drawingSize: entry.text.drawingSize, paletteIdentity: palette,
-                                                              families: textUse, links: table.ranges, fold: entry.text.fold) else { return nil }
+                                                             families: textUse, links: table.ranges, fold: entry.text.fold) else { return .unsupported }
             if !entry.isFileAction {
                 links.merge(table.values) { current, _ in current }
             }
-            return (id: id, layout: layout)
+            let slices = entry.placed
+                ? ChatLoomTextSlices.slice(layout, source: entry.text.layout, fold: entry.text.fold, drawingSize: entry.text.drawingSize)
+                : [ChatLoomTextSlices.Slice(yOffset: 0, layout: layout)]
+            let batchStart = batch.count
+            var yOffsets: [CGFloat] = []
+            var heights: [CGFloat] = []
+            yOffsets.reserveCapacity(slices.count)
+            heights.reserveCapacity(slices.count)
+            for (sliceIndex, slice) in slices.enumerated() {
+                let sliceId = slices.count == 1 ? id : "\(id)#\(sliceIndex)"
+                batch.append((id: sliceId, layout: slice.layout))
+                yOffsets.append(slice.yOffset)
+                heights.append(slice.layout.size.height)
+            }
+            sliceRanges.append((batchStart, yOffsets, heights))
         }
-        guard batch.count == entries.count else { return .unsupported }
         let admitted: ChatLoomAdmittedTexts
         switch ChatLoomAdmittedTexts.admit(batch, in: registry, remainingEntries: remainingEntries, remainingCost: remainingCost) {
         case let .success(result): admitted = result
@@ -547,8 +564,8 @@ struct ChatLoomDrawnAudio {
         guard let spanList = admitted.makeSpans() else { return .generationRejected }
         var spans: [String: Value] = [:]
         spans.reserveCapacity(entries.count)
-        for (entry, span) in zip(entries, spanList) {
-            spans[entry.suffix] = span
+        for (entry, range) in zip(entries, sliceRanges) {
+            spans[entry.suffix] = spanList[range.start]
         }
 
         var cursor = bodyStart
@@ -590,12 +607,20 @@ struct ChatLoomDrawnAudio {
         let bubbleValue: Value? = backdrop.map {
             ChatLoomDrawnRecord.backdrop($0, fill: names[0], mask: names[1], direct: shape == .direct, fillMode: fillMode)
         }
-        let textsValue: Value = .list(entries.filter(\.placed).map { entry in
-            .record(LoomRecord(shape: Self.textShape, values: [
-                entry.text.flags, .string(entry.suffix), spans[entry.suffix] ?? .null, .bool(entry.shimmer),
-                ChatLoomDrawnRecord.number(entry.text.origin.x), ChatLoomDrawnRecord.number(entry.text.origin.y)
-            ]))
-        })
+        var textItems: [Value] = []
+        for (entry, range) in zip(entries, sliceRanges) where entry.placed {
+            let count = range.yOffsets.count
+            for sliceIndex in 0 ..< count {
+                let keySuffix = count == 1 ? entry.suffix : "\(entry.suffix)#\(sliceIndex)"
+                let flags = ChatLoomTextSlices.slicedFlags(entry.text.flags, index: sliceIndex, height: range.heights[sliceIndex], count: count)
+                let origin = entry.text.origin.offsetBy(dx: 0, dy: range.yOffsets[sliceIndex])
+                textItems.append(.record(LoomRecord(shape: Self.textShape, values: [
+                    flags, .string(keySuffix), spanList[range.start + sliceIndex], .bool(entry.shimmer),
+                    ChatLoomDrawnRecord.number(origin.x), ChatLoomDrawnRecord.number(origin.y)
+                ])))
+            }
+        }
+        let textsValue: Value = .list(textItems)
         let marksValue: Value = .list(marks.enumerated().map { index, mark in
             ChatLoomDrawnRecord.mark(names[markStart + index], frame: mark.frame)
         })

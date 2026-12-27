@@ -398,16 +398,26 @@ extension ChatLoomDrawnCard {
         let registry = owner.registry
         var links: [String: ChatLoomTextBubble.Link] = [:]
         var batch: [(id: String, layout: LoomHostTextLayout)] = []
-        var hostIDs: [ObjectIdentifier: Int] = [:]
+        var hostSlices: [ObjectIdentifier: (start: Int, yOffsets: [CGFloat])] = [:]
+        var textOrdinal = 0
         for layout in texts {
-            guard hostIDs[ObjectIdentifier(layout)] == nil else { continue }
-            let id = "\(prefix).\(batch.count)"
+            guard hostSlices[ObjectIdentifier(layout)] == nil else { continue }
+            let id = "\(prefix).\(textOrdinal)"
+            textOrdinal += 1
             let table = ChatLoomTextBubble.links(layout, prefix: id)
             guard let host = Self.hostLayout(layout, palette: palette, links: table.ranges, embedsEmoji: hostEmoji.contains(ObjectIdentifier(layout)),
                                              families: owner.families) else { return .unsupported }
             links.merge(table.values) { current, _ in current }
-            hostIDs[ObjectIdentifier(layout)] = batch.count
-            batch.append((id, host))
+            let slices = ChatLoomTextSlices.slice(host, source: layout, drawingSize: layout.layoutSize)
+            let batchStart = batch.count
+            var yOffsets: [CGFloat] = []
+            yOffsets.reserveCapacity(slices.count)
+            for (sliceIndex, slice) in slices.enumerated() {
+                let sliceId = slices.count == 1 ? id : "\(id)#\(sliceIndex)"
+                batch.append((sliceId, slice.layout))
+                yOffsets.append(slice.yOffset)
+            }
+            hostSlices[ObjectIdentifier(layout)] = (batchStart, yOffsets)
         }
         let admitted: ChatLoomAdmittedTexts
         switch ChatLoomAdmittedTexts.admit(batch, in: registry, remainingEntries: remainingEntries, remainingCost: remainingCost) {
@@ -436,64 +446,66 @@ extension ChatLoomDrawnCard {
                 tip, .double(progress), ChatLoomDrawnRecord.number(rect.width), ChatLoomDrawnRecord.number(rect.minX), ChatLoomDrawnRecord.number(rect.minY)
             ]))
         }
-        func encode(_ item: Layer) -> Value? {
+        func encode(_ item: Layer) -> [Value]? {
             switch item {
             case let .fill(rect, color, radius):
-                return layer("fill", rect, color: .string(ChatLoomTextBubble.color(color)), radius: radius)
+                return [layer("fill", rect, color: .string(ChatLoomTextBubble.color(color)), radius: radius)]
             case let .blur(rect, tint, radius, opacity, mask):
                 if let mask {
                     guard let name = store.admit(mask, key: key, revision: revision) else { return nil }
-                    return layer("blurMask", rect, color: .string(ChatLoomTextBubble.color(tint)), radius: radius, opacity: opacity,
-                                 mask: .string(name), maskSize: mask.backingSize)
+                    return [layer("blurMask", rect, color: .string(ChatLoomTextBubble.color(tint)), radius: radius, opacity: opacity,
+                                  mask: .string(name), maskSize: mask.backingSize)]
                 }
-                return layer("blur", rect, color: .string(ChatLoomTextBubble.color(tint)), radius: radius, opacity: opacity)
+                return [layer("blur", rect, color: .string(ChatLoomTextBubble.color(tint)), radius: radius, opacity: opacity)]
             case let .picture(image, rect, flipped):
                 guard let name = store.admit(image, key: key, revision: revision) else { return nil }
-                return layer(flipped ? "flip" : "img", rect, source: .string(name))
+                return [layer(flipped ? "flip" : "img", rect, source: .string(name))]
             case let .imageSource(name, rect):
-                return layer("img", rect, source: .string(name))
+                return [layer("img", rect, source: .string(name))]
             case let .text(layout, origin):
-                guard let index = hostIDs[ObjectIdentifier(layout)], index < spans.count else { return nil }
-                return layer("text", CGRect(origin: origin, size: .zero), source: spans[index])
+                guard let range = hostSlices[ObjectIdentifier(layout)], range.start + range.yOffsets.count <= spans.count else { return nil }
+                return range.yOffsets.enumerated().map { sliceIndex, yOffset in
+                    layer("text", CGRect(origin: origin.offsetBy(dx: 0, dy: yOffset), size: .zero), source: spans[range.start + sliceIndex])
+                }
             case let .media(token, rect):
-                return layer("media", rect, source: .string("\(Self.sourcePrefix)\(key):\(token)"))
+                return [layer("media", rect, source: .string("\(Self.sourcePrefix)\(key):\(token)"))]
             case let .shimmer(rect, background, radius):
-                return layer("shimmer", rect, color: .string(ChatLoomTextBubble.color(background)), radius: radius)
+                return [layer("shimmer", rect, color: .string(ChatLoomTextBubble.color(background)), radius: radius)]
             case let .bubble(backdrop, fillMode):
                 guard let fill = store.admit(backdrop.fill, key: key, revision: revision),
                       let mask = store.admit(backdrop.mask, key: key, revision: revision) else { return nil }
-                return layer("bubble", backdrop.frame, source: .string(fill), mask: .string(mask), fillMode: .string(fillMode),
-                             slice: .string(backdrop.slice), assetScale: backdrop.assetScale, direct: owner.shape == .direct)
+                return [layer("bubble", backdrop.frame, source: .string(fill), mask: .string(mask), fillMode: .string(fillMode),
+                              slice: .string(backdrop.slice), assetScale: backdrop.assetScale, direct: owner.shape == .direct)]
             case let .radial(rect, progress, background, foreground):
-                return layer("radial", rect, color: .string(ChatLoomTextBubble.color(background)),
-                             secondary: .string(ChatLoomTextBubble.color(foreground)), progress: progress)
+                return [layer("radial", rect, color: .string(ChatLoomTextBubble.color(background)),
+                              secondary: .string(ChatLoomTextBubble.color(foreground)), progress: progress)]
             case let .glass(rect, tint, radius, chrome):
-                return layer(chrome ? "glassChrome" : "glass", rect, color: .string(ChatLoomTextBubble.color(tint)), radius: radius)
+                return [layer(chrome ? "glassChrome" : "glass", rect, color: .string(ChatLoomTextBubble.color(tint)), radius: radius)]
             case let .hover(rect, color, radius, tooltip):
-                return layer("hover", rect, color: .string(ChatLoomTextBubble.color(color)), radius: radius, tip: tooltip.map { .string($0) } ?? .string(""))
+                return [layer("hover", rect, color: .string(ChatLoomTextBubble.color(color)), radius: radius, tip: tooltip.map { .string($0) } ?? .string(""))]
             case let .tap(rect, region):
-                return layer("tap", rect, source: .string("\(Self.sourcePrefix)\(key):\(region)"))
+                return [layer("tap", rect, source: .string("\(Self.sourcePrefix)\(key):\(region)"))]
             case let .strip(rect, contentWidth, items):
                 var values: [Value] = []
                 for item in items {
-                    guard let value = encode(item) else { return nil }
-                    values.append(value)
+                    guard let encoded = encode(item) else { return nil }
+                    values += encoded
                 }
-                return layer("strip", rect, contentWidth: contentWidth, items: .list(values))
+                return [layer("strip", rect, contentWidth: contentWidth, items: .list(values))]
             case let .animated(inner, keyframes):
-                guard let zeroed = Self.zeroed(inner), let value = encode(zeroed.layer) else { return nil }
-                return layer("anim", zeroed.frame, items: .list([value]), keyframes: Self.keyframesValue(keyframes))
+                guard let zeroed = Self.zeroed(inner), let encoded = encode(zeroed.layer) else { return nil }
+                return [layer("anim", zeroed.frame, items: .list(encoded), keyframes: Self.keyframesValue(keyframes))]
             }
         }
         var groupValues: [Value] = []
         for group in groups {
             var values: [Value] = []
             for item in group.layers {
-                guard let value = encode(item) else {
+                guard let encoded = encode(item) else {
                     if case .text = item { return .unsupported }
                     return .imagesRejected
                 }
-                values.append(value)
+                values += encoded
             }
             groupValues.append(.record(LoomRecord(shape: Self.groupShape, values: [
                 .bool(group.appears), .string(group.animation?.curve ?? "easeOut"), .double(group.animation?.duration ?? 0),

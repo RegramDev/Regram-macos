@@ -91,9 +91,9 @@ struct ChatHeaderState : Identifiable, Equatable {
                 } else {
                     return false
                 }
-            case let .search(_, _, _, tags, selected, chatLocation):
-                if case .search(_, _, _, tags, selected, chatLocation) = rhs {
-                    return true
+            case let .search(_, lhsPeer, _, tags, selected, chatLocation):
+                if case let .search(_, rhsPeer, _, rhsTags, rhsSelected, rhsLocation) = rhs {
+                    return lhsPeer?.id == rhsPeer?.id && tags == rhsTags && selected == rhsSelected && chatLocation == rhsLocation
                 } else {
                     return false
                 }

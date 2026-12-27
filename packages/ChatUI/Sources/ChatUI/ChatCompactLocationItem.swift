@@ -158,7 +158,14 @@ final class ChatCompactLocationItem: ChatCompactStickerLocationRow, ChatReaction
                 size = CGSize(width: imageSize.width + 10 + venue.layoutSize.width, height: imageSize.height)
             } else {
                 let original = parameters.defaultImageSize
-                imageSize = original.aspectFitted(CGSize(width: min(available, original.width), height: original.height))
+                var fitted = original.aspectFitted(CGSize(width: min(available, original.width), height: original.height))
+                if fullFilled {
+                    let minMapWidth = ChatCompactMediaGeometry.minimumMediaWidth(stampWidth: stampParts.size.width, overlay: overlay)
+                    if fitted.width < minMapWidth {
+                        fitted.width = minMapWidth
+                    }
+                }
+                imageSize = fitted
                 size = imageSize
                 parameters.arguments = TransformImageArguments(corners: ImageCorners(radius: .cornerRadius), imageSize: imageSize,
                                                                boundingSize: imageSize, intrinsicInsets: NSEdgeInsets())
@@ -189,7 +196,8 @@ final class ChatCompactLocationItem: ChatCompactStickerLocationRow, ChatReaction
                 reply.measureBubble(blockWidth: available)
                 replyWidth = reply.model.size.width
             }
-            let bubbleWidth = (fullFilled ? size.width : max(size.width, mediaHeader?.nameWidth ?? 0, isBubbled ? forwardWidth : 0, isBubbled ? reactionsWidth : 0, replyWidth)) + (fullFilled ? layout.additionInset + 2 * cornerInset : layout.innerInset)
+            let stampMinWidth = isBubbled ? stampParts.size.width : 0
+            let bubbleWidth = (fullFilled ? size.width : max(size.width, mediaHeader?.nameWidth ?? 0, isBubbled ? forwardWidth : 0, isBubbled ? reactionsWidth : 0, replyWidth, stampMinWidth)) + (fullFilled ? layout.additionInset + 2 * cornerInset : layout.innerInset)
             geometry = ChatCompactStickerGeometry(chrome: geometryChrome, width: width, size: size, bubbleInset: layout.bubbleInset,
                                                    bubbleWidth: bubbleWidth, cornerInset: cornerInset,
                                                    extraHeight: extraHeight, fullBleed: fullFilled,
