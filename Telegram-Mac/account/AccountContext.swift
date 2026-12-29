@@ -581,17 +581,22 @@ final class AccountContext {
         self.cachedGroupCallContexts = AccountGroupCallContextCacheImpl()
         self.networkStatusManager = NetworkStatusManager(account: account, window: window, managesWindowTitle: !isExternal)
         self.reactions = Reactions(engine)
-        self.dockControl = DockControl(engine, accountManager: sharedContext.accountManager)
+        self.dockControl = DockControl(engine, accountManager: sharedContext.accountManager, isPrimary: !isSupport && !isExternal)
         self.starsContext = engine.payments.peerStarsContext()
         self.tonContext = engine.payments.peerTonContext()
         self.starsSubscriptionsContext = engine.payments.peerStarsSubscriptionsContext(starsContext: self.starsContext)
 
-        if #available(macOS 10.15, *), !isSupport && !isExternal {
-            let accountIsCurrent = sharedContext.activeAccounts
-            |> map { primary, _, _ in
-                return primary?.id == account.id
+        if #available(macOS 10.15, *), !isExternal {
+            let accountIsCurrent: Signal<Bool, NoError>
+            if isSupport {
+                accountIsCurrent = self.isKeyWindowValue.get()
+            } else {
+                accountIsCurrent = sharedContext.activeAccounts
+                |> map { primary, _, _ in
+                    return primary?.id == account.id
+                }
+                |> distinctUntilChanged
             }
-            |> distinctUntilChanged
             let walletAvailable = engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.App())
             |> map { WalletConfiguration.with(appConfiguration: $0).isAvailable }
             |> distinctUntilChanged
@@ -997,7 +1002,9 @@ final class AccountContext {
     }
     
     func focus() {
+        window.deminiaturize(nil)
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
     
     func isLite(_ key: LiteModeKey = .any) -> Bool {

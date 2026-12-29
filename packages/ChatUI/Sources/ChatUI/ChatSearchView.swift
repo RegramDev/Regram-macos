@@ -122,7 +122,19 @@ class ChatSearchView: SearchView {
     }
 
     override func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) ||
+           commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if textView.hasMarkedText() {
+                return true
+            }
+        }
         if commandSelector == #selector(deleteBackward(_:)) {
+            if textView.hasMarkedText() {
+                return false
+            }
             if query.isEmpty {
                 switch tokenState {
                 case .none:
@@ -133,11 +145,15 @@ class ChatSearchView: SearchView {
                 return true
             }
         }
-        return false
+        return super.textView(textView, doCommandBy: commandSelector)
     }
 
     override func textDidChange(_ notification: Notification) {
         super.textDidChange(notification)
+        guard !input.hasMarkedText() else {
+            updateClearButton()
+            return
+        }
 
         switch tokenState {
         case .from(_, let complete):

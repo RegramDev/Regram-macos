@@ -165,6 +165,12 @@ class SharedWakeupManager {
         
     }
     
+    func refreshActiveWindows() {
+        Queue.mainQueue().async { [weak self] in
+            self?.updateAccounts()
+        }
+    }
+
     private func updateAccounts() {
         for (account, primary, tasks) in self.accountsAndTasks {
             account.shouldBeServiceTaskMaster.set(.single(.always))

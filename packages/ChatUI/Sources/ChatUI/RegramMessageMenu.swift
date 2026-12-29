@@ -237,13 +237,37 @@ func regramMessageMenu(message: Message, messages: [Message], interaction: ChatI
             interaction?.searchPeerMessages(author)
         }, itemImage: MenuAnimation.menu_search.value).regramAction(.otherMessagesFromUser))
     }
-    let senderMessages = regramSelectMessagesFromSender(message, interaction: interaction)
-    if !senderMessages.isEmpty {
-        result.append(ContextMenuItem(String(format: menuTitle("menu.selectFromSenderLoaded"), senderMessages.count), handler: {
-            let ids = Set(regramSelectMessagesFromSender(message, interaction: interaction))
-            guard !ids.isEmpty else { return }
-            interaction.update { $0.withSelectionState().withUpdatedSelectedMessages(ids) }
+    if let selectableAuthor = RegramMessageSelectionPolicy.selectableAuthor(
+        message: message,
+        peer: interaction.peer,
+        mode: interaction.mode,
+        chatLocation: interaction.chatLocation,
+        isLogInteraction: interaction.isLogInteraction,
+        disableSelectAbility: interaction.disableSelectAbility
+    ) {
+        result.append(ContextMenuItem(menuTitle("menu.selectFromUser"), handler: { [weak interaction] in
+            guard let interaction else { return }
+            regramSelectAllMessagesFromAuthor(
+                authorId: selectableAuthor.id,
+                interaction: interaction,
+                isSelfAction: selectableAuthor.id == context.peerId
+            )
         }, itemImage: MenuAnimation.menu_select_messages.value).regramAction(.selectFromUser))
+    }
+    if RegramMessageSelectionPolicy.canSelectMyMessagesInGroup(
+        peer: interaction.peer,
+        mode: interaction.mode,
+        isLogInteraction: interaction.isLogInteraction,
+        disableSelectAbility: interaction.disableSelectAbility
+    ), message.author?.id != context.peerId {
+        result.append(ContextMenuItem(menuTitle("menu.selectMyMessages"), handler: { [weak interaction] in
+            guard let interaction else { return }
+            regramSelectAllMessagesFromAuthor(
+                authorId: context.peerId,
+                interaction: interaction,
+                isSelfAction: true
+            )
+        }, itemImage: MenuAnimation.menu_select_messages.value).regramAction(.selectMyMessages))
     }
     if settings["showMediaMetadata"].bool, regramMessageInspectableMedia(message).contains(where: { $0 is TelegramMediaImage || $0 is TelegramMediaFile }) {
         result.append(ContextMenuItem(menuTitle("mediaDetails.title"), handler: {

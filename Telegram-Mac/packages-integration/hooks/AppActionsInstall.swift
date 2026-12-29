@@ -632,7 +632,7 @@ private func installChatListAppActions() {
         ShareModalController(ForwardMessagesObject(context.concrete, messages: messages))
     }
     AppActions.register(.chatListMakeTabBadgeNode) { context, _ in
-        GlobalBadgeNode(context.account, sharedContext: context.concrete.sharedContext, dockTile: true, view: View(), removeWhenSidebar: true)
+        GlobalBadgeNode(context.account, sharedContext: context.concrete.sharedContext, dockTile: !context.isSupport, view: View(), removeWhenSidebar: true)
     }
     AppActions.register(.chatListMakeTabAllBadgeNode) { context, _ in
         GlobalBadgeNode(context.account, sharedContext: context.concrete.sharedContext, collectAllAccounts: true, view: View())
@@ -2013,6 +2013,18 @@ private func installSettingsAppActions() {
         guard let context = context as? AccountContext else { return }
         context.sharedContext.openAccount(id: id)
     }
+    AppActions.register(.settingsCloseAccountWindow) { context, id in
+        guard let context = context as? AccountContext else { return }
+        context.sharedContext.closeAccountWindow(id: id)
+    }
+    AppActions.register(.settingsIsAccountOpenInSecondaryWindow) { context, id in
+        guard let context = context as? AccountContext else { return false }
+        return context.sharedContext.isAccountOpenInSecondaryWindow(id: id)
+    }
+    AppActions.register(.settingsIsAccountOpenInMainWindow) { context, id in
+        guard let context = context as? AccountContext else { return false }
+        return context.sharedContext.isAccountOpenInMainWindow(id: id)
+    }
     AppActions.register(.settingsAccountUnreadCount) { context, account in
         Signal { subscriber in
             let node = GlobalBadgeNode(account, sharedContext: (context as! AccountContext).sharedContext, getColor: { _ in theme.colors.accent })
@@ -2389,6 +2401,22 @@ private func installQuickSwitcherAppActions() {
     }
     AppActions.register(.quickSwitcherMakeTopicIconFile) { _, input in
         ForumUI.makeIconFile(title: input.0, iconColor: input.1, isGeneral: input.2)
+    }
+    AppActions.register(.quickSwitcherOpenAccountInWindow) { context, id in
+        guard let context = context as? AccountContext else { return }
+        context.sharedContext.openAccount(id: id)
+    }
+    AppActions.register(.quickSwitcherCloseAccountWindow) { context, id in
+        guard let context = context as? AccountContext else { return }
+        context.sharedContext.closeAccountWindow(id: id)
+    }
+    AppActions.register(.quickSwitcherIsAccountOpenInSecondaryWindow) { context, id in
+        guard let context = context as? AccountContext else { return false }
+        return context.sharedContext.isAccountOpenInSecondaryWindow(id: id)
+    }
+    AppActions.register(.quickSwitcherIsAccountOpenInMainWindow) { context, id in
+        guard let context = context as? AccountContext else { return false }
+        return context.sharedContext.isAccountOpenInMainWindow(id: id)
     }
 }
 

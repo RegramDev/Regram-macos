@@ -143,6 +143,12 @@ public extension AppAction where Input == (NavigationViewController, PeerId, Boo
 
 public extension AppAction where Input == AccountRecordId, Output == Void {
     static var settingsOpenAccount: Self { .init("settings.openAccount") }
+    static var settingsCloseAccountWindow: Self { .init("settings.closeAccountWindow") }
+}
+
+public extension AppAction where Input == AccountRecordId, Output == Bool {
+    static var settingsIsAccountOpenInSecondaryWindow: Self { .init("settings.isAccountOpenInSecondaryWindow") }
+    static var settingsIsAccountOpenInMainWindow: Self { .init("settings.isAccountOpenInMainWindow") }
 }
 
 public extension AppAction where Input == Account, Output == Signal<Int32, NoError> {

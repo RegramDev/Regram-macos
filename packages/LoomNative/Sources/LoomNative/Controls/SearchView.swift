@@ -3,10 +3,11 @@ import SwiftSignalKit
 import ColorPalette
 
 
-public class SearchTextField: BaseTextView {
+open class SearchTextField: BaseTextView {
 
     private let writingDirectionAlignment = WritingDirectionAlignmentDelegate()
     private let writingDirectionSelection = WritingDirectionSelection()
+    var onCompositionEnded: (() -> Void)?
 
     public init() {
         super.init(frame: .zero)
@@ -25,13 +26,29 @@ public class SearchTextField: BaseTextView {
     }
     
     
-    required convenience init?(coder: NSCoder) {
+    public required convenience init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
     
     override public func resignFirstResponder() -> Bool {
         self.delegate?.textDidEndEditing?(Notification(name: NSControl.textDidChangeNotification))
         return super.resignFirstResponder()
+    }
+
+    override public func keyDown(with event: NSEvent) {
+        let wasMarked = hasMarkedText()
+        super.keyDown(with: event)
+        if wasMarked && !hasMarkedText() {
+            onCompositionEnded?()
+        }
+    }
+
+    override public func unmarkText() {
+        let wasMarked = hasMarkedText()
+        super.unmarkText()
+        if wasMarked && !hasMarkedText() {
+            onCompositionEnded?()
+        }
     }
 
     public override func accessibilityRole() -> NSAccessibility.Role? {
@@ -245,6 +262,10 @@ open class SearchView: OverlayControl, NSTextViewDelegate {
         input.autoresizingMask = [.width, .height]
         input.backgroundColor = NSColor.clear
         input.delegate = self
+        (input as? SearchTextField)?.onCompositionEnded = { [weak self] in
+            guard let self, self.state == .Focus, !self.lock else { return }
+            self.textDidChange(Notification(name: NSText.didChangeNotification, object: self.input))
+        }
         input.isRichText = false
         input.allowsUndo = false
         input.isAutomaticTextCompletionEnabled = false
@@ -345,6 +366,14 @@ open class SearchView: OverlayControl, NSTextViewDelegate {
     
     
     open func textDidChange(_ notification: Notification) {
+        if input.hasMarkedText() {
+            let pHidden = !input.string.isEmpty
+            if placeholder.isHidden != pHidden {
+                placeholder.isHidden = pHidden
+            }
+            needsLayout = true
+            return
+        }
         
         let trimmed = input.string.trimmingCharacters(in: CharacterSet(charactersIn: "\n\r"))
         if trimmed != input.string {
@@ -365,7 +394,7 @@ open class SearchView: OverlayControl, NSTextViewDelegate {
         
         let iHidden = !(state == .Focus && !input.string.isEmpty)
         
-        if input.isHidden != iHidden {
+        if input.isHidden != iHidden && window?.firstResponder !== input {
             window?.makeFirstResponder(input)
         }
     }
@@ -384,7 +413,19 @@ open class SearchView: OverlayControl, NSTextViewDelegate {
     }
     
     open func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) ||
+           commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if textView.hasMarkedText() {
+                return true
+            }
+        }
         if commandSelector == #selector(deleteBackward(_:)) {
+            if textView.hasMarkedText() {
+                return false
+            }
             if query.isEmpty {
                 return true
             }
@@ -410,10 +451,11 @@ open class SearchView: OverlayControl, NSTextViewDelegate {
     }
     
     open func didResignResponder() {
+        let composing = input.hasMarkedText()
         let value = SearchState(state: state, request: self.query, responder: false)
         searchInteractions?.responderModified(value)
         _searchValue.set(value)
-        if isEmpty {
+        if isEmpty && !composing {
             change(state: .None, true)
         }
         
@@ -430,6 +472,9 @@ open class SearchView: OverlayControl, NSTextViewDelegate {
 
         self._window?.set(escape: { [weak self] _ -> KeyHandlerResult in
             if let strongSelf = self {
+                if strongSelf.input.hasMarkedText() {
+                    return .invokeNext
+                }
                 strongSelf.setString("")
                 return strongSelf.changeResponder() ? .invoked : .rejected
             }
@@ -496,6 +541,9 @@ open class SearchView: OverlayControl, NSTextViewDelegate {
                
                 self.input.isHidden = true
                 inputContainer.isHidden = true
+                if self.input.hasMarkedText() {
+                    self.input.unmarkText()
+                }
                 self.input.string = ""
                 self.window?.makeFirstResponder(nil)
                 self.placeholder.isHidden = false
@@ -626,6 +674,9 @@ open class SearchView: OverlayControl, NSTextViewDelegate {
     
 
     public func setString(_ string:String) {
+        if self.input.hasMarkedText() {
+            self.input.unmarkText()
+        }
         self.input.string = string
         textDidChange(Notification(name: NSText.didChangeNotification))
         needsLayout = true

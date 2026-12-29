@@ -607,7 +607,9 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
     init(window: Window, context: AccountContext, launchSettings: LaunchSettings, callSession: PCallSession?, groupCallContext: GroupCallContext?, inlinePlayerContext: InlineAudioPlayerView.ContextObject?, folders: ChatListFolders?) {
         
         self.context = context
-        RemoteAnimations.shared.attach(account: context.account)
+        if !context.isSupport {
+            RemoteAnimations.shared.attach(account: context.account)
+        }
         EmojiPanelStore.shared.warm()
         PeerCallChromePrewarm.prepare()
         #if DEBUG
@@ -1517,8 +1519,67 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
     
 
     
+    func performLaunchNavigation(_ navigation: LaunchNavigation) {
+        switch navigation {
+        case .settings:
+            leftController.tabController.select(index: leftController.settingsIndex)
+        case let .profile(peer, _):
+            leftController.tabController.select(index: leftController.chatIndex)
+            let controller = PeerInfoController(context: context, peer: peer._asPeer())
+            context.bindings.rootNavigation().push(controller, context.layout == .single)
+        case let .chat(peerId, _):
+            leftController.tabController.select(index: leftController.chatIndex)
+            navigateToChat(navigation: context.bindings.rootNavigation(), context: context, chatLocation: .peer(peerId), animated: context.layout == .single)
+        case let .story(peerId):
+            leftController.tabController.select(index: leftController.chatIndex)
+            StoryModalController.ShowStories(context: context, isHidden: false, initialId: StoryInitialIndex(peerId: peerId, id: nil, messageId: nil, takeControl: nil), singlePeer: true)
+        case let .thread(threadId, fromId, threadData, _):
+            leftController.tabController.select(index: leftController.chatIndex)
+            if let fromId = fromId {
+                context.navigateToThread(threadId, fromId: fromId)
+            } else if threadData != nil {
+                _ = (ForumUI.openTopic(Int64(threadId.id), peerId: threadId.peerId, context: context) |> take(1)).start()
+            }
+        }
+    }
+
+    func navigateToFocusedMessage(_ messageId: MessageId, threadId: Int64?) {
+        leftController.tabController.select(index: leftController.chatIndex)
+        let openChat = { [weak self] in
+            guard let self else { return }
+            navigateToChat(
+                navigation: self.context.bindings.rootNavigation(),
+                context: self.context,
+                chatLocation: .peer(messageId.peerId),
+                focusTarget: .init(messageId: messageId),
+                animated: self.context.layout == .single
+            )
+        }
+        guard let threadId else {
+            openChat()
+            return
+        }
+        _ = (context.account.postbox.transaction { $0.getPeer(messageId.peerId) } |> deliverOnMainQueue).start(next: { [weak self] peer in
+            guard let self else { return }
+            guard let channel = peer as? TelegramChannel else {
+                openChat()
+                return
+            }
+            if channel.flags.contains(.isMonoforum) {
+                _ = ForumUI.openTopic(threadId, peerId: messageId.peerId, context: self.context, messageId: messageId, animated: true, isMonoforum: true).start()
+            } else if channel.flags.contains(.isForum) {
+                _ = ForumUI.openTopic(threadId, peerId: messageId.peerId, context: self.context, messageId: messageId, animated: true).start()
+            } else {
+                openChat()
+            }
+        })
+    }
+
     func runLaunchAction() {
-        if let launchAction = launchAction {
+        if let pending = context.sharedContext.consumePendingMessageNavigation(for: context.account.id) {
+            self.launchAction = nil
+            navigateToFocusedMessage(pending.0, threadId: pending.1)
+        } else if let launchAction = launchAction {
             switch launchAction {
             case let .navigate(controller):
                 leftController.tabController.select(index: leftController.chatIndex)
@@ -1868,7 +1929,7 @@ final class AuthorizedApplicationContext: NSObject, LoomSplitViewDelegate {
         suggestedLocalizationDisposable.dispose()
         alertsDisposable.dispose()
         termDisposable.dispose()
-        viewer?.close()
+        closeGalleryViewer(accountId: context.account.id, animated: false)
         someActionsDisposable.dispose()
         clearReadNotifiesDisposable.dispose()
         appUpdateDisposable.dispose()

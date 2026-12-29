@@ -56,4 +56,34 @@ final class ChatListSearchFieldTests: XCTestCase {
         XCTAssertEqual(iconSize(pixels: 12, scale: 1), NSMakeSize(12, 12))
         XCTAssertEqual(iconSize(pixels: 24, scale: 2), NSMakeSize(12, 12))
     }
+
+    func testIMECompositionSuppressesPrematureQueriesAndSwallowsReturn() {
+        let window = Window(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        let field = ChatListSearchField(frame: NSMakeRect(0, 120, 280, 30))
+        window.contentView?.addSubview(field)
+        field.change(state: .Focus, false)
+
+        var requests: [String] = []
+        field.searchInteractions = SearchInteractions({ _, _ in }, { requests.append($0.request) })
+
+        let input = field.input
+        input.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(input.hasMarkedText())
+        if let loom = field.searchView as? LoomSearchView {
+            loom.textDidChange(Notification(name: NSText.didChangeNotification, object: input))
+            XCTAssertTrue(requests.isEmpty)
+            XCTAssertTrue(loom.textView(input, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+            XCTAssertTrue(loom.textView(input, doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+        }
+        XCTAssertEqual(field.state, .Focus)
+
+        input.insertText("你好", replacementRange: input.markedRange())
+        XCTAssertFalse(input.hasMarkedText())
+        XCTAssertEqual(field.query, "你好")
+        XCTAssertEqual(field.state, .Focus)
+        XCTAssertEqual(requests.last, "你好")
+    }
 }

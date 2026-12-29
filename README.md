@@ -7,7 +7,7 @@
   <h1>Reza for macOS</h1>
   <p>基于 Telegram 原生 Swift / AppKit macOS 客户端，集成离线 AI 广告过滤、多引擎翻译、隐私增强与外观定制。</p>
   <p>
-    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.5.0-283730"><img src="https://img.shields.io/badge/Release-13.5.0%20(283730)-007AFF?style=flat-square" alt="Release 13.5.0 (283730)"></a>
+    <a href="https://github.com/RegramDev/Regram-macos/releases/tag/v13.5.0-283731"><img src="https://img.shields.io/badge/Release-13.5.0%20(283731)-007AFF?style=flat-square" alt="Release 13.5.0 (283731)"></a>
     <img src="https://img.shields.io/badge/macOS-12.0%2B-34C759?style=flat-square" alt="macOS 12.0+">
     <img src="https://img.shields.io/badge/Arch-Apple%20Silicon%20%7C%20Intel-5856D6?style=flat-square" alt="Apple Silicon and Intel">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--2.0-orange?style=flat-square" alt="GPL-2.0 License"></a>
@@ -72,14 +72,14 @@
 
 ## 下载与安装
 
-Reza **13.5.0 (283730)** 要求 **macOS 12.0 或更高版本**，按芯片架构提供独立安装包：
+Reza **13.5.0 (283731)** 要求 **macOS 12.0 或更高版本**，按芯片架构提供独立安装包：
 
 | 机型架构 | 安装包 |
 | --- | --- |
-| Apple Silicon（M 系列芯片） | [Reza-13.5.0-283730-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283730/Reza-13.5.0-283730-arm64.dmg) |
-| Intel 处理器 | [Reza-13.5.0-283730-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283730/Reza-13.5.0-283730-x86_64.dmg) |
+| Apple Silicon（M 系列芯片） | [Reza-13.5.0-283731-arm64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283731/Reza-13.5.0-283731-arm64.dmg) |
+| Intel 处理器 | [Reza-13.5.0-283731-x86_64.dmg](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283731/Reza-13.5.0-283731-x86_64.dmg) |
 
-- SHA-256 校验值：[SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283730/SHA256SUMS.txt)
+- SHA-256 校验值：[SHA256SUMS.txt](https://github.com/RegramDev/Regram-macos/releases/download/v13.5.0-283731/SHA256SUMS.txt)
 - 备用镜像与更新源：[reza.vki.im](https://reza.vki.im)（应用内更新在 GitHub 限流或不可达时自动回退并校验 SHA-256）
 - 详细变更记录：[更新日志](CHANGELOG.md) · [所有发布版本](https://github.com/RegramDev/Regram-macos/releases)
 

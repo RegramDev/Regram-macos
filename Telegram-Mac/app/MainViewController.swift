@@ -686,27 +686,59 @@ class MainViewController: TelegramGenericViewController<MainController_View> {
         var items:[ContextMenuItem] = []
         let context = self.context
         
+        let languageCode = appCurrentLanguage.primaryLanguage.languageCode
+        func localized(_ key: String, fallback: String) -> String {
+            let value = regramLocalizedString(key, languageCode: languageCode)
+            return value == key ? fallback : value
+        }
+
         func makeItem(_ account: AccountWithInfo) -> ContextMenuItem {
+            let accountId = account.account.id
             let item = ContextAccountMenuItem(account: account, context: context, handler: {
-                context.sharedContext.switchToAccount(id: account.account.id, action: nil)
+                if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+                    context.sharedContext.openAccount(id: accountId)
+                } else {
+                    context.sharedContext.switchToAccount(id: accountId, action: nil)
+                }
             })
+            let submenu = ContextMenu()
+            let isOpenSecondary = context.sharedContext.isAccountOpenInSecondaryWindow(id: accountId)
+            let isOpenMain = context.sharedContext.isAccountOpenInMainWindow(id: accountId)
+            if isOpenSecondary {
+                submenu.addItem(ContextMenuItem(localized("multiWindow.focusWindow", fallback: "Bring Window to Front"), handler: {
+                    context.sharedContext.switchToAccount(id: accountId, action: nil)
+                }, itemImage: MenuAnimation.menu_open_profile.value))
+                submenu.addItem(ContextMenuItem(localized("multiWindow.closeWindow", fallback: "Close Window"), handler: {
+                    context.sharedContext.closeAccountWindow(id: accountId)
+                }, itemImage: MenuAnimation.menu_clear_history.value))
+            } else if isOpenMain {
+                submenu.addItem(ContextMenuItem(localized("multiWindow.focusWindow", fallback: "Bring Window to Front"), handler: {
+                    context.sharedContext.switchToAccount(id: accountId, action: nil)
+                }, itemImage: MenuAnimation.menu_open_profile.value))
+            } else {
+                submenu.addItem(ContextMenuItem(localized("multiWindow.openInNewWindow", fallback: "Open in New Window"), handler: {
+                    context.sharedContext.openAccount(id: accountId)
+                }, itemImage: MenuAnimation.menu_open_with.value))
+                submenu.addItem(ContextMenuItem(localized("multiWindow.switchAccount", fallback: "Switch to Account"), handler: {
+                    context.sharedContext.switchToAccount(id: accountId, action: nil)
+                }, itemImage: MenuAnimation.menu_open_profile.value))
+            }
+            item.submenu = submenu
             return item
         }
         
-        if !context.isSupport {
-            if HiddenChatsContext.context(for: context.account).isPrivate, let current = accounts.first(where: { $0.account.id == context.account.id }) {
-                items.append(ContextAccountMenuItem(account: current, context: context, handler: {
-                    HiddenChatsCoordinator.shared.leaveAll(animated: true)
-                }))
+        if HiddenChatsContext.context(for: context.account).isPrivate, let current = accounts.first(where: { $0.account.id == context.account.id }) {
+            items.append(ContextAccountMenuItem(account: current, context: context, handler: {
+                HiddenChatsCoordinator.shared.leaveAll(animated: true)
+            }))
+        }
+        for account in accounts {
+            if account.account.id != context.account.id {
+                items.append(makeItem(account))
             }
-            for account in accounts {
-                if account.account.id != context.account.id {
-                    items.append(makeItem(account))
-                }
-            }
-            if !items.isEmpty {
-                items.append(ContextSeparatorItem())
-            }
+        }
+        if !items.isEmpty {
+            items.append(ContextSeparatorItem())
         }
         
         switch passcodeData {

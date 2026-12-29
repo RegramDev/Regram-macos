@@ -14,6 +14,9 @@ extension ChatController {
         cancelAlwaysUseAIRequest()
         alwaysUseAIRequestDisposable.dispose()
         alwaysUseAISettingsDisposable.dispose()
+        cancelRegramAutoTranslateRequest()
+        regramAutoTranslateDisposable.dispose()
+        chatInteraction.regramSelectionDisposable.set(nil)
         chatInteraction.invalidateDeferredSendActions()
 
         cancelHeavyScroll()

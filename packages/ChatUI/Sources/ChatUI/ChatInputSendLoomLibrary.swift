@@ -33,7 +33,11 @@ enum ChatInputSendLoomLibrary {
             case .stop:
                 ChatInputSendModel.stop(chatInteraction)
             case .cancel, .progress:
-                ChatInputSendModel.cancelInline(chatInteraction)
+                if provider.isAutoTranslating {
+                    chatInteraction.cancelAutoTranslate?()
+                } else {
+                    ChatInputSendModel.cancelInline(chatInteraction)
+                }
             case .slow:
                 if let anchor = provider.actionAnchor(for: .slow) {
                     ChatInputSendModel.slowModeTap(chatInteraction, anchor: anchor)

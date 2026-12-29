@@ -137,4 +137,74 @@ final class CrashReportStoreTests: XCTestCase {
         try writeReport(name: "Dictator-2026-11-05-000000.ips", procPath: "/Applications/Dictator.app/Contents/MacOS/Dictator", bundleIdentifier: "org.telegram.agent-harness", date: installed.addingTimeInterval(100))
         XCTAssertEqual(harness.scan().map { $0.url.lastPathComponent }, ["Dictator-2026-11-05-000000.ips"])
     }
+
+    func testMarkHandledIfSucceededPreservesReportsOnFailure() throws {
+        let installed = Date(timeIntervalSince1970: 6_000_000)
+        let store = store(now: installed)
+        try writeReport(name: "Telegram-fail.ips", procPath: executable, incident: "FAIL-1", date: installed.addingTimeInterval(10))
+        let reports = store.scan()
+        XCTAssertEqual(reports.count, 1)
+
+        store.markHandledIfSucceeded(reports, succeeded: false)
+        XCTAssertEqual(store.scan().count, 1)
+
+        store.markHandledIfSucceeded(reports, succeeded: true)
+        let handled = expectation(description: "handled-on-success")
+        _ = store.reports.start(next: { next in
+            if next.isEmpty {
+                handled.fulfill()
+            }
+        })
+        wait(for: [handled], timeout: 5)
+        XCTAssertTrue(store.scan().isEmpty)
+        XCTAssertEqual(store.recentReports(limit: 5).count, 1)
+    }
+
+    func testBuildFeedbackPayloadSanitizesPathsAndBuildsBoundedGitHubURL() throws {
+        let installed = Date(timeIntervalSince1970: 7_000_000)
+        let header: [String: Any] = [
+            "app_name": "Reza",
+            "app_version": "12.10",
+            "build_version": "283730",
+            "bug_type": "309",
+            "incident_id": "12345678-ABCD-EF00-1111-222233334444"
+        ]
+        let body: [String: Any] = [
+            "procPath": "/Users/tester/Applications/Reza.app/Contents/MacOS/Reza",
+            "exception": ["type": "EXC_BREAKPOINT", "signal": "SIGTRAP", "subtype": "Swift runtime failure at /Users/tester/Desktop"],
+            "termination": ["namespace": "SIGNAL", "indicator": "Trace/BPT trap: 5"],
+            "faultingThread": 0,
+            "threads": [["frames": [["imageIndex": 0, "symbol": "MGalleryPhotoItem.init", "imageOffset": 128]]]],
+            "usedImages": [["name": "GalleryUI"]]
+        ]
+        var data = try JSONSerialization.data(withJSONObject: header)
+        data.append(UInt8(ascii: "\n"))
+        data.append(try JSONSerialization.data(withJSONObject: body))
+        let reportURL = directory.appendingPathComponent("Reza-2026-12-29.ips")
+        try data.write(to: reportURL)
+        try FileManager.default.setAttributes([.modificationDate: installed.addingTimeInterval(10)], ofItemAtPath: reportURL.path)
+
+        let report = CrashReport(url: reportURL, date: installed.addingTimeInterval(10), incidentId: "12345678-ABCD-EF00-1111-222233334444", appVersion: "12.10", buildVersion: "283730")
+        let payload = CrashReportStore.buildFeedbackPayload(
+            reports: [report],
+            appName: "Reza",
+            appVersion: "12.10",
+            buildVersion: "283730",
+            channel: "stable",
+            osVersion: "macOS 15.0",
+            architecture: "arm64",
+            homeDirectory: home,
+            username: "tester"
+        )
+
+        XCTAssertTrue(payload.title.contains("Reza 12.10 (283730)"))
+        XCTAssertTrue(payload.title.contains("12345678"))
+        XCTAssertFalse(payload.summary.contains("/Users/tester"))
+        XCTAssertTrue(payload.summary.contains("/Users/USER"))
+        XCTAssertTrue(payload.summary.contains("EXC_BREAKPOINT"))
+        XCTAssertTrue(payload.summary.contains("MGalleryPhotoItem.init"))
+        XCTAssertEqual(payload.reportURLs, [reportURL])
+        XCTAssertEqual(payload.issueURL.host, "github.com")
+        XCTAssertTrue(payload.issueURL.absoluteString.hasPrefix(rezaFeedbackIssuesURLString))
+    }
 }

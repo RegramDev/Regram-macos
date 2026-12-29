@@ -7,7 +7,7 @@ public struct RegramContextMenuConfiguration {
         .copy, .translate, .speak, .saveMedia, .saveToFiles, .messageReplies, .edit, .editHistory,
         .bookmark, .unvotePoll, .addTodoTask, .unpin, .pin, .stopPoll,
         .copyLink, .saveGif, .viewStickerPack, .saveToCloud, .forward,
-        .forwardNoQuote, .restrict, .report, .viewStats, .factCheck, .select, .otherMessagesFromUser, .selectFromUser, .delete, .json, .addFilter
+        .forwardNoQuote, .restrict, .report, .viewStats, .factCheck, .select, .otherMessagesFromUser, .selectFromUser, .selectMyMessages, .delete, .json, .addFilter
     ]
 
     public let order: [RGContextMenuItemId]
@@ -28,6 +28,7 @@ public struct RegramContextMenuConfiguration {
         case .forwardNoQuote: return "contextShowHideForwardName"
         case .saveToCloud: return "contextShowSaveToCloud"
         case .selectFromUser: return "contextShowSelectFromUser"
+        case .selectMyMessages: return "contextShowSelectMyMessages"
         case .restrict: return "contextShowRestrict"
         case .report: return "contextShowReport"
         case .reply: return "contextShowReply"

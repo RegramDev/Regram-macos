@@ -93,11 +93,10 @@ public final class NetworkStatusManager {
         } else {
             title = appName
         }
+        window.title = title
         if let status {
-            window.title = ""
             window.setAccessibilityTitle(status.text.isEmpty ? title : "\(title), \(status.text)")
         } else {
-            window.title = title
             window.setAccessibilityTitle(nil)
         }
     }

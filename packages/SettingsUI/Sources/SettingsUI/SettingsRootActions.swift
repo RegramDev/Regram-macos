@@ -274,6 +274,8 @@ extension SettingsRootLoom {
         case let .account(info):
             if info.account.id == context.account.id {
                 AppActions.perform(.hiddenChatsLeave, context)
+            } else if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+                AppActions.perform(.settingsOpenAccount, context, info.account.id)
             } else {
                 context.sharedContext.switchToAccount(id: info.account.id, action: nil)
             }
@@ -392,15 +394,38 @@ extension SettingsRootLoom {
         }
     }
 
+    private func multiWindowText(_ key: String, fallback: String) -> String {
+        let translated = regramLocalizedString(key, languageCode: appCurrentLanguage.primaryLanguage.languageCode)
+        return translated == key ? fallback : translated
+    }
+
     func accountMenuItems(_ info: AccountWithInfo) -> [ContextMenuItem] {
         let context = self.context
         if info.account.id == context.account.id {
             return []
         }
+        let isOpenSecondary = AppActions.perform(.settingsIsAccountOpenInSecondaryWindow, context, info.account.id) == true
+        let isOpenMain = AppActions.perform(.settingsIsAccountOpenInMainWindow, context, info.account.id) == true
         var items: [ContextMenuItem] = []
-        items.append(ContextMenuItem(L.account.openInWindow, handler: {
-            AppActions.perform(.settingsOpenAccount, context, info.account.id)
-        }, itemImage: MenuAnimation.menu_open_profile.value))
+        if isOpenSecondary {
+            items.append(ContextMenuItem(multiWindowText("multiWindow.focusWindow", fallback: "Bring Window to Front"), handler: {
+                context.sharedContext.switchToAccount(id: info.account.id, action: nil)
+            }, itemImage: MenuAnimation.menu_open_profile.value))
+            items.append(ContextMenuItem(multiWindowText("multiWindow.closeWindow", fallback: "Close Window"), handler: {
+                AppActions.perform(.settingsCloseAccountWindow, context, info.account.id)
+            }, itemImage: MenuAnimation.menu_clear_history.value))
+        } else if isOpenMain {
+            items.append(ContextMenuItem(multiWindowText("multiWindow.focusWindow", fallback: "Bring Window to Front"), handler: {
+                context.sharedContext.switchToAccount(id: info.account.id, action: nil)
+            }, itemImage: MenuAnimation.menu_open_profile.value))
+        } else {
+            items.append(ContextMenuItem(L.account.openInWindow, handler: {
+                AppActions.perform(.settingsOpenAccount, context, info.account.id)
+            }, itemImage: MenuAnimation.menu_open_with.value))
+            items.append(ContextMenuItem(multiWindowText("multiWindow.switchAccount", fallback: "Switch to Account"), handler: {
+                context.sharedContext.switchToAccount(id: info.account.id, action: nil)
+            }, itemImage: MenuAnimation.menu_open_profile.value))
+        }
         items.append(ContextSeparatorItem())
         items.append(ContextMenuItem(L.accountSettings.deleteAccount, handler: {
             verifyAlert_button(for: context.window, information: L.account.confirmLogoutText, successHandler: { _ in

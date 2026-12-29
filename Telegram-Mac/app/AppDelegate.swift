@@ -93,7 +93,7 @@ private(set) var appDelegate: AppDelegate?
 #if !SHARE
 extension Account {
     var diceCache: DiceCache? {
-        return currentDiceCache
+        return appDelegate?.accountContext(for: self.id)?.diceCache ?? currentDiceCache
     }
 }
 
@@ -253,7 +253,9 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     fileprivate var contextValue: AuthorizedApplicationContext? {
         didSet {
             if oldValue !== contextValue {
-                HiddenChatsCoordinator.shared.leaveAll()
+                if let oldId = oldValue?.context.account.id {
+                    HiddenChatsCoordinator.shared.leaveAccount(oldId)
+                }
                 TelegramLoomPlugins.activate(contextValue, passcode: isPasscodeLocked)
             }
             updateActiveContexts()
@@ -305,14 +307,57 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     }
     
     var allowedDomains: [String] {
-        if let context = contextValue?.context {
+        if let context = currentContext ?? contextValue?.context {
             let value = context.appConfiguration.data?["whitelisted_domains"] as? [String]
             return value ?? []
         }
         return []
     }
 
+    var focusedApplicationContext: AuthorizedApplicationContext? {
+        if let keyWindow = NSApp.keyWindow {
+            if let main = contextValue, main.context.window === keyWindow || keyWindow.parent === main.context.window {
+                return main
+            }
+            if let secondary = supportAccountContextValue?.focusedApplicationContext() {
+                return secondary
+            }
+        }
+        if let mainWindow = NSApp.mainWindow {
+            if let main = contextValue, main.context.window === mainWindow || mainWindow.parent === main.context.window {
+                return main
+            }
+            if let secondary = supportAccountContextValue?.focusedApplicationContext() {
+                return secondary
+            }
+        }
+        return contextValue
+    }
+
+    var focusedAccountContext: AccountContext? {
+        if let keyWindow = NSApp.keyWindow {
+            if let main = contextValue, main.context.window === keyWindow || keyWindow.parent === main.context.window {
+                return main.context
+            }
+            if let secondary = supportAccountContextValue?.focusedAccountContext() {
+                return secondary
+            }
+        }
+        if let mainWindow = NSApp.mainWindow {
+            if let main = contextValue, main.context.window === mainWindow || mainWindow.parent === main.context.window {
+                return main.context
+            }
+            if let secondary = supportAccountContextValue?.focusedAccountContext() {
+                return secondary
+            }
+        }
+        return contextValue?.context
+    }
+
     var currentContext:AccountContext? {
+        if let focused = focusedAccountContext {
+            return focused
+        }
         var context: AccountContext?
         self.enumerateAccountContexts({ ctx in
             if ctx.isCurrent {
@@ -320,6 +365,84 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
             }
         })
         return context
+    }
+
+    var hasAnyVisibleAccountWindow: Bool {
+        if let window = self.window, window.isVisible && !window.isMiniaturized {
+            return true
+        }
+        return supportAccountContextValue?.hasVisibleWindow == true
+    }
+
+    func ensureMetalEngineRootLayerAttached() {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            return
+        }
+        let targetWindow: Window?
+        if let window = self.window, window.isVisible && !window.isMiniaturized {
+            targetWindow = window
+        } else {
+            targetWindow = supportAccountContextValue?.firstVisibleWindow ?? self.window
+        }
+        guard let targetLayer = targetWindow?.contentView?.layer else {
+            return
+        }
+        let rootLayer = MetalEngine.shared.rootLayer
+        if rootLayer.superlayer !== targetLayer {
+            rootLayer.removeFromSuperlayer()
+            targetLayer.addSublayer(rootLayer)
+        }
+    }
+
+    private var openAccountWindowMenuItem: NSMenuItem?
+
+    func updateAccountsWindowMenu(accounts: [AccountWithInfo], primaryId: AccountRecordId?) {
+        guard let windowsMenu = NSApp.windowsMenu else {
+            return
+        }
+        let locked = isLockedValue()
+        if locked || accounts.count <= 1 {
+            if let existing = openAccountWindowMenuItem {
+                if existing.menu === windowsMenu {
+                    windowsMenu.removeItem(existing)
+                }
+                openAccountWindowMenuItem = nil
+            }
+            return
+        }
+        let languageCode = appCurrentLanguage.primaryLanguage.languageCode
+        let key = "multiWindow.windowMenuOpenAccount"
+        let translated = regramLocalizedString(key, languageCode: languageCode)
+        let menuTitle = translated == key ? "Open Account in New Window" : translated
+
+        let submenu = NSMenu(title: menuTitle)
+        var ordered = accounts
+        if let primaryIndex = ordered.firstIndex(where: { $0.account.id == primaryId }), primaryIndex != 0 {
+            ordered.swapAt(primaryIndex, 0)
+        }
+        for info in ordered {
+            let accountId = info.account.id
+            let isOpen = accountId == primaryId || supportAccountContextValue?.find(accountId) != nil
+            let item = ContextMenuItem(info.peer.displayTitle, handler: { [weak self] in
+                self?.sharedApplicationContextValue?.sharedContext.openAccount(id: accountId)
+            }, state: isOpen ? .on : nil)
+            submenu.addItem(item)
+        }
+        if let existing = openAccountWindowMenuItem {
+            existing.title = menuTitle
+            existing.submenu = submenu
+            if existing.menu !== windowsMenu {
+                let insertIndex = windowsMenu.items.firstIndex(where: { $0.action == #selector(NSApplication.arrangeInFront(_:)) }).map { $0 + 1 } ?? windowsMenu.items.count
+                windowsMenu.insertItem(existing, at: min(insertIndex, windowsMenu.items.count))
+            }
+        } else {
+            let item = NSMenuItem(title: menuTitle, action: nil, keyEquivalent: "")
+            item.tag = 2035
+            item.submenu = submenu
+            let insertIndex = windowsMenu.items.firstIndex(where: { $0.action == #selector(NSApplication.arrangeInFront(_:)) }).map { $0 + 1 } ?? windowsMenu.items.count
+            windowsMenu.insertItem(item, at: min(insertIndex, windowsMenu.items.count))
+            openAccountWindowMenuItem = item
+        }
     }
     
     func updateGraphicContext() {
@@ -816,6 +939,16 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
         }
         if let context = contextValue?.context, context.account.id == id {
             return context
+        }
+        return nil
+    }
+
+    func applicationContext(for id: AccountRecordId) -> AuthorizedApplicationContext? {
+        if let value = supportAccountContextValue?.findApplicationContext(id) {
+            return value
+        }
+        if let value = contextValue, value.context.account.id == id {
+            return value
         }
         return nil
     }
@@ -1331,11 +1464,15 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
                         }
                         NSApp.activate(ignoringOtherApps: true)
                         contextValue.window.deminiaturize(nil)
+                        contextValue.window.makeKeyAndOrderFront(nil)
                     } else {
                         sharedContext.switchToAccount(id: account.id, action: .chat(peerId, necessary: true))
                         NSApp.activate(ignoringOtherApps: true)
                         window.deminiaturize(nil)
+                        window.makeKeyAndOrderFront(nil)
                     }
+                }, navigateToMessage: { account, messageId, threadId in
+                    self.navigateToKeywordMonitorMessage(accountId: account.id, messageId: messageId, threadId: threadId)
                 }, navigateToThread: { account, threadId, fromId, threadData in
                     if let contextValue =  self.accountContext(for: account.id) {
                         let pushController: (ChatLocation, ChatMode, MessageId?, Atomic<ChatLocationContextHolder?>, Bool) -> Void = { chatLocation, mode, messageId, contextHolder, addition in
@@ -1384,10 +1521,12 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
                         }
                         NSApp.activate(ignoringOtherApps: true)
                         contextValue.window.deminiaturize(nil)
+                        contextValue.window.makeKeyAndOrderFront(nil)
                     } else {
                         sharedContext.switchToAccount(id: account.id, action: .thread(threadId, fromId, threadData, necessary: true))
                         NSApp.activate(ignoringOtherApps: true)
                         window.deminiaturize(nil)
+                        window.makeKeyAndOrderFront(nil)
                     }
                 }, navigateToStory: { account, peerId in
                     if let contextValue = self.accountContext(for: account.id) {
@@ -1401,8 +1540,8 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
                         NSApp.activate(ignoringOtherApps: true)
                         window.deminiaturize(nil)
                     }
-                }, applyMaxReadIndexInteractively: { index in
-                    if let context = self.contextValue?.context {
+                }, applyMaxReadIndexInteractively: { accountId, index in
+                    if let context = self.activeContext(for: accountId) {
                         _ = context.engine.messages.applyMaxReadIndexInteractively(index: index).start()
                     }
 
@@ -1543,6 +1682,7 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
                             NSApp.activate(ignoringOtherApps: true)
                             DispatchQueue.main.async {
                                 self.revealLaunchWindow()
+                                self.supportAccountContextValue?.restorePersistedAccountWindowsIfNeeded()
                             }
                             #if DEBUG || LOOM_BENCH
                             LaunchTimeline.mark("context.applied")
@@ -1627,6 +1767,28 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
                 self.timer?.start()
     }
 
+    func navigateToKeywordMonitorMessage(accountId: AccountRecordId, messageId: MessageId, threadId: Int64?) {
+        if let account = self.sharedApplicationContextValue?.notificationManager.activeAccounts.accounts.first(where: { $0.0 == accountId })?.1 {
+            let recordId = RGKeywordMonitorRecord.makeId(for: RGBookmarkMessageId(
+                peerId: messageId.peerId.toInt64(),
+                namespace: messageId.namespace,
+                id: messageId.id
+            ))
+            RGKeywordMonitorHistory.shared.markRead(accountId: account.peerId.toInt64(), recordId: recordId)
+        }
+        if let appContext = self.applicationContext(for: accountId) {
+            closeAllModals(window: appContext.context.window)
+            appContext.context.focus()
+            appContext.navigateToFocusedMessage(messageId, threadId: threadId)
+        } else if let sharedContext = self.sharedApplicationContextValue?.sharedContext {
+            sharedContext.setPendingMessageNavigation(messageId, threadId: threadId, for: accountId)
+            sharedContext.switchToAccount(id: accountId, action: nil)
+            NSApp.activate(ignoringOtherApps: true)
+            self.window.deminiaturize(nil)
+            self.window.makeKeyAndOrderFront(nil)
+        }
+    }
+
     private func makeAuthorizedContextSignal(sharedContext: SharedAccountContext, window: Window) -> Signal<AuthorizedApplicationContext?, NoError> {
         let onMain: Signal<SharedApplicationContext, NoError> = self.sharedContextPromise.get() |> deliverOnMainQueue
         return onMain |> mapToSignal { sharedApplicationContext -> Signal<AuthorizedApplicationContext?, NoError> in
@@ -1665,6 +1827,7 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
             let mainWithFolders: Signal<(Account?, LaunchSettings?, ChatListFolders?, AccountContextInitialData?), NoError> = withFolders |> deliverOnMainQueue
             return mainWithFolders |> map { account, settings, folders, initialData -> AuthorizedApplicationContext? in
                 if let account = account {
+                    self.supportAccountContextValue?.close(accountId: account.id)
                     #if DEBUG || LOOM_BENCH
                     LaunchTimeline.mark("context.creating")
                     #endif
@@ -1747,8 +1910,12 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
         }
     }
 
-    func openAccountInNewWindow(_ account: Account) {
-        supportAccountContextValue?.open(account: account)
+    func openAccountInNewWindow(_ account: Account, launchAction: LaunchNavigation? = nil) {
+        supportAccountContextValue?.open(account: account, launchAction: launchAction)
+    }
+
+    func closeAccountWindow(id: AccountRecordId) {
+        supportAccountContextValue?.close(accountId: id)
     }
     
     func openPeerInNewWindow(peerId: PeerId, parent: AccountContext) {
@@ -1913,12 +2080,14 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
                 return
             }
             NSApp.activate(ignoringOtherApps: true)
-            self.window.deminiaturize(self)
+            let targetWindow = self.focusedAccountContext?.window ?? self.window
+            targetWindow?.deminiaturize(self)
+            targetWindow?.makeKeyAndOrderFront(self)
             if self.deferUntilPasscodeUnlock({ [weak self] in self?.processURL(url, receivedWhileLocked: true) }) {
                 AppDelegate.eventProcessed = nil
                 return
             }
-            if let context = self.contextValue?.context {
+            if let context = self.focusedAccountContext ?? self.contextValue?.context {
                 AppDelegate.eventProcessed = nil
                 if let parsed = URL(string: url), let route = RegramSettingsRoute(url: parsed) {
                     if let controller = FeatureNavigationHooks.shared.makeRegramController(context, route.destination) { context.bindings.rootNavigation().push(controller) }
@@ -1988,8 +2157,9 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
         let signal = combineLatest(queue: .mainQueue(), voiceCallSettings(sharedContext.accountManager), sharedContext.groupCallContext)
         
         _ = signal.start(next: { settings, activeCall in
+            let handler: ((NSEvent) -> Bool)?
             if let pushToTalk = settings.pushToTalk, let _ = activeCall {
-                self.window.isPushToTalkEquaivalent = { event in
+                handler = { event in
                     if !pushToTalk.modifierFlags.isEmpty, pushToTalk.keyCodes.contains(event.keyCode) {
                         for modifier in pushToTalk.modifierFlags {
                             if modifier.flag == event.modifierFlags.rawValue {
@@ -2000,8 +2170,10 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
                     return false
                 }
             } else {
-                self.window.isPushToTalkEquaivalent = nil
+                handler = nil
             }
+            self.window.isPushToTalkEquaivalent = handler
+            self.supportAccountContextValue?.applyPushToTalk(handler)
             
         })
 
@@ -2036,7 +2208,7 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
                     return context.autologinToken
                 }, inject: { link, token in
                     let config = context.appConfiguration
-                    return AutologinToken.with(appConfiguration: config, autologinToken: token)?.applyTo(link, isTestServer: contextValue?.context.account.testingEnvironment ?? false)
+                    return AutologinToken.with(appConfiguration: config, autologinToken: token)?.applyTo(link, isTestServer: context.account.testingEnvironment)
                 })
             }
         }
@@ -2060,8 +2232,8 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
         updateDisplayColorSpace()
     }
     
-    private func updateDisplayColorSpace() {
-        let screen = self.window?.screen ?? NSScreen.main
+    func updateDisplayColorSpace() {
+        let screen = (NSApp.keyWindow ?? self.window)?.screen ?? NSScreen.main
         let screenColorSpace = screen?.colorSpace?.cgColorSpace
         let windowColorSpace = WindowColorSpace.usesSRGB ? WindowColorSpace.sRGB : screenColorSpace
         setDisplayColorSpace(windowColorSpace)
@@ -2080,9 +2252,10 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     }
     
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !self.window.isVisible || (viewer == nil && (NSApp.mainWindow.map { $0.level.rawValue > NSWindow.Level.normal.rawValue } ?? true)) {
+        if !flag || (!self.hasAnyVisibleAccountWindow && (viewer == nil && (NSApp.mainWindow.map { $0.level.rawValue > NSWindow.Level.normal.rawValue } ?? true))) {
             self.window.makeKeyAndOrderFront(self)
             self.window.orderFrontRegardless()
+            self.ensureMetalEngineRootLayerAttached()
         }
         if viewer != nil {
             viewer?.windowDidResignKey()
@@ -2123,12 +2296,15 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     }
     
     func applicationWillUnhide(_ notification: Notification) {
-        window.makeKeyAndOrderFront(nil)
+        if !self.hasAnyVisibleAccountWindow {
+            window.makeKeyAndOrderFront(nil)
+        }
+        ensureMetalEngineRootLayerAttached()
     }
     
     func applicationWillBecomeActive(_ notification: Notification) {
-        if contextValue != nil, !self.window.isMiniaturized {
-            if !self.window.isVisible {
+        if contextValue != nil {
+            if !self.hasAnyVisibleAccountWindow && !self.window.isMiniaturized {
                 self.window.makeKeyAndOrderFront(self)
                 self.window.orderFrontRegardless()
             }
@@ -2136,13 +2312,16 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
                 viewer.windowDidResignKey()
             }
             self.activeValue.set(true)
-            
+            self.ensureMetalEngineRootLayerAttached()
         }
     }
     
     func updateActiveContexts() {
         let records = [self.contextValue?.context.account.id].compactMap { $0 } + (supportAccountContextValue?.accountIds ?? [])
         BrowserStateContext.focus(records)
+        sharedApplicationContextValue?.sharedWakeupManager.refreshActiveWindows()
+        sharedApplicationContextValue?.sharedContext.updateStatusBarMenuItem()
+        ensureMetalEngineRootLayerAttached()
     }
     
     
@@ -2198,10 +2377,15 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         
-        if let context = self.contextValue?.context {
+        self.enumerateAccountContexts { context in
             let navigation = context.bindings.rootNavigation()
             (navigation.controller as? ChatController)?.chatInteraction.saveState(sync: true)
         }
+        self.enumerateExternalChatContexts { context in
+            let navigation = context.bindings.rootNavigation()
+            (navigation.controller as? ChatController)?.chatInteraction.saveState(sync: true)
+        }
+        self.supportAccountContextValue?.persistOpenAccountIdsForRelaunch()
         
         #if !APP_STORE
         if updateAppIfNeeded(completion: { sender.reply(toApplicationShouldTerminate: true) }) {
@@ -2213,38 +2397,53 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     
     
     func windowDidDeminiaturize(_ notification: Notification) {
-        window.makeKeyAndOrderFront(nil)
+        (notification.object as? NSWindow ?? window).makeKeyAndOrderFront(nil)
+        ensureMetalEngineRootLayerAttached()
     }
     
     func windowDidMiniaturize(_ notification: Notification) {
-        window.resignMain()
+        (notification.object as? NSWindow ?? window).resignMain()
+        ensureMetalEngineRootLayerAttached()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            self?.ensureMetalEngineRootLayerAttached()
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        ensureMetalEngineRootLayerAttached()
     }
     
     
     
     @IBAction func unhide(_ sender: Any) {
-         window.makeKeyAndOrderFront(sender)
+        (focusedAccountContext?.window ?? window).makeKeyAndOrderFront(sender)
     }
     
     @IBAction func aboutAction(_ sender: Any) {
+        let targetWindow = focusedAccountContext?.window ?? window!
         if let modal = LoomScreens.modal("settings.about", environment: telegramLoomUI) {
-            showModal(with: modal, for: window)
+            showModal(with: modal, for: targetWindow)
         }
-        window.makeKeyAndOrderFront(sender)
+        targetWindow.makeKeyAndOrderFront(sender)
     }
     @IBAction func preferencesAction(_ sender: Any) {
         
-        if let context = contextValue?.context {
+        if let context = focusedAccountContext ?? contextValue?.context {
             if NSApp.currentEvent?.type == .keyDown {
                 Analytics.shared.send(AnalyticsEvents.shortcutUse(shortcut: .settings))
             }
             context.bindings.mainViewController.showPreferences()
+            context.window.makeKeyAndOrderFront(sender)
+        } else {
+            window.makeKeyAndOrderFront(sender)
         }
-        window.makeKeyAndOrderFront(sender)
 
     }
     @IBAction func globalSearch(_ sender: Any) {
-        if let context = contextValue?.context {
+        if let context = focusedAccountContext ?? contextValue?.context {
             if NSApp.currentEvent?.type == .keyDown {
                 Analytics.shared.send(AnalyticsEvents.shortcutUse(shortcut: .globalSearch))
             }
@@ -2273,7 +2472,7 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
     }
     
     func showSavedPathSuccess(_ path: String) {
-        if let context = contextValue?.context {
+        if let context = focusedAccountContext ?? contextValue?.context {
             
             let text: String = L.savedAs.modalOk
             
@@ -2281,7 +2480,7 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
                 return (NSAttributedString.Key.link.rawValue, inAppLink.callback(contents, { _ in }))
             }))
 
-            _ = showSaveModal(for: window, context: context, animation: LocalAnimatedSticker.success_saved, text: attributedText, onReveal: {
+            _ = showSaveModal(for: context.window, context: context, animation: LocalAnimatedSticker.success_saved, text: attributedText, onReveal: {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             }, delay: 3.0).start()
         }
@@ -2304,18 +2503,18 @@ class AppDelegate: NSResponder, NSApplicationDelegate, NSUserNotificationCenterD
             AppDelegate.spotlightAction = nil
             return
         }
-        if let context = contextValue?.context {
+        if let targetContext = self.accountContext(for: identifier.recordId) {
             AppDelegate.spotlightAction = nil
-            if context.account.id == identifier.recordId {
-                switch identifier.source {
-                case let .peerId(peerId):
-                    navigateToChat(navigation: context.bindings.rootNavigation(), context: context, chatLocation: .peer(peerId))
-                }
-            } else {
-                switch identifier.source {
-                case let .peerId(peerId):
-                    context.sharedContext.switchToAccount(id: identifier.recordId, action: .chat(peerId, necessary: true))
-                }
+            targetContext.focus()
+            switch identifier.source {
+            case let .peerId(peerId):
+                navigateToChat(navigation: targetContext.bindings.rootNavigation(), context: targetContext, chatLocation: .peer(peerId))
+            }
+        } else if let context = contextValue?.context {
+            AppDelegate.spotlightAction = nil
+            switch identifier.source {
+            case let .peerId(peerId):
+                context.sharedContext.switchToAccount(id: identifier.recordId, action: .chat(peerId, necessary: true))
             }
         } else {
             AppDelegate.spotlightAction = identifier

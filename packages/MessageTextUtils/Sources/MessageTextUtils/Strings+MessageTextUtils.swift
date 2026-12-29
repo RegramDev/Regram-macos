@@ -96,7 +96,6 @@ enum L {
         static func serviceSecureIdAccessGranted(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.Service.SecureId.AccessGranted", hash: 0x4af1612bdb2f7cd7, [p1, p2]) }
         static func serviceStarGiftChannelSelt(_ p1: String, _ p2: String, _ p3: String) -> String { Localization.translate(key: "Chat.Service.StarGift.ChannelSelt", hash: 0xce98654d4aeaf182, [p1, p2, p3]) }
         static func serviceStarGiftSent(_ p1: String, _ p2: String) -> String { Localization.translate(key: "Chat.Service.StarGift.Sent", hash: 0x478ecd29b067893d, [p1, p2]) }
-        static func serviceStarGiftSentYou(_ p1: String) -> String { Localization.translate(key: "Chat.Service.StarGift.SentYou", hash: 0xf105326a5519f0fa, [p1]) }
         static var serviceStoryExpiredMentionTextIncoming: String { Localization.translate(key: "Chat.Service.StoryExpiredMentionTextIncoming", hash: 0xed3bdef5ada6026b) }
         static func serviceStoryExpiredMentionTextOutgoing(_ p1: String) -> String { Localization.translate(key: "Chat.Service.StoryExpiredMentionTextOutgoing", hash: 0xe99918de78bc2faf, [p1]) }
         static func serviceStoryMentioned(_ p1: String) -> String { Localization.translate(key: "Chat.Service.StoryMentioned", hash: 0x574e059af17808fd, [p1]) }

@@ -108,4 +108,29 @@ final class MainTabMenuRecordsTests: XCTestCase {
         let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         XCTAssertFalse(MainTabBarMenus().show(menu, event: event, anchor: NSView(frame: .zero)), legacyBehaviors[8])
     }
+
+    func testAccountRowSubmenuPreservesDirectPickAndSubmenuItems() throws {
+        var log: [String] = []
+        let bridge = bridge(accountRows: true)
+        let row = AccountRow("Second Account", handler: { log.append("switch") })
+        let submenu = ContextMenu()
+        submenu.addItem(ContextMenuItem("Open In Window", handler: { log.append("window") }, itemImage: MenuAnimation.menu_open_with.value))
+        row.submenu = submenu
+        let records = try XCTUnwrap(bridge.records([row])?.asList, bridge.rejection ?? "")
+        XCTAssertNil(bridge.rejection)
+        XCTAssertEqual(records.count, 1)
+        XCTAssertEqual(field(records[0], "picksWithSubmenu"), .bool(true))
+        let children = try XCTUnwrap(field(records[0], "items")?.asList)
+        XCTAssertEqual(children.count, 1)
+        XCTAssertEqual(field(children[0], "title"), .string("Open In Window"))
+        let childId = try XCTUnwrap(field(children[0], "id"))
+        bridge.pick(childId)
+        XCTAssertEqual(log, ["window"])
+
+        log = []
+        let recordsAgain = try XCTUnwrap(bridge.records([row])?.asList)
+        let rowId = try XCTUnwrap(field(recordsAgain[0], "id"))
+        bridge.pick(rowId)
+        XCTAssertEqual(log, ["switch"])
+    }
 }

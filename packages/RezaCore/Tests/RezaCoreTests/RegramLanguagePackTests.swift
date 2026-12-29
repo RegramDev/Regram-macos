@@ -28,6 +28,15 @@ final class RegramLanguagePackTests: XCTestCase {
         XCTAssertEqual(RegramLanguagePack.nativeMacOSStrings(languageCode: "zh-Hans")["ChatExport.MenuTitle"], "导出聊天记录…")
         XCTAssertEqual(RegramLanguagePack.nativeMacOSStrings(languageCode: "regram-zh-hans")["ChatExport.MenuTitle"], "导出聊天记录…")
         XCTAssertEqual(RegramLanguagePack.nativeMacOSStrings(languageCode: "zh-Hant")["ChatExport.Title"], "匯出聊天")
+        for month in 1...12 {
+            let key = "Time.PreciseDate_m\(month)"
+            for code in ["zh-Hans", "zh-CN", "regram-zh-hans", "zhcncc", "zh-Hant", "zh-TW"] {
+                XCTAssertEqual(RegramLanguagePack.nativeMacOSStrings(languageCode: code)[key], "%2$@年\(month)月%1$@日 %3$@")
+            }
+            let english = RegramLanguagePack.nativeMacOSStrings(languageCode: "en")[key]
+            XCTAssertNotNil(english)
+            XCTAssertTrue(english?.contains("%1$@, %2$@ at %3$@") == true)
+        }
         XCTAssertTrue(RegramLanguagePack.nativeMacOSStrings(languageCode: "fr").isEmpty)
         let reference = Set(RegramLanguagePack.strings(languageCode: "en").keys)
         XCTAssertFalse(reference.isEmpty)
@@ -52,5 +61,17 @@ final class RegramLanguagePackTests: XCTestCase {
         XCTAssertEqual(regramLocalizedString("menu.otherMessagesFromUser", languageCode: "zh-Hans"), "此用户的其他消息")
         XCTAssertEqual(regramLocalizedString("menu.otherMessagesFromUser", languageCode: "zh-Hant"), "此使用者的其他訊息")
         XCTAssertEqual(regramLocalizedString("menu.otherMessagesFromUser", languageCode: "en"), "Other Messages from This User")
+        XCTAssertEqual(regramLocalizedString("menu.selectMyMessages", languageCode: "zh-Hans"), "选中自己在本群的所有消息")
+        XCTAssertEqual(regramLocalizedString("menu.selectMyMessages", languageCode: "zh-Hant"), "選取自己在本群的所有訊息")
+        XCTAssertEqual(regramLocalizedString("menu.selectMyMessages", languageCode: "en"), "Select All My Messages")
+        XCTAssertEqual(regramLocalizedString("KeywordMonitor.Title", languageCode: "zh-Hans"), "关键词监控")
+        XCTAssertEqual(regramLocalizedString("KeywordMonitor.Title", languageCode: "zh-Hant"), "關鍵字監控")
+        XCTAssertEqual(regramLocalizedString("KeywordMonitor.Title", languageCode: "en"), "Keyword Monitor")
+        XCTAssertEqual(regramLocalizedString("multiWindow.openInNewWindow", languageCode: "zh-Hans"), "在新窗口中打开")
+        XCTAssertEqual(regramLocalizedString("multiWindow.openInNewWindow", languageCode: "zh-Hant"), "在新視窗中開啟")
+        XCTAssertEqual(regramLocalizedString("multiWindow.openInNewWindow", languageCode: "en"), "Open in New Window")
+        XCTAssertEqual(regramLocalizedString("Feedback.SuccessTitle", languageCode: "zh-Hans"), "已打开反馈页面")
+        XCTAssertEqual(regramLocalizedString("Feedback.SuccessTitle", languageCode: "zh-Hant"), "已開啟回報頁面")
+        XCTAssertEqual(regramLocalizedString("Feedback.SuccessTitle", languageCode: "en"), "Feedback Page Opened")
     }
 }

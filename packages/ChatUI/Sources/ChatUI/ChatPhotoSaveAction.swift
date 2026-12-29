@@ -33,11 +33,12 @@ enum ChatPhotoSaveAction {
         return formatter
     }()
 
-    static func fileName(timestamp: Int32, messageId: Int32) -> String {
+    static func fileName(timestamp: Int32, messageId: Int32, ext: String = "jpg") -> String {
         fileNameLock.lock()
         let date = fileNameFormatter.string(from: Date(timeIntervalSince1970: TimeInterval(timestamp)))
         fileNameLock.unlock()
-        return "photo_\(date)_\(messageId).jpg"
+        let safeExt = ext.isEmpty ? "jpg" : ext
+        return "photo_\(date)_\(messageId).\(safeExt)"
     }
 
     static func items(from messages: [Message], accountId: Int64 = 0, cachedData: CachedPeerData?) -> [Item] {
@@ -95,7 +96,9 @@ enum ChatPhotoSaveAction {
                         let cancelled = Atomic(value: false)
                         Queue.concurrentDefaultQueue().async {
                             let files = zip(items, paths).map { item, path in
-                                ChatPhotoBatchWriter.File(source: URL(fileURLWithPath: path), name: fileName(timestamp: item.message.timestamp, messageId: item.message.id.id))
+                                let resolved = MediaImageExportValidation.resolveSourcePath(path)
+                                let ext = MediaImageExportValidation.preferredImageExtension(atPath: resolved, fallback: "jpg")
+                                return ChatPhotoBatchWriter.File(source: URL(fileURLWithPath: resolved), name: fileName(timestamp: item.message.timestamp, messageId: item.message.id.id, ext: ext))
                             }
                             do {
                                 let saved = try ChatPhotoBatchWriter.copy(files, to: URL(fileURLWithPath: directory, isDirectory: true), cancelled: { cancelled.with { $0 } })

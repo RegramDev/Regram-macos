@@ -50,7 +50,7 @@ final class HiddenChatsCoordinator {
             return HiddenChatsContext.context(for: account).visibility |> map { $0.hiddenPeerIds } |> distinctUntilChanged
         }
         HiddenChatsEntry.shared.addChats = { [weak self] account in
-            guard let appContext = appDelegate?.currentApplicationContext, appContext.context.account === account else {
+            guard let appContext = appDelegate?.applicationContext(for: account.id), appContext.context.account === account else {
                 return
             }
             self?.pickChatsToHide(context: appContext.context)
@@ -97,7 +97,7 @@ final class HiddenChatsCoordinator {
     }
 
     private func enter(account: Account, slot: any HiddenChatsSpaceSlot, origin: NSView) {
-        guard let appContext = appDelegate?.currentApplicationContext, appContext.context.account === account, let window = origin.window else {
+        guard let appContext = appDelegate?.applicationContext(for: account.id), appContext.context.account === account, let window = origin.window else {
             return
         }
         let hidden = HiddenChatsContext.context(for: account)
@@ -216,7 +216,7 @@ final class HiddenChatsCoordinator {
         self.transition?.cancel()
         self.transition = nil
         var leaveTransition: HiddenSpaceRevealTransition?
-        if animated, let appContext = appDelegate?.currentApplicationContext, appContext.context.account.id == hidden.accountId {
+        if animated, let appContext = appDelegate?.applicationContext(for: hidden.accountId) {
             let context = appContext.context
             let searchView = context.bindings.mainViewController.chatList.genericView.searchView
             let origin: NSView = searchView.window === context.window ? searchView : (context.window.contentView ?? searchView)
@@ -228,7 +228,7 @@ final class HiddenChatsCoordinator {
         for peerId in hiddenPeerIds {
             appDelegate?.supportAccountContextValue?.close(peerId: peerId, accountId: hidden.accountId)
         }
-        if let appContext = appDelegate?.currentApplicationContext, appContext.context.account.id == hidden.accountId {
+        if let appContext = appDelegate?.applicationContext(for: hidden.accountId) {
             scrubHiddenChatTraces(context: appContext.context, peerIds: hiddenPeerIds)
             closeHiddenOverlays(context: appContext.context, peerIds: hiddenPeerIds)
             closeAllModals(window: appContext.context.window)
@@ -250,6 +250,12 @@ final class HiddenChatsCoordinator {
         if !HiddenChatsContext.all().contains(where: { $0.isPrivate }) {
             self.stopIdleTimer()
             self.resumeLogging()
+        }
+    }
+
+    func leaveAccount(_ accountId: AccountRecordId, animated: Bool = false) {
+        for hidden in HiddenChatsContext.all() where hidden.isPrivate && hidden.accountId == accountId {
+            self.leave(context: hidden, animated: animated)
         }
     }
 

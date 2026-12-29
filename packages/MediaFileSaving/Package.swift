@@ -30,5 +30,12 @@ let package = Package(
                 .product(name: "TelegramMediaImages", package: "TelegramMediaImages"),
             ],
             path: "Sources/MediaFileSaving"),
+        .testTarget(
+            name: "MediaFileSavingTests",
+            dependencies: [
+                "MediaFileSaving",
+                .product(name: "SharedCore", package: "SharedCore"),
+            ],
+            path: "Tests/MediaFileSavingTests"),
     ]
 )

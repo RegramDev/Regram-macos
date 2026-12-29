@@ -98,7 +98,54 @@ enum QuickSwitcherLoomLibrary {
         }
         libraries.implementAction("quickSwitcher.switchAccount") { args, _ in
             guard let raw = args.first.flatMap({ Int64($0.text) }) else { return }
-            context.sharedContext.switchToAccount(id: AccountRecordId(rawValue: raw), action: nil)
+            let accountId = AccountRecordId(rawValue: raw)
+            if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+                AppActions.perform(.quickSwitcherOpenAccountInWindow, context, accountId)
+            } else {
+                context.sharedContext.switchToAccount(id: accountId, action: nil)
+            }
+        }
+        libraries.implementAction("quickSwitcher.openAccountInWindow") { args, _ in
+            guard let raw = args.first.flatMap({ Int64($0.text) }) else { return }
+            AppActions.perform(.quickSwitcherOpenAccountInWindow, context, AccountRecordId(rawValue: raw))
+        }
+        libraries.implementAction("quickSwitcher.accountMenu") { args, call in
+            guard let raw = args.first.flatMap({ Int64($0.text) }), let view = call.origin as? LoomView else { return }
+            let accountId = AccountRecordId(rawValue: raw)
+            guard accountId != context.account.id else { return }
+            let languageCode = appCurrentLanguage.primaryLanguage.languageCode
+            func localized(_ key: String, fallback: String) -> String {
+                let value = regramLocalizedString(key, languageCode: languageCode)
+                return value == key ? fallback : value
+            }
+            let isOpenSecondary = AppActions.perform(.quickSwitcherIsAccountOpenInSecondaryWindow, context, accountId) == true
+            let isOpenMain = AppActions.perform(.quickSwitcherIsAccountOpenInMainWindow, context, accountId) == true
+            var items: [ContextMenuItem] = []
+            if isOpenSecondary {
+                items.append(ContextMenuItem(localized("multiWindow.focusWindow", fallback: "Bring Window to Front"), handler: {
+                    context.sharedContext.switchToAccount(id: accountId, action: nil)
+                    call.send("close", [])
+                }))
+                items.append(ContextMenuItem(localized("multiWindow.closeWindow", fallback: "Close Window"), handler: {
+                    AppActions.perform(.quickSwitcherCloseAccountWindow, context, accountId)
+                    call.send("close", [])
+                }))
+            } else if isOpenMain {
+                items.append(ContextMenuItem(localized("multiWindow.focusWindow", fallback: "Bring Window to Front"), handler: {
+                    context.sharedContext.switchToAccount(id: accountId, action: nil)
+                    call.send("close", [])
+                }))
+            } else {
+                items.append(ContextMenuItem(localized("multiWindow.openInNewWindow", fallback: "Open in New Window"), handler: {
+                    AppActions.perform(.quickSwitcherOpenAccountInWindow, context, accountId)
+                    call.send("close", [])
+                }))
+                items.append(ContextMenuItem(localized("multiWindow.switchAccount", fallback: "Switch to Account"), handler: {
+                    context.sharedContext.switchToAccount(id: accountId, action: nil)
+                    call.send("close", [])
+                }))
+            }
+            view.showMenu(items)
         }
         libraries.implementAction("quickSwitcher.addAccount") { _, _ in
             context.sharedContext.beginNewAuth(testingEnvironment: false)

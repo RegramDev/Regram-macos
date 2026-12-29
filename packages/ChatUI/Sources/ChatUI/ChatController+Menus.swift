@@ -63,6 +63,21 @@ extension ChatController {
             groupAdminsItem = nil
         }
 
+        let selectMyMessagesItem: ContextMenuItem?
+        if RegramMessageSelectionPolicy.canSelectMyMessagesInGroup(
+            peer: peerViewMainPeer(peerView),
+            mode: mode,
+            isLogInteraction: chatInteraction.isLogInteraction,
+            disableSelectAbility: chatInteraction.disableSelectAbility
+        ) {
+            selectMyMessagesItem = ContextMenuItem(regramLocalizedString("menu.selectMyMessages", languageCode: appCurrentLanguage.primaryLanguage.languageCode), handler: { [weak chatInteraction] in
+                guard let chatInteraction else { return }
+                regramSelectAllMessagesFromAuthor(authorId: context.peerId, interaction: chatInteraction, isSelfAction: true)
+            }, itemImage: MenuAnimation.menu_select_messages.value)
+        } else {
+            selectMyMessagesItem = nil
+        }
+
         switch self.mode {
         case .scheduled:
             items.append(ContextMenuItem(L.chat.contextClearScheduled, handler: {
@@ -116,6 +131,10 @@ extension ChatController {
 
                 if let groupAdminsItem {
                     items.append(groupAdminsItem)
+                }
+
+                if let selectMyMessagesItem {
+                    items.append(selectMyMessagesItem)
                 }
 
 
@@ -277,6 +296,9 @@ extension ChatController {
             if let groupAdminsItem {
                 items.append(groupAdminsItem)
             }
+            if let selectMyMessagesItem {
+                items.append(selectMyMessagesItem)
+            }
             let threadId = self.chatLocation.threadId
             if let threadId = threadId, let threadData = chatInteraction.presentation.threadInfo, let peer = chatInteraction.peer {
                 if threadData.isOwnedByMe || peer.isAdmin {
@@ -319,11 +341,18 @@ extension ChatController {
             items = sidebarItems + (items.isEmpty ? [] : [ContextSeparatorItem()]) + items
         }
 
+        var translationItems: [ContextMenuItem] = []
         if let translation = chatTranslationMenuItem(chatInteraction: chatInteraction) {
+            translationItems.append(translation)
+        }
+        if let outgoingTranslation = chatOutgoingTranslationMenuItem(chatInteraction: chatInteraction) {
+            translationItems.append(outgoingTranslation)
+        }
+        if !translationItems.isEmpty {
             if !items.isEmpty {
                 items.insert(ContextSeparatorItem(), at: 0)
             }
-            items.insert(translation, at: 0)
+            items.insert(contentsOf: translationItems, at: 0)
         }
 
         guard !items.isEmpty else {

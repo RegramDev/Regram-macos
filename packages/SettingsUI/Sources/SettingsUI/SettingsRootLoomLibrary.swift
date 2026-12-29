@@ -311,7 +311,7 @@ final class SettingsRootLoom<Context: AccountContextProtocol>: InteractionConten
             "g": .int(generation),
             "isPremium": .bool(source.isPremium),
             "show2Fa": .bool(source.protectsAccount),
-            "support": .bool(context.isSupport),
+            "support": .bool(false),
             "wallet": .bool(source.showsWallet),
             "decimalSeparator": .string(walletDecimalSeparator),
             "notificationsDenied": .bool(source.notificationsDenied),

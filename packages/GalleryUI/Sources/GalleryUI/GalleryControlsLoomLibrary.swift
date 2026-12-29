@@ -45,8 +45,8 @@ final class GalleryControlsLoomLibrary {
         self.snapshot = [
             "phase": .string(onScreen ? "in" : "hidden"),
             "entry": .null,
-            "entryCanShare": .bool(true),
-            "galleryCanShare": .bool(true),
+            "entryCanShare": .bool(false),
+            "galleryCanShare": .bool(false),
             "author": .null,
             "zoom": .null,
         ]
@@ -74,8 +74,8 @@ final class GalleryControlsLoomLibrary {
             interactions.openMessage()
         }
         libraries.implementAction("galleryControls.share") { [self] args, call in
-            guard let anchor = anchor(args.first?.text ?? "", call: call) else { return }
-            interactions.share(anchor)
+            let control = anchor(args.first?.text ?? "", call: call) ?? fallbackAnchor(call: call)
+            interactions.share(control)
         }
         libraries.implementAction("galleryControls.more") { [self] args, call in
             guard let anchor = anchor(args.first?.text ?? "", call: call) else { return }
@@ -111,26 +111,38 @@ final class GalleryControlsLoomLibrary {
     }
 
     func update(_ item: MGalleryItem?, cachedData: CachedPeerData? = nil) {
-        guard let item, let interfaceState = item.entry.interfaceState else { return }
+        guard let item else { return }
         self.item = item
-        set(["entry": Self.entryFacts(item.entry, accountId: context.peerId.toInt64(), cachedData: cachedData)])
-        peerDisposable.set((context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: interfaceState.0)) |> deliverOnMainQueue).start(next: { [weak self, weak item] enginePeer in
-            guard let self, let item, let enginePeer else { return }
-            let peer = enginePeer._asPeer()
-            let timestamp = interfaceState.1 == 0 ? 0 : interfaceState.1 - self.context.timeDifference
-            self.avatars.update([peer])
-            self.peerId = peer.id
-            let entryCanShare = item.entry.canShare
-            self.set([
-                "author": .record([
-                    "title": .string(peer.displayTitle),
-                    "avatar": .string(GalleryHooks.shared.peerAvatarName(peer.id)),
-                    "date": .string(timestamp == 0 ? "" : Self.dateFormatter.string(from: Date(timeIntervalSince1970: timestamp))),
-                ]),
-                "entryCanShare": .bool(entryCanShare),
-                "galleryCanShare": entryCanShare ? .bool(self.interactions.canShare()) : .null,
-            ])
-        }))
+        let accountId = context.peerId.toInt64()
+        let entryCanShare = item.entry.regramCanShare(accountId: accountId, cachedData: cachedData)
+        set([
+            "entry": Self.entryFacts(item.entry, accountId: accountId, cachedData: cachedData),
+            "entryCanShare": .bool(entryCanShare),
+            "galleryCanShare": entryCanShare ? .bool(self.interactions.canShare()) : .null,
+        ])
+        if let interfaceState = item.entry.interfaceState {
+            peerDisposable.set((context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: interfaceState.0)) |> deliverOnMainQueue).start(next: { [weak self, weak item] enginePeer in
+                guard let self, let item, let enginePeer else { return }
+                let peer = enginePeer._asPeer()
+                let timestamp = interfaceState.1 == 0 ? 0 : interfaceState.1 - self.context.timeDifference
+                self.avatars.update([peer])
+                self.peerId = peer.id
+                let currentEntryCanShare = item.entry.regramCanShare(accountId: self.context.peerId.toInt64(), cachedData: cachedData)
+                self.set([
+                    "author": .record([
+                        "title": .string(peer.displayTitle),
+                        "avatar": .string(GalleryHooks.shared.peerAvatarName(peer.id)),
+                        "date": .string(timestamp == 0 ? "" : Self.dateFormatter.string(from: Date(timeIntervalSince1970: timestamp))),
+                    ]),
+                    "entryCanShare": .bool(currentEntryCanShare),
+                    "galleryCanShare": currentEntryCanShare ? .bool(self.interactions.canShare()) : .null,
+                ])
+            }))
+        } else {
+            peerDisposable.set(nil)
+            peerId = nil
+            set(["author": .null])
+        }
         zoomDisposable.set((item.magnify.get() |> deliverOnMainQueue).start(next: { [weak self, weak item] value in
             guard let self, let item else { return }
             self.set(["zoom": .record([
@@ -208,6 +220,25 @@ final class GalleryControlsLoomLibrary {
             snapshot[key] = value
         }
         state.set(.record(snapshot))
+    }
+
+    private func fallbackAnchor(call: LoomCall) -> Control {
+        let fallbackKey = "__fallback_share__"
+        if let view = call.origin as? NSView {
+            let control: Control
+            if let current = anchors[fallbackKey], current.superview === view {
+                control = current
+            } else {
+                anchors[fallbackKey]?.removeFromSuperview()
+                control = Control(frame: .zero)
+                control.userInteractionEnabled = false
+                view.addSubview(control)
+                anchors[fallbackKey] = control
+            }
+            control.frame = NSRect(x: max(0, view.bounds.maxX - 80), y: max(0, view.bounds.midY - 16), width: 32, height: 32)
+            return control
+        }
+        return Control(frame: .zero)
     }
 
     private func anchor(_ id: String, call: LoomCall) -> Control? {

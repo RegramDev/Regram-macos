@@ -443,15 +443,14 @@ public class GalleryViewer: NSResponder {
             }))
         }
         interactions.canShare = { [weak self] in
-            guard let self else { return false }
-            let isProtected = self.pager.selectedItem.map { !$0.entry.regramCanExport(accountId: self.context.peerId.toInt64(), cachedData: self.cachedPeerData) } ?? false
-            if isProtected {
-                return false
-            } else if let chatMode = chatMode {
-                return !chatMode.isSavedMode && chatMode.customChatContents == nil
-            } else {
+            guard let self, let item = self.pager.selectedItem else { return false }
+            guard item.entry.regramCanShare(accountId: self.context.peerId.toInt64(), cachedData: self.cachedPeerData) else {
                 return false
             }
+            if let chatMode = self.chatMode {
+                return !chatMode.isSavedMode && chatMode.customChatContents == nil
+            }
+            return item.entry.message != nil
         }
         window.setGalleryKeyHandler({ [weak self] event in
             guard let `self` = self else {return .rejected}
@@ -538,11 +537,21 @@ public class GalleryViewer: NSResponder {
     
     @objc open func windowDidResignKey() {
         let window = self.window
-        if NSApp.windows.contains(where: { $0 !== window && $0.isVisible && ($0.level == .screenSaver || $0 is NSSavePanel) && $0.canBecomeKey }) {
+        if AppMenu.presenter?.activeMenu() != nil || hasModals(window) {
+            return
+        }
+        if NSApp.windows.contains(where: { other in
+            other !== window && other.isVisible && (
+                other.level == .screenSaver ||
+                other.level == .popUpMenu ||
+                other.level == .modalPanel ||
+                other is NSSavePanel ||
+                other is NSPanel
+            )
+        }) {
             return
         }
         window.makeKeyAndOrderFront(self)
-      //  window.makeFirstResponder(self)
     }
     
     public var pagerSize: NSSize {
@@ -1752,16 +1761,16 @@ public class GalleryViewer: NSResponder {
                     default:
                         if !fast, let message = item.entry.message {
                             if let video = item as? MGalleryVideoItem {
-                                MediaFileSaving.saveAs(video.media, context: exportContext, message: message)
+                                MediaFileSaving.saveAs(video.media, context: exportContext, message: message, window: self.window)
                                 return .complete()
                             } else if let gif = item as? MGalleryGIFItem {
-                                MediaFileSaving.saveAs(gif.media, context: exportContext, message: message)
+                                MediaFileSaving.saveAs(gif.media, context: exportContext, message: message, window: self.window)
                                 return .complete()
                             } else if let photo = item as? MGalleryPhotoItem {
                                 if let file = photo.entry.file {
-                                    MediaFileSaving.saveAs(file, context: exportContext, message: message)
+                                    MediaFileSaving.saveAs(file, context: exportContext, message: message, window: self.window)
                                 } else {
-                                    saveImageAs(photo.media, context: exportContext, message: message)
+                                    saveImageAs(photo.media, context: exportContext, message: message, window: self.window, preferredResource: photo.representation.resource)
                                 }
                                 return .complete()
                             }
@@ -1800,6 +1809,28 @@ public class GalleryViewer: NSResponder {
                             dateFormatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
 
 
+                            let resolvedPath = MediaImageExportValidation.resolveSourcePath(path)
+                            let detectedImageExt = MediaImageExportValidation.preferredImageExtension(atPath: resolvedPath, fallback: "jpg")
+                            let detectedImageMime: String
+                            switch detectedImageExt {
+                            case "png":
+                                detectedImageMime = "image/png"
+                            case "webp":
+                                detectedImageMime = "image/webp"
+                            case "gif":
+                                detectedImageMime = "image/gif"
+                            case "heic":
+                                detectedImageMime = "image/heic"
+                            case "avif":
+                                detectedImageMime = "image/avif"
+                            case "bmp":
+                                detectedImageMime = "image/bmp"
+                            case "tiff":
+                                detectedImageMime = "image/tiff"
+                            default:
+                                detectedImageMime = "image/jpeg"
+                            }
+
                             let file: TelegramMediaFile?
                             if let item = item as? MGalleryVideoItem {
                                 file = item.media
@@ -1808,13 +1839,11 @@ public class GalleryViewer: NSResponder {
                             } else if let photo = item as? MGalleryPhotoItem {
                                 if let entryFile = photo.entry.file {
                                     file = entryFile
-                                } else if let resource = largestImageRepresentation(photo.media.representations)?.resource {
-                                    file = TelegramMediaFile(fileId: MediaId(namespace: 0, id: arc4random64()), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "image/jpeg", size: nil, attributes: [.FileName(fileName: "photo_\(dateFormatter.string(from: Date())).jpeg")], alternativeRepresentations: [])
                                 } else {
-                                    file = nil
+                                    file = TelegramMediaFile(fileId: MediaId(namespace: 0, id: arc4random64()), partialReference: nil, resource: photo.representation.resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: detectedImageMime, size: nil, attributes: [.FileName(fileName: "photo_\(dateFormatter.string(from: Date())).\(detectedImageExt)")], alternativeRepresentations: [])
                                 }
-                            } else if let photo = item as? MGalleryPeerPhotoItem, let resource = largestImageRepresentation(photo.media.representations)?.resource {
-                                file = TelegramMediaFile(fileId: MediaId(namespace: 0, id: arc4random64()), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "image/jpeg", size: nil, attributes: [.FileName(fileName: "photo_\(dateFormatter.string(from: Date())).jpeg")], alternativeRepresentations: [])
+                            } else if let photo = item as? MGalleryPeerPhotoItem, let resource = MediaImageExportValidation.preferredImageRepresentation(for: photo.media)?.resource {
+                                file = TelegramMediaFile(fileId: MediaId(namespace: 0, id: arc4random64()), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: detectedImageMime, size: nil, attributes: [.FileName(fileName: "photo_\(dateFormatter.string(from: Date())).\(detectedImageExt)")], alternativeRepresentations: [])
                             } else {
                                 file = nil
                             }
@@ -1841,10 +1870,10 @@ public class GalleryViewer: NSResponder {
                                     }
                                 })
                             } else {
-                                regramSaveGalleryFile(path: path, defaultName: defaultFileName, window: strongSelf.window, isCurrent: exportIsCurrent, validate: { regramValidateGalleryExport(context: exportContext, entry: item.entry) })
+                                regramSaveGalleryFile(path: path, defaultName: defaultFileName, requireImageHeader: isPhoto, window: strongSelf.window, isCurrent: exportIsCurrent, validate: { regramValidateGalleryExport(context: exportContext, entry: item.entry) })
                             }
                         } else {
-                            regramSaveGalleryFile(path: path, defaultName: defaultFileName, window: strongSelf.window, isCurrent: exportIsCurrent, validate: { regramValidateGalleryExport(context: exportContext, entry: item.entry) })
+                            regramSaveGalleryFile(path: path, defaultName: defaultFileName, requireImageHeader: isPhoto, window: strongSelf.window, isCurrent: exportIsCurrent, validate: { regramValidateGalleryExport(context: exportContext, entry: item.entry) })
                         }
                     }
                 }))
@@ -1876,59 +1905,93 @@ public class GalleryViewer: NSResponder {
     }
     
     public func share(_ control: Control) -> Void {
-        guard viewer === self else { return }
+        guard viewer === self, let selectedItem = self.pager.selectedItem, let message = selectedItem.entry.message else { return }
+        guard selectedItem.entry.regramCanShare(accountId: context.peerId.toInt64(), cachedData: cachedPeerData) else { return }
         let generation = presentationGeneration
         let messages = pager.thumbsControl.items.compactMap { $0.entry.message }
-        if let message = self.pager.selectedItem?.entry.message {
-            analyticsOrigin.restrict(messages: [message])
-            let origin = analyticsOrigin.context
-            if message.groupInfo != nil, !messages.isEmpty {
-                var items:[ContextMenuItem] = []
-                
-                let thisTitle: String
-                let thisMedia = message.anyMedia ?? message.effectiveMedia.first
-                if thisMedia is TelegramMediaImage {
-                    thisTitle = L.gallery.contextShareThisPhoto
-                } else if thisMedia?.isVideoFile == true {
-                    thisTitle = L.gallery.contextShareThisVideo
-                } else if thisMedia?.isGraphicFile == true {
-                    thisTitle = L.gallery.contextShareThisPhoto
-                } else {
-                    thisTitle = L.gallery.contextShareThisFile
-                }
-                
-                items.append(ContextMenuItem(thisTitle, handler: { [weak self] in
-                    guard let self, viewer === self, self.presentationGeneration == generation else { return }
-                    GalleryAppActions.showShareObserved(self.context, message, nil, self.window, analyticsContext: origin)
-                }, itemImage: MenuAnimation.menu_share.value))
-                
-                let allTitle: String
-                if messages.filter({ ($0.anyMedia ?? $0.effectiveMedia.first) is TelegramMediaImage }).count == messages.count {
-                    allTitle = L.gallery.contextShareAllPhotos(messages.count)
-                } else if messages.filter({ ($0.anyMedia ?? $0.effectiveMedia.first)?.isVideoFile == true }).count == messages.count {
-                    allTitle = L.gallery.contextShareAllVideos(messages.count)
-                } else if messages.filter({ ($0.anyMedia ?? $0.effectiveMedia.first)?.isGraphicFile == true }).count == messages.count {
-                    allTitle = L.gallery.contextShareAllPhotos(messages.count)
-                } else {
-                    allTitle = L.gallery.contextShareAllItems(messages.count)
-                }
-                
-                items.append(ContextMenuItem(allTitle, handler: { [weak self] in
-                    guard let self, viewer === self, self.presentationGeneration == generation else { return }
-                    self.analyticsOrigin.restrict(messages: messages)
-                    GalleryAppActions.showShareObserved(self.context, message, messages, self.window, analyticsContext: origin)
-                }, itemImage: MenuAnimation.menu_share.value))
-                
-                let menu = ContextMenu(presentation: .current(darkPalette), betterInside: true)
-                for item in items {
-                    menu.addItem(item)
-                }
-                if let event = Control.currentInteractionEvent {
-                    AppMenu.show(menu: menu, event: event, for: control)
-                }
+        analyticsOrigin.restrict(messages: [message])
+        let origin = analyticsOrigin.context
+
+        let presentShare: (Message, [Message]?) -> Void = { [weak self] primary, groupMessages in
+            guard let self, viewer === self, self.presentationGeneration == generation else { return }
+            let targets = groupMessages ?? [primary]
+            if targets.contains(where: { $0.isCopyProtected(cachedData: self.cachedPeerData) }) {
+                GalleryHooks.shared.forceForwardMessages(self.context, targets, self.window)
             } else {
-                GalleryAppActions.showShareObserved(self.context, message, nil, self.window, analyticsContext: origin)
+                if let groupMessages {
+                    self.analyticsOrigin.restrict(messages: groupMessages)
+                }
+                GalleryAppActions.showShareObserved(self.context, primary, groupMessages, self.window, analyticsContext: origin)
             }
+        }
+
+        if message.groupInfo != nil, messages.count > 1 {
+            var items:[ContextMenuItem] = []
+            
+            let thisTitle: String
+            let thisMedia = message.anyMedia ?? message.effectiveMedia.first
+            if thisMedia is TelegramMediaImage {
+                thisTitle = L.gallery.contextShareThisPhoto
+            } else if thisMedia?.isVideoFile == true {
+                thisTitle = L.gallery.contextShareThisVideo
+            } else if thisMedia?.isGraphicFile == true {
+                thisTitle = L.gallery.contextShareThisPhoto
+            } else {
+                thisTitle = L.gallery.contextShareThisFile
+            }
+            
+            items.append(ContextMenuItem(thisTitle, handler: {
+                presentShare(message, nil)
+            }, itemImage: MenuAnimation.menu_share.value))
+            
+            let allTitle: String
+            if messages.filter({ ($0.anyMedia ?? $0.effectiveMedia.first) is TelegramMediaImage }).count == messages.count {
+                allTitle = L.gallery.contextShareAllPhotos(messages.count)
+            } else if messages.filter({ ($0.anyMedia ?? $0.effectiveMedia.first)?.isVideoFile == true }).count == messages.count {
+                allTitle = L.gallery.contextShareAllVideos(messages.count)
+            } else if messages.filter({ ($0.anyMedia ?? $0.effectiveMedia.first)?.isGraphicFile == true }).count == messages.count {
+                allTitle = L.gallery.contextShareAllPhotos(messages.count)
+            } else {
+                allTitle = L.gallery.contextShareAllItems(messages.count)
+            }
+            
+            items.append(ContextMenuItem(allTitle, handler: {
+                presentShare(message, messages)
+            }, itemImage: MenuAnimation.menu_share.value))
+            
+            let menu = ContextMenu(presentation: .current(darkPalette), betterInside: true)
+            for item in items {
+                menu.addItem(item)
+            }
+            let event: NSEvent?
+            if let current = Control.currentInteractionEvent, current.window === self.window {
+                event = current
+            } else if let current = NSApp.currentEvent, current.window === self.window,
+                      current.type == .leftMouseDown || current.type == .leftMouseUp || current.type == .rightMouseDown || current.type == .rightMouseUp {
+                event = current
+            } else {
+                let pointInWindow = control.window === self.window
+                    ? control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: nil)
+                    : NSPoint(x: self.window.frame.width / 2, y: GalleryControlsLoomLibrary.height / 2)
+                event = NSEvent.mouseEvent(
+                    with: .leftMouseDown,
+                    location: pointInWindow,
+                    modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: self.window.windowNumber,
+                    context: nil,
+                    eventNumber: 0,
+                    clickCount: 1,
+                    pressure: 1.0
+                )
+            }
+            if let event {
+                AppMenu.show(menu: menu, event: event, for: control)
+            } else {
+                presentShare(message, nil)
+            }
+        } else {
+            presentShare(message, nil)
         }
     }
     
@@ -1962,24 +2025,25 @@ public class GalleryViewer: NSResponder {
                     regramValidateGalleryExport(context: exportContext, entry: item.entry) |> filter { $0 } |> map { _ in path }
                 }
                 let prepared = validated |> deliverOn(Queue(queue: ImageDecodeClient.synchronousQueue)) |> map { path -> ((URL, Data, String)?, NSURL?, NSImage?) in
+                    let resolvedPath = MediaImageExportValidation.resolveSourcePath(path)
                     if originalImages {
-                        guard let data = MediaBoxContent.read(path: path),
+                        guard let data = MediaBoxContent.read(path: resolvedPath),
                               let bytes = RegramClipboardImages.imageBytes(data),
                               let url = try? RegramClipboardImages.temporaryFile(bytes) else {
                             return (nil, nil, nil)
                         }
                         return ((url, bytes.data, bytes.type), nil, nil)
                     }
-                    let source = (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) ?? path
+                    let source = (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) ?? resolvedPath
                     var name = source.nsstring.lastPathComponent
                     if name.nsstring.pathExtension.isEmpty, !path.nsstring.pathExtension.isEmpty {
                         name += "." + path.nsstring.pathExtension
                     }
                     let copy: String?
                     if let file = item.entry.file {
-                        copy = lockdownFileTemporaryCopy(file, path: path, fileName: name)
+                        copy = lockdownFileTemporaryCopy(file, path: resolvedPath, fileName: name)
                     } else {
-                        copy = MediaBoxContent.temporaryCopy(path: path, fileName: name)
+                        copy = MediaBoxContent.temporaryCopy(path: resolvedPath, fileName: name)
                     }
                     let image = isPhoto ? copy.flatMap { NSImage(isolatedContentsOfFile: $0) } : nil
                     return (nil, copy.map { NSURL(fileURLWithPath: $0) }, image)
@@ -2184,6 +2248,12 @@ public class GalleryViewer: NSResponder {
 
 public func closeGalleryViewer(_ animated: Bool) {
     viewer?.close(animated)
+}
+
+public func closeGalleryViewer(accountId: AccountRecordId, animated: Bool) {
+    if let viewer, viewer.accountId == accountId {
+        viewer.close(animated)
+    }
 }
 
 public func showChatGallery(context: any AccountContextProtocol, message:Message, _ delegate:InteractionContentViewProtocol? = nil, _ contentInteractions:(any GalleryContentInteractions)? = nil, type: GalleryAppearType = .history, reversed: Bool = false, chatMode: ChatMode?, chatLocation: ChatLocation?, contextHolder: Atomic<ChatLocationContextHolder?> = Atomic(value: nil), cachedPeerData: CachedPeerData? = nil) {

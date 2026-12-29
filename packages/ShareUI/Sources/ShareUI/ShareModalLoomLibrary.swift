@@ -175,6 +175,8 @@ private final class ShareSearchControl: LoomNativeTextInput {
     private let placeholderKey: String
     private let presentation: TelegramPresentationTheme?
     private var lastClearTick: Int = 0
+    private var hadMarkedText = false
+    private var selectionObserver: NSObjectProtocol?
     var view: NSView { search }
     var changed: ((Value) -> Void)?
     var onSubmit: ((String) -> Void)?
@@ -188,7 +190,20 @@ private final class ShareSearchControl: LoomNativeTextInput {
         self.search = LoomSearchView(frame: .zero, style: Self.makeStyle(placeholderKey: placeholderKey, presentation: presentation))
         search.onText = { [weak self] text in
             guard let self else { return }
+            if self.search.textInput.hasMarkedText() {
+                self.hadMarkedText = true
+                return
+            }
+            self.hadMarkedText = false
             self.changed?(.record(["query": .string(text), "focused": .bool(self.search.state == .focus)]))
+        }
+        search.onResponder = { [weak self] isResponder in
+            guard let self else { return }
+            if isResponder {
+                self.installSelectionObserver()
+            } else {
+                self.removeSelectionObserver()
+            }
         }
         search.onState = { [weak self] state, text, _ in
             guard let self else { return }
@@ -205,10 +220,49 @@ private final class ShareSearchControl: LoomNativeTextInput {
             self.changed?(.record(["query": .string(query), "focused": .bool(state == .focus)]))
         }
         search.onCommand = { [weak self] selector in
-            guard let self, selector == #selector(NSResponder.insertNewline(_:)), let onSubmit = self.onSubmit else { return false }
-            onSubmit(self.search.query)
-            return true
+            guard let self else { return false }
+            if selector == #selector(NSResponder.insertNewline(_:)) || selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
+                if self.search.textInput.hasMarkedText() {
+                    return true
+                }
+                if self.hadMarkedText {
+                    self.flushCommittedComposition()
+                    return true
+                }
+                guard let onSubmit = self.onSubmit else { return false }
+                onSubmit(self.search.query)
+                return true
+            }
+            if selector == #selector(NSResponder.cancelOperation(_:)), self.search.textInput.hasMarkedText() {
+                return true
+            }
+            return false
         }
+    }
+
+    deinit {
+        removeSelectionObserver()
+    }
+
+    private func installSelectionObserver() {
+        removeSelectionObserver()
+        selectionObserver = NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification, object: search.textInput, queue: .main) { [weak self] _ in
+            guard let self, self.hadMarkedText, !self.search.textInput.hasMarkedText() else { return }
+            self.flushCommittedComposition()
+        }
+    }
+
+    private func removeSelectionObserver() {
+        if let observer = selectionObserver {
+            NotificationCenter.default.removeObserver(observer)
+            selectionObserver = nil
+        }
+    }
+
+    private func flushCommittedComposition() {
+        hadMarkedText = false
+        let trimmed = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        changed?(.record(["query": .string(trimmed), "focused": .bool(search.state == .focus)]))
     }
 
     private var blurGeneration = 0
@@ -217,6 +271,10 @@ private final class ShareSearchControl: LoomNativeTextInput {
         let clearTick = Int(element.style.value)
         if clearTick != lastClearTick {
             lastClearTick = clearTick
+            if search.textInput.hasMarkedText() {
+                search.textInput.unmarkText()
+            }
+            hadMarkedText = false
             if !search.query.isEmpty {
                 search.setString("")
             }
@@ -289,6 +347,13 @@ private final class ShareModalSession {
     private weak var lastLoomView: LoomView?
     private var emojiCallback: ((String, String?) -> Void)?
     private var mentionCallback: ((String, Value) -> Void)?
+
+    private var presentationWindow: Window {
+        if let window = lastLoomView?.window as? Window {
+            return window
+        }
+        return context.window
+    }
 
     init(
         share: ShareObject,
@@ -446,6 +511,7 @@ private final class ShareModalSession {
                 call.send(event, [.string("failed")])
                 return
             }
+            if let view = call.origin as? LoomView { self.lastLoomView = view }
             let peerId = PeerId(raw)
             let threadId = args[2].text.isEmpty ? nil : Int64(args[2].text)
             let comment = LoomInputRichText.state(args[3].text, args[4])
@@ -460,6 +526,7 @@ private final class ShareModalSession {
                 call.send(event, [.record(["status": .string("failed")])])
                 return
             }
+            if let view = call.origin as? LoomView { self.lastLoomView = view }
             let peerIds = (args[1].asList ?? []).compactMap { Int64($0.text).map(PeerId.init) }
             var threadMap: [PeerId: Int64] = [:]
             if case let .record(fields) = args[2] {
@@ -479,8 +546,9 @@ private final class ShareModalSession {
         }
         libraries.implementAction("share.pickScheduleDate") { [weak self] args, call in
             guard let self else { return }
+            if let view = call.origin as? LoomView { self.lastLoomView = view }
             let event = args[0].text
-            AppActions.perform(.featureSelectDate, self.context, (self.context.window, nil, nil, .schedule(self.context.peerId), nil, { date, _ in
+            AppActions.perform(.featureSelectDate, self.context, (self.presentationWindow, nil, nil, .schedule(self.context.peerId), nil, { date, _ in
                 call.send(event, [.int(Int(date.timeIntervalSince1970))])
             }, nil, nil))
         }
@@ -670,7 +738,7 @@ private final class ShareModalSession {
         var filter = chatListViewForLocation(chatListLocation: isMonoforum ? .savedMessagesChats(peerId: peerId) : .forum(peerId: peerId), location: .Initial(100, nil), filter: nil, account: context.account)
         |> filter { !$0.list.isLoading }
         |> take(1)
-        filter = showModalProgress(signal: filter, for: context.window)
+        filter = showModalProgress(signal: filter, for: presentationWindow)
         let signal = filter |> map { updateView -> [EngineChatList.Item] in
             let items = updateView.list.items.reversed().filter {
                 $0.renderedPeer.peer?._asPeer().canSendMessage(true, threadData: $0.threadData) ?? true
@@ -735,7 +803,7 @@ private final class ShareModalSession {
         }
         |> take(1)
 
-        let loaded = showModalProgress(signal: childPeers, for: context.window) |> deliverOnMainQueue
+        let loaded = showModalProgress(signal: childPeers, for: presentationWindow) |> deliverOnMainQueue
         let disposable = origin.preservingPresentation(loaded).start(next: { [weak self] peers in
             guard let self else { return }
             let allowed = peers.filter { !$0.isCommunity && self.share.possibilityPerformTo($0) }
@@ -1232,10 +1300,10 @@ private final class ShareModalSession {
             let peerOrigin = actionOrigin.restricting(peerId: peer.id)
             let lifetime = peerOrigin.beginPresentation()
             let consumed = Atomic(value: false)
-            showModalText(for: context.window, text: L.peer.forwardPremiumRequired(peer.compactDisplayTitle), button: L.alert.learnMore, callback: { [weak self] _ in
+            showModalText(for: self.presentationWindow, text: L.peer.forwardPremiumRequired(peer.compactDisplayTitle), button: L.alert.learnMore, callback: { [weak self] _ in
                 withExtendedLifetime(lifetime) {
                     guard let self, !self.pickerClosed, !consumed.swap(true) else { return }
-                    FeatureNavigationAppActions.showPremiumBoardingObserved(context, context.window, nil, false, nil, analyticsContext: peerOrigin)
+                    FeatureNavigationAppActions.showPremiumBoardingObserved(context, self.presentationWindow, nil, false, nil, analyticsContext: peerOrigin)
                 }
             })
         }, error: { _ in }, completed: {})
@@ -1286,7 +1354,7 @@ private final class ShareModalSession {
         }, error: { [weak self] error in
             guard let self, !self.pickerClosed else { return }
             let lifetime = actionOrigin.beginPresentation()
-            alert(for: context.window, info: error, onDeinit: {
+            alert(for: self.presentationWindow, info: error, onDeinit: {
                 withExtendedLifetime(lifetime) {}
             })
             reply("error")
@@ -1426,8 +1494,8 @@ private final class ShareModalSession {
             case .done:
                 self.commentAssistant?.emojiController?.popover?.hide()
                 self.success = true
-                if !peerIds.isEmpty {
-                    showModalText(for: context.window, text: self.share.successText)
+                if !peerIds.isEmpty, !self.share.successText.isEmpty {
+                    showModalText(for: self.presentationWindow, text: self.share.successText)
                 }
                 reply(.record(["status": .string("done")]))
             case .incomplete:
@@ -1447,7 +1515,7 @@ private final class ShareModalSession {
         }, error: { [weak self] error in
             guard let self, !self.pickerClosed else { return }
             let lifetime = actionOrigin.beginPresentation()
-            alert(for: context.window, info: error, onDeinit: {
+            alert(for: self.presentationWindow, info: error, onDeinit: {
                 withExtendedLifetime(lifetime) {}
             })
             reply(.record(["status": .string("error")]))
@@ -1524,8 +1592,9 @@ private final class ShareModalSession {
         let messages = L.chat.payStarsConfirmMessages(messagesCount)
         let info = L.share.payConfirmText(L.share.payConfirmUserCount(prices.count), amount, messages)
         let context = self.context
+        let targetWindow = self.presentationWindow
         analyticsShareJourney?.paymentConfirmationOpened()
-        return origin.preservingPresentation(sharePickerConfirmation(context: origin, window: context.window, header: L.chat.payStarsConfirmTitle, information: info, ok: L.chat.payStarsConfirmPay(messagesCount)))
+        return origin.preservingPresentation(sharePickerConfirmation(context: origin, window: targetWindow, header: L.chat.payStarsConfirmTitle, information: info, ok: L.chat.payStarsConfirmPay(messagesCount)))
         |> afterDisposed { [journey = analyticsShareJourney] in journey?.paymentConfirmationEnded() }
         |> castError(String.self)
         |> mapToSignal { [weak self] confirmed -> Signal<Outcome, String> in
@@ -1537,7 +1606,7 @@ private final class ShareModalSession {
             if let balance = context.starsContext.currentState ?? starsState, balance.balance.value < total {
                 self.analyticsShareJourney?.blocked(.insufficientBalance)
                 self.analyticsShareJourney?.topUpOpened()
-                AppActions.perform(.featureShowStarsPurchase, context, (context.window, .stars, nil, total, origin))
+                AppActions.perform(.featureShowStarsPurchase, context, (self.presentationWindow, .stars, nil, total, origin))
                 return .single(cancelled)
             }
             return perform(prices)
@@ -1572,7 +1641,7 @@ private final class ShareModalSession {
                 if successful { return .single(.done) }
                 let alertLifetime = restricted.beginPresentation()
                 self.success = false
-                alert(for: share.context.window, info: L.share.incompleteDelivery, onDeinit: {
+                alert(for: self.presentationWindow, info: L.share.incompleteDelivery, onDeinit: {
                     withExtendedLifetime(alertLifetime) {}
                 })
                 return .single(.incomplete)
@@ -1603,7 +1672,7 @@ private final class ShareModalSession {
                 if result == .accepted { return .done }
                 let lifetime = restricted.beginPresentation()
                 self.success = false
-                alert(for: share.context.window, info: L.share.incompleteDelivery, onDeinit: {
+                alert(for: self.presentationWindow, info: L.share.incompleteDelivery, onDeinit: {
                     withExtendedLifetime(lifetime) {}
                 })
                 return .incomplete

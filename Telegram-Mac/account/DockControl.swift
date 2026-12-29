@@ -49,11 +49,13 @@ final class DockControl {
     private let update = MetaDisposable()
     private let applyResource = MetaDisposable()
 
-    init(_ engine: TelegramEngine, accountManager: AccountManager<TelegramAccountManagerTypes>) {
+    init(_ engine: TelegramEngine, accountManager: AccountManager<TelegramAccountManagerTypes>, isPrimary: Bool = true) {
         self.engine = engine
         self.accountManager = accountManager
         loadResources()
-        observeSelection()
+        if isPrimary {
+            observeSelection()
+        }
     }
 
     private func loadResources() {

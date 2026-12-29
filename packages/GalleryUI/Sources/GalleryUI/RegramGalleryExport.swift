@@ -7,6 +7,8 @@ import Cocoa
 import TGUIKit
 import MessageUtils
 import FilePanels
+import MediaFileSaving
+import BasicAlerts
 
 extension GalleryEntry {
     func regramCanExport(accountId: Int64, cachedData: CachedPeerData? = nil) -> Bool {
@@ -26,11 +28,19 @@ func regramValidateGalleryExport(context: any AccountContextProtocol, entry: Gal
     }
 }
 
-func regramSaveGalleryFile(path: String, defaultName: String? = nil, window: Window, isCurrent: @escaping () -> Bool, validate: @escaping () -> Signal<Bool, NoError>) {
+func regramSaveGalleryFile(path: String, defaultName: String? = nil, requireImageHeader: Bool = false, window: Window, isCurrent: @escaping () -> Bool, validate: @escaping () -> Signal<Bool, NoError>) {
     let panel = NSSavePanel()
+    panel.allowsOtherFileTypes = true
+    panel.isExtensionHidden = false
     let linkURL = URL(fileURLWithPath: path)
-    let source = linkURL.resolvingSymlinksInPath()
-    let ext = linkURL.pathExtension
+    let source = URL(fileURLWithPath: MediaImageExportValidation.resolveSourcePath(path))
+    let fallbackExt = linkURL.pathExtension
+    let ext: String
+    if requireImageHeader || MediaImageFormat.allKnownImageExtensions.contains(fallbackExt.lowercased()) {
+        ext = MediaImageExportValidation.preferredImageExtension(atPath: source.path, fallback: fallbackExt.isEmpty ? "jpg" : fallbackExt)
+    } else {
+        ext = fallbackExt
+    }
     let sanitizedDefault = defaultName?.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
     if let name = sanitizedDefault, !name.isEmpty {
         if name.nsstring.pathExtension.isEmpty && !ext.isEmpty {
@@ -52,25 +62,21 @@ func regramSaveGalleryFile(path: String, defaultName: String? = nil, window: Win
         _ = (validate() |> deliverOnMainQueue).startStandalone(next: { allowed in
             guard allowed else { return }
             DispatchQueue.global(qos: .userInitiated).async {
-                let manager = FileManager.default
                 do {
-                    let replacementDir = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
-                    defer { try? manager.removeItem(at: replacementDir) }
-                    let temporary = replacementDir.appendingPathComponent(destination.lastPathComponent)
-                    try MediaBoxContent.copyItem(atPath: source.path, toPath: temporary.path)
-                    if (try? manager.attributesOfItem(atPath: destination.path)) != nil {
-                        _ = try manager.replaceItemAt(destination, withItemAt: temporary)
-                    } else {
-                        try manager.moveItem(at: temporary, to: destination)
-                    }
+                    let savedURL = try MediaImageExportValidation.atomicCopyResolvedItem(
+                        from: source.path,
+                        to: destination,
+                        requireImageHeader: requireImageHeader,
+                        normalizeImageExtension: requireImageHeader
+                    )
                     DispatchQueue.main.async {
                         delay(0.2, closure: {
-                            FilePanelsHooks.shared?.showSavedPathSuccess(destination.path)
+                            FilePanelsHooks.shared?.showSavedPathSuccess(savedURL.path)
                         })
                     }
                 } catch {
                     DispatchQueue.main.async {
-                        NSAlert(error: error).beginSheetModal(for: window)
+                        alert(for: window, info: error.localizedDescription)
                     }
                 }
             }

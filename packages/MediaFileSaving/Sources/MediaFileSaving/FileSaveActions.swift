@@ -51,7 +51,8 @@ public func saveAs(_ file: TelegramMediaFile, account: Account) {
     }
 }
 
-public func saveAs(_ file: TelegramMediaFile, context: any AccountContextProtocol, message: Message) {
+public func saveAs(_ file: TelegramMediaFile, context: any AccountContextProtocol, message: Message, window: Window? = nil) {
+    let targetWindow = window ?? context.window
     let extSignal: Signal<String, NoError>
     if let ext = file.fileName?.nsstring.pathExtension, !ext.isEmpty {
         extSignal = .single(ext)
@@ -63,19 +64,19 @@ public func saveAs(_ file: TelegramMediaFile, context: any AccountContextProtoco
     _ = (extSignal |> take(1) |> deliverOnMainQueue).start(next: { ext in
         let save = {
             guard lockdownFileRule(file, scope: .extended) != .never else {
-                explainLockdownFileBlock(for: context.window)
+                explainLockdownFileBlock(for: targetWindow)
                 return
             }
-            saveMediaAs(resource: file.resource, reference: .message(message: MessageReference(message), media: file), context: context, message: message, ext: ext, defaultName: file.fileName, contentType: .init(file: file), statsCategory: statsCategoryForFileWithAttributes(file.attributes))
+            saveMediaAs(resource: file.resource, reference: .message(message: MessageReference(message), media: file), context: context, message: message, window: targetWindow, ext: ext, defaultName: file.fileName, contentType: .init(file: file), statsCategory: statsCategoryForFileWithAttributes(file.attributes), requireImageHeader: false, normalizeImageExtension: false)
         }
         let confirmation = context.account.postbox.mediaBox.resourceData(file.resource) |> take(1) |> mapToSignal { data -> Signal<Bool, NoError> in
             if lockdownFileRule(file, scope: .extended) == .never {
                 return .single(false)
             }
-            return data.complete ? .single(true) : confirmLockdownFileDownload(file, for: context.window)
+            return data.complete ? .single(true) : confirmLockdownFileDownload(file, for: targetWindow)
         }
         if lockdownFileRule(file, scope: .extended) == .never {
-            explainLockdownFileBlock(for: context.window)
+            explainLockdownFileBlock(for: targetWindow)
         } else if lockdownFileRule(file) != .allow {
             _ = (confirmation |> deliverOnMainQueue).startStandalone(next: { confirmed in
                 if confirmed { save() }
@@ -86,21 +87,26 @@ public func saveAs(_ file: TelegramMediaFile, context: any AccountContextProtoco
     })
 }
 
-public func saveImageAs(_ image: TelegramMediaImage, context: any AccountContextProtocol, message: Message) {
-    guard let resource = largestImageRepresentation(image.representations)?.resource else {
+public func saveImageAs(_ image: TelegramMediaImage, context: any AccountContextProtocol, message: Message, window: Window? = nil, preferredResource: MediaResource? = nil) {
+    guard let resource = preferredResource ?? MediaImageExportValidation.preferredImageRepresentation(for: image)?.resource else {
         return
     }
-    saveMediaAs(resource: resource, reference: .message(message: MessageReference(message), media: image), context: context, message: message, ext: "jpg", contentType: .image, statsCategory: .image)
+    let targetWindow = window ?? context.window
+    let mediaBox = context.account.postbox.mediaBox
+    _ = (mediaBox.resourceData(resource) |> take(1) |> deliverOnMainQueue).startStandalone(next: { data in
+        let ext: String
+        if data.complete {
+            ext = MediaImageExportValidation.preferredImageExtension(atPath: data.storagePath, fallback: "jpg")
+        } else {
+            ext = "jpg"
+        }
+        saveMediaAs(resource: resource, reference: .message(message: MessageReference(message), media: image), context: context, message: message, window: targetWindow, ext: ext, contentType: .image, statsCategory: .image, requireImageHeader: true, normalizeImageExtension: true)
+    })
 }
 
 private func fetchedSaveMediaData(data: Signal<MediaResourceData, NoError>, status: Signal<MediaResourceStatus, NoError>, fetch: Signal<FetchResourceSourceType, FetchResourceError>) -> Signal<MediaResourceData, FetchResourceError> {
     return Signal { subscriber in
         let disposables = DisposableSet()
-        let statusDisposable = MetaDisposable()
-        disposables.add(statusDisposable)
-        var started = false
-        var fetching = false
-        var fetchCompleted = false
         var finished = false
 
         func finish(_ value: MediaResourceData? = nil, error: FetchResourceError? = nil) {
@@ -119,55 +125,31 @@ private func fetchedSaveMediaData(data: Signal<MediaResourceData, NoError>, stat
             }
         }
 
-        statusDisposable.set((status |> deliverOnMainQueue).start(next: { value in
+        disposables.add((data |> filter { $0.complete } |> take(1) |> deliverOnMainQueue).start(next: { value in
+            finish(value)
+        }))
+
+        disposables.add((fetch |> deliverOnMainQueue).start(error: { error in
+            finish(error: error)
+        }, completed: {
             guard !finished else {
                 return
             }
-            switch value {
-            case .Fetching:
-                fetching = true
-            case .Remote, .Paused:
-                if fetching {
-                    finish()
-                    return
+            let timeoutDisposable = MetaDisposable()
+            disposables.add(timeoutDisposable)
+            let timer = SwiftSignalKit.Timer(timeout: 5.0, repeat: false, completion: {
+                if !finished {
+                    finish(error: .generic)
                 }
-            case .Local:
-                if started {
-                    Queue.mainQueue().justDispatch {
-                        if !fetchCompleted && !finished {
-                            disposables.add((data |> take(1) |> deliverOnMainQueue).start(next: { value in
-                                if value.complete {
-                                    finish(value)
-                                }
-                            }))
-                        }
-                    }
-                }
-            }
-            if !started {
-                started = true
-                disposables.add((fetch |> deliverOnMainQueue).start(error: { error in
-                    finish(error: error)
-                }, completed: {
-                    guard !finished else {
-                        return
-                    }
-                    fetchCompleted = true
-                    statusDisposable.dispose()
-                    disposables.add((data |> take(1) |> deliverOnMainQueue).start(next: { data in
-                        if data.complete {
-                            finish(data)
-                        } else {
-                            finish(error: .generic)
-                        }
-                    }, completed: {
-                        if !finished {
-                            finish(error: .generic)
-                        }
-                    }))
-                }))
-            }
+            }, queue: .mainQueue())
+            timer.start()
+            timeoutDisposable.set(ActionDisposable {
+                timer.invalidate()
+            })
         }))
+
+        disposables.add((status |> deliverOnMainQueue).start(next: { _ in }))
+
         return ActionDisposable {
             finished = true
             disposables.dispose()
@@ -176,48 +158,59 @@ private func fetchedSaveMediaData(data: Signal<MediaResourceData, NoError>, stat
 }
 
 public struct SaveMediaDestination {
+    private struct FileIdentity: Equatable {
+        let systemFileNumber: UInt64?
+        let size: UInt64?
+        let modificationDate: Date?
+    }
+
     private let url: URL
-    private let attributes: NSDictionary?
+    private let identity: FileIdentity?
 
     public init(url: URL) throws {
         self.url = url
-        self.attributes = try SaveMediaDestination.attributes(at: url)
+        self.identity = try SaveMediaDestination.identity(at: url)
     }
 
-    private static func attributes(at url: URL) throws -> NSDictionary? {
+    private static func identity(at url: URL) throws -> FileIdentity? {
         do {
-            return try FileManager.default.attributesOfItem(atPath: url.path) as NSDictionary
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            return FileIdentity(
+                systemFileNumber: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value,
+                size: (attributes[.size] as? NSNumber)?.uint64Value,
+                modificationDate: attributes[.modificationDate] as? Date
+            )
         } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
             return nil
         }
     }
 
     public func copy(from path: String) throws {
-        let resolvedSource = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-        if resolvedSource.standardizedFileURL == self.url.standardizedFileURL {
-            return
-        }
-        let manager = FileManager.default
-        let directory = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: self.url, create: true)
-        defer {
-            try? manager.removeItem(at: directory)
-        }
-        let temporary = directory.appendingPathComponent(self.url.lastPathComponent)
-        try MediaBoxContent.copyItem(atPath: path, toPath: temporary.path)
-        guard self.attributes == (try SaveMediaDestination.attributes(at: self.url)) else {
-            throw CocoaError(.fileWriteFileExists)
-        }
-        if self.attributes != nil {
-            _ = try manager.replaceItemAt(self.url, withItemAt: temporary)
-        } else {
-            try manager.moveItem(at: temporary, to: self.url)
-        }
-        FileQuarantine.mark(self.url.path)
+        _ = try self.copy(from: path, requireImageHeader: false, normalizeImageExtension: false)
+    }
+
+    @discardableResult
+    public func copy(from path: String, requireImageHeader: Bool, normalizeImageExtension: Bool) throws -> URL {
+        return try MediaImageExportValidation.atomicCopyResolvedItem(
+            from: path,
+            to: self.url,
+            requireImageHeader: requireImageHeader,
+            normalizeImageExtension: normalizeImageExtension,
+            verifyDestinationUnchanged: {
+                let current = try SaveMediaDestination.identity(at: self.url)
+                guard self.identity == current else {
+                    throw CocoaError(.fileWriteFileExists)
+                }
+            },
+            destinationExisted: self.identity != nil
+        )
     }
 }
 
-private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, context: any AccountContextProtocol, message: Message, ext: String, defaultName: String? = nil, contentType: MediaResourceUserContentType, statsCategory: MediaResourceStatsCategory) {
+private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, context: any AccountContextProtocol, message: Message, window: Window, ext: String, defaultName: String? = nil, contentType: MediaResourceUserContentType, statsCategory: MediaResourceStatsCategory, requireImageHeader: Bool, normalizeImageExtension: Bool) {
     let panel = NSSavePanel()
+    panel.allowsOtherFileTypes = true
+    panel.isExtensionHidden = false
     let dateFormatter = DateFormatter()
     dateFormatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
     let sanitizedDefault = defaultName?.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
@@ -230,7 +223,6 @@ private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, 
     } else {
         panel.nameFieldStringValue = ext.isEmpty ? dateFormatter.string(from: Date()) : "\(dateFormatter.string(from: Date())).\(ext)"
     }
-    let window = context.window
     let level = window.level
     window.level = .normal
 
@@ -269,11 +261,11 @@ private func saveMediaAs(resource: MediaResource, reference: AnyMediaReference, 
                 if let file = reference.media as? TelegramMediaFile, lockdownFileRule(file, scope: .extended) == .never {
                     return
                 }
-                let success = (try? destination.copy(from: storagePath)) != nil
+                let savedURL = try? destination.copy(from: storagePath, requireImageHeader: requireImageHeader, normalizeImageExtension: normalizeImageExtension)
                 Queue.mainQueue().async {
-                    if success {
+                    if let savedURL {
                         delay(0.3, closure: {
-                            MediaFileSavingHooks.shared.showSavedPathSuccess(url.path)
+                            MediaFileSavingHooks.shared.showSavedPathSuccess(savedURL.path)
                         })
                     } else {
                         showModalText(for: window, text: L.unscoped.unknownError)

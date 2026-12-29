@@ -1,4 +1,6 @@
 import RezaCore
+import RezaServices
+import Localization
 import Cocoa
 import ChatPermissions
 import TGUIKit
@@ -687,8 +689,121 @@ extension ChatController {
             sendMessage(true, nil, nil, nil, 0, nil)
         }
 
+        chatInteraction.cancelAutoTranslate = { [weak self] in
+            guard let self, self.regramAutoTranslateRequestId != nil else { return }
+            self.cancelRegramAutoTranslateRequest()
+            let text = regramLocalizedString("outgoingTranslation.autoSendCancelled", languageCode: appCurrentLanguage.primaryLanguage.languageCode)
+            showModalText(for: context.window, text: text)
+        }
+
+        chatInteraction.isAutoTranslating = { [weak self] in
+            self?.regramAutoTranslateRequestId != nil
+        }
+
+        chatInteraction.sendMessageFromEnter = { [weak self] silent, atDate, messageEffect in
+            guard let self else { return }
+            if self.regramAutoTranslateRequestId != nil {
+                return
+            }
+            let interaction = self.chatInteraction
+            let presentation = interaction.presentation
+            let accountId = context.peerId.toInt64()
+            let settings = RegramPreferences.shared.settings(accountId: accountId)
+            let draft = presentation.inputForSending
+            guard let target = regramShouldAutoTranslateOnEnter(
+                triggeredByEnter: true,
+                settings: settings,
+                accountId: accountId,
+                peerId: interaction.peerId,
+                state: presentation.state,
+                hasEditState: presentation.interfaceState.editState != nil,
+                abilityToSend: presentation.abilityToSend,
+                hasRichDraft: interaction.richTextDraft != nil,
+                hasCustomChatContents: customChatContents != nil,
+                hasSuggestPost: presentation.interfaceState.suggestPost != nil,
+                hasAppliedAIEditorDraft: interaction.appliedAIEditorDraft != nil,
+                inputText: draft.inputText
+            ) else {
+                interaction.sendMessageWithAnalytics?(silent, atDate, messageEffect, nil, 0)
+                return
+            }
+            guard !self.nextTransaction.isExutable, !interaction.isPreparingForwardSend else {
+                return
+            }
+            let languageCode = appCurrentLanguage.primaryLanguage.languageCode
+            guard RegramOutgoingTranslationPolicy.hasConfiguredLLM(settings: settings),
+                  (try? regramLLMConfiguration(settings: settings)) != nil else {
+                showModalText(for: context.window, text: regramLocalizedString("outgoingTranslation.autoSendLLMNotConfigured", languageCode: languageCode))
+                return
+            }
+            self.cancelAlwaysUseAIRequest()
+            let id = UUID()
+            let translationIdentity = settings.translationIdentity
+            self.regramAutoTranslateRequestId = id
+            self.regramAutoTranslateDraft = draft
+            self.genericView.inputView.setRegramAutoTranslateInProgress(true)
+            let deferred = interaction.captureDeferredSendAction()
+            context.window.set(handler: { [weak self] _ -> KeyHandlerResult in
+                guard let self, self.regramAutoTranslateRequestId == id else { return .rejected }
+                if let input = context.window.firstResponder as? NSTextInputClient, input.hasMarkedText() {
+                    return .invokeNext
+                }
+                self.cancelRegramAutoTranslateRequest()
+                showModalText(for: context.window, text: regramLocalizedString("outgoingTranslation.autoSendCancelled", languageCode: appCurrentLanguage.primaryLanguage.languageCode))
+                return .invoked
+            }, with: self.regramAutoTranslateEscapeToken, for: .Escape, priority: .supreme)
+
+            let signal = regramTranslateOutgoingInputWithLLM(
+                context: context,
+                peerId: interaction.peerId,
+                threadId: interaction.chatLocation.threadId,
+                input: draft,
+                target: target,
+                settings: settings
+            )
+            |> timeout(120, queue: .mainQueue(), alternate: .fail(.failed))
+            |> deliverOnMainQueue
+
+            self.regramAutoTranslateDisposable.set(signal.start(next: { [weak self, weak interaction] translated in
+                guard let self, let interaction, self.regramAutoTranslateRequestId == id else {
+                    return
+                }
+                let currentSettings = RegramPreferences.shared.settings(accountId: accountId)
+                let currentDraft = interaction.presentation.inputForSending
+                let currentTarget = RegramOutgoingTranslationPolicy.effectiveAutoTranslateLanguage(settings: currentSettings, accountId: accountId, peerId: interaction.peerId.toInt64())
+                guard deferred.takeIfCurrent(),
+                      interaction.presentation.state == .normal,
+                      interaction.presentation.interfaceState.editState == nil,
+                      currentSettings.translationIdentity == translationIdentity,
+                      currentTarget == target,
+                      currentDraft.inputText == draft.inputText,
+                      currentDraft.attributes == draft.attributes else {
+                    self.cancelRegramAutoTranslateRequest()
+                    return
+                }
+                if translated.inputText.length > interaction.maxInputCharacters {
+                    self.cancelRegramAutoTranslateRequest()
+                    alert(for: context.window, info: L.chat.inputErrorMessageTooLong(translated.inputText.length - Int(interaction.maxInputCharacters)))
+                    return
+                }
+                self.cancelRegramAutoTranslateRequest()
+                sendMessage(silent, atDate, messageEffect, nil, 0, translated)
+            }, error: { [weak self] error in
+                guard let self, self.regramAutoTranslateRequestId == id else {
+                    return
+                }
+                self.cancelRegramAutoTranslateRequest()
+                let key = error == .notConfigured ? "outgoingTranslation.autoSendLLMNotConfigured" : "outgoingTranslation.autoSendFailed"
+                showModalText(for: context.window, text: regramLocalizedString(key, languageCode: appCurrentLanguage.primaryLanguage.languageCode))
+            }))
+        }
+
         chatInteraction.sendMessageWithAnalytics = { [weak self] silent, atDate, messageEffect, submission, part in
             guard let self else {
+                submission?.discard()
+                return
+            }
+            if self.regramAutoTranslateRequestId != nil {
                 submission?.discard()
                 return
             }

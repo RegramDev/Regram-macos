@@ -1,7 +1,9 @@
 import Cocoa
 import InputDataUI
+import Localization
 import Postbox
 import RezaCore
+import RezaServices
 import RezaSignals
 import SwiftSignalKit
 import TGUIKit
@@ -69,6 +71,28 @@ public func RegramChatPreferencesController(context: any AccountContextProtocol,
                     rows.append(page.actionRow(id: "chatPreferences.reset", title: regramString("ChatPreferences.Reset"), enabled: !preferences.isEmpty, action: {
                         saveCurrent { $0 = RGChatPreferences() }
                     }))
+                }
+                if peerId.namespace != Namespaces.Peer.SecretChat {
+                    let rawPeerId = peerId.toInt64()
+                    let targetLanguage = RegramOutgoingTranslationPolicy.language(settings: settings, accountId: accountId, peerId: rawPeerId)
+                    let autoTranslate = RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: accountId, peerId: rawPeerId)
+                    let locale = Locale(identifier: appCurrentLanguage.primaryLanguage.languageCode)
+                    let languageLabel = targetLanguage.map { (locale.localizedString(forIdentifier: $0) ?? $0).capitalized } ?? regramString("ChatPreferences.Off")
+                    let footerKey = (autoTranslate && targetLanguage == nil) ? "outgoingTranslation.autoSendNeedsLanguage" : "outgoingTranslation.autoSendOnEnterNotice"
+                    page.section(id: "outgoingTranslation", footer: regramString(footerKey)) { rows in
+                        rows.append(page.linkRow(id: "chatPreferences.outgoingLanguage", title: regramString("outgoingTranslation.title"), value: languageLabel, action: {
+                            guard let current = currentPeerId() else { return }
+                            context.bindings.rootNavigation().push(RegramOutgoingLanguageController(context: context, peerId: current))
+                        }))
+                        rows.append(page.toggleRow(id: "chatPreferences.autoTranslateOnEnter", title: regramString("outgoingTranslation.autoSendOnEnter"), on: autoTranslate, action: {
+                            guard let current = currentPeerId() else { return }
+                            let currentRawId = current.toInt64()
+                            RegramPreferences.shared.update(accountId: accountId) { updated in
+                                let enabled = RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: updated, accountId: accountId, peerId: currentRawId)
+                                RegramOutgoingTranslationPolicy.setAutoTranslateOnEnter(!enabled, settings: &updated, accountId: accountId, peerId: currentRawId)
+                            }
+                        }))
+                    }
                 }
                 let revealed = RegramTemporaryReveal.shared.isRevealed(accountId: accountId, peerId: peerId.toInt64())
                 page.section(id: "reveal", footer: regramString("ChatPreferences.Reveal.Notice")) { rows in

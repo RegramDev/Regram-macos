@@ -29,6 +29,7 @@ protocol ChatInputSendControlling: AnyObject {
     func animateDictationTransition(from origin: ChatDictationButtonOrigin)
     func setAIRewriteAvailable(_ available: Bool)
     func setAIRewriteInProgress(_ inProgress: Bool)
+    func setAutoTranslateInProgress(_ inProgress: Bool)
     func setMediaActionInnerGlassHidden(_ hidden: Bool)
     func setRootGlassPress(_ press: @escaping (CATransform3D?, LoomGlassPressMotion) -> Void)
 }
@@ -36,6 +37,9 @@ protocol ChatInputSendControlling: AnyObject {
 extension ChatInputSendControlling {
     func setDictating(_ value: Bool) {
         setDictating(value, animated: false)
+    }
+
+    func setAutoTranslateInProgress(_ inProgress: Bool) {
     }
 }
 
@@ -67,6 +71,7 @@ final class ChatInputSendProvider: ChatInputSendControlling {
     }
     private var lastLabels: Labels?
     private(set) var isDictating = false
+    private(set) var isAutoTranslating = false
     private var aiRewriteAvailable = false
     private var aiRewriteInProgress = false
     private var aiRewriteIconHidden = false
@@ -229,6 +234,10 @@ final class ChatInputSendProvider: ChatInputSendControlling {
     func setAIRewriteInProgress(_ inProgress: Bool) {
         aiRewriteInProgress = inProgress
         syncSparkles()
+    }
+
+    func setAutoTranslateInProgress(_ inProgress: Bool) {
+        isAutoTranslating = inProgress
     }
 
     private func setAIRewriteIconHidden(_ hidden: Bool) {

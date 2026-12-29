@@ -40,6 +40,10 @@ public enum RegramPeerPreferenceKey {
         sharedValues(values, legacyAccountId: legacyAccountId, prefix: legacyTranslationPrefix, key: outgoingTranslation)
     }
 
+    static func sharedAutoTranslateOnEnter(_ values: [String: String], legacyAccountId: Int64) -> [String: String] {
+        sharedValues(values, legacyAccountId: legacyAccountId, prefix: legacyTranslationPrefix, key: outgoingTranslation)
+    }
+
     private static func sharedValues<Value>(_ values: [String: Value], legacyAccountId: Int64, prefix: String, key: (Int64, Int64) -> String) -> [String: Value] {
         var updated = values
         var migrated: [String: Value] = [:]

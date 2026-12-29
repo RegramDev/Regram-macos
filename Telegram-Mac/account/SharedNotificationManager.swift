@@ -44,11 +44,13 @@ struct LockNotificationsData : Equatable {
 
 final class SharedNotificationBindings {
     let navigateToChat:(Account, PeerId) -> Void
-    let navigateToThread:(Account, MessageId, MessageId?, MessageHistoryThreadData?) -> Void // threadId, fromId
+    let navigateToMessage:(Account, MessageId, Int64?) -> Void
+    let navigateToThread:(Account, MessageId, MessageId?, MessageHistoryThreadData?) -> Void
     let navigateToStory:(Account, PeerId) -> Void
-    let applyMaxReadIndexInteractively:(MessageIndex)->Void
-    init(navigateToChat: @escaping(Account, PeerId) -> Void, navigateToThread: @escaping(Account, MessageId, MessageId?, MessageHistoryThreadData?) -> Void, navigateToStory: @escaping(Account, PeerId) -> Void, applyMaxReadIndexInteractively:@escaping(MessageIndex)->Void) {
+    let applyMaxReadIndexInteractively:(AccountRecordId?, MessageIndex)->Void
+    init(navigateToChat: @escaping(Account, PeerId) -> Void, navigateToMessage: @escaping(Account, MessageId, Int64?) -> Void, navigateToThread: @escaping(Account, MessageId, MessageId?, MessageHistoryThreadData?) -> Void, navigateToStory: @escaping(Account, PeerId) -> Void, applyMaxReadIndexInteractively:@escaping(AccountRecordId?, MessageIndex)->Void) {
         self.navigateToChat = navigateToChat
+        self.navigateToMessage = navigateToMessage
         self.navigateToThread = navigateToThread
         self.navigateToStory = navigateToStory
         self.applyMaxReadIndexInteractively = applyMaxReadIndexInteractively

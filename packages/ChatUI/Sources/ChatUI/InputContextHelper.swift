@@ -305,6 +305,11 @@ public class InputContextViewController : GenericViewController<InputContextView
         loomHost?.navKey(name) ?? false
     }
 
+    private var isFirstResponderComposing: Bool {
+        let activeWindow = handlerWindow ?? context.window
+        return (activeWindow.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         cleanup()
@@ -313,18 +318,21 @@ public class InputContextViewController : GenericViewController<InputContextView
 
         window.set(handler: { [weak self] _ -> KeyHandlerResult in
             guard let self, self.showsLoom else { return .rejected }
+            if self.isFirstResponderComposing { return .invokeNext }
             _ = self.navKey("down")
             return .invoked
         }, with: self, for: .DownArrow, priority: .modal)
 
         window.set(handler: { [weak self] _ -> KeyHandlerResult in
             guard let self, self.showsLoom else { return .rejected }
+            if self.isFirstResponderComposing { return .invokeNext }
             _ = self.navKey("up")
             return .invoked
         }, with: self, for: .UpArrow, priority: .modal)
 
         window.set(handler: { [weak self] _ -> KeyHandlerResult in
             guard let self, self.showsLoom else { return .invokeNext }
+            if self.isFirstResponderComposing { return .invokeNext }
             if self.navKey("left") { return .invoked }
             return self.loomResultKind == "emoji" ? .rejected : .invokeNext
         }, with: self, for: .LeftArrow, priority: .modal)
@@ -347,12 +355,16 @@ public class InputContextViewController : GenericViewController<InputContextView
 
         window.set(handler: { [weak self] _ -> KeyHandlerResult in
             guard let self, self.showsLoom else { return .invokeNext }
+            if self.isFirstResponderComposing { return .invokeNext }
             if self.navKey("right") { return .invoked }
             return self.loomResultKind == "emoji" ? .rejected : .invokeNext
         }, with: self, for: .RightArrow, priority: .modal)
 
         window.set(handler: { [weak self] event -> KeyHandlerResult in
             guard let self else { return .invokeNext }
+            if self.isFirstResponderComposing {
+                return .invokeNext
+            }
             if self.isHostedByChatComposer, ChatSilentSendShortcut.matches(event) {
                 return .rejected
             }
@@ -364,11 +376,13 @@ public class InputContextViewController : GenericViewController<InputContextView
 
         window.set(handler: { [weak self] _ -> KeyHandlerResult in
             guard let self, self.showsLoom else { return .invokeNext }
+            if self.isFirstResponderComposing { return .invokeNext }
             return self.navKey("tab") ? .invoked : .invokeNext
         }, with: self, for: .Tab, priority: .modal)
 
         window.set(handler: { [weak self] _ -> KeyHandlerResult in
             guard let self, self.showsLoom else { return .rejected }
+            if self.isFirstResponderComposing { return .invokeNext }
             return self.navKey("escape") ? .invoked : .rejected
         }, with: self, for: .Escape, priority: .modal)
     }

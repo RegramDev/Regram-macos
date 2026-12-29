@@ -50,3 +50,13 @@ public extension AppAction where Input == Int, Output == Void {
 public extension AppAction where Input == (String, Int32, Bool), Output == TelegramMediaFile {
     static var quickSwitcherMakeTopicIconFile: Self { .init("quickSwitcher.makeTopicIconFile") }
 }
+
+public extension AppAction where Input == AccountRecordId, Output == Void {
+    static var quickSwitcherOpenAccountInWindow: Self { .init("quickSwitcher.openAccountInWindow") }
+    static var quickSwitcherCloseAccountWindow: Self { .init("quickSwitcher.closeAccountWindow") }
+}
+
+public extension AppAction where Input == AccountRecordId, Output == Bool {
+    static var quickSwitcherIsAccountOpenInSecondaryWindow: Self { .init("quickSwitcher.isAccountOpenInSecondaryWindow") }
+    static var quickSwitcherIsAccountOpenInMainWindow: Self { .init("quickSwitcher.isAccountOpenInMainWindow") }
+}

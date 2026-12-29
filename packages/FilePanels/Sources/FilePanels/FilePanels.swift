@@ -88,6 +88,53 @@ public func selectFolder(for window:NSWindow, presentation: FilePanelPresentatio
     })
 }
 
+private let encryptedMediaBoxHeaderMagic: [UInt8] = [0x54, 0x47, 0x4D, 0x42, 0x45, 0x4E, 0x43, 0x31]
+
+private func makeSavePanelStagingDirectory(for destinationURL: URL) throws -> URL {
+    let manager = FileManager.default
+    if let replacement = try? manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destinationURL, create: true) {
+        return replacement
+    }
+    let sibling = destinationURL.deletingLastPathComponent().appendingPathComponent(".reza-save-\(UUID().uuidString)", isDirectory: true)
+    try manager.createDirectory(at: sibling, withIntermediateDirectories: true, attributes: nil)
+    return sibling
+}
+
+private func validateCopiedSavePanelFile(at url: URL) throws {
+    let manager = FileManager.default
+    var isDirectory: ObjCBool = false
+    guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+        throw CocoaError(.fileReadNoSuchFile)
+    }
+    if isDirectory.boolValue {
+        return
+    }
+    let attributes = try manager.attributesOfItem(atPath: url.path)
+    let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+    guard size > 0 else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    guard let handle = FileHandle(forReadingAtPath: url.path) else {
+        throw CocoaError(.fileReadUnknown)
+    }
+    defer {
+        handle.closeFile()
+    }
+    let prefix = Array(handle.readData(ofLength: encryptedMediaBoxHeaderMagic.count))
+    if prefix == encryptedMediaBoxHeaderMagic {
+        throw CocoaError(.fileReadCorruptFile)
+    }
+}
+
+private func presentSavePanelError(_ error: Error, for window: NSWindow) {
+    let alert = NSAlert(error: error)
+    if window.styleMask.contains(.borderless) {
+        _ = alert.runModal()
+    } else {
+        alert.beginSheetModal(for: window)
+    }
+}
+
 private func atomicCopyFileForSavePanel(sourcePath: String, destinationURL: URL, completion: @escaping (Result<Void, Error>) -> Void) {
     let sourceURL = URL(fileURLWithPath: sourcePath).resolvingSymlinksInPath()
     if sourceURL.standardizedFileURL == destinationURL.standardizedFileURL {
@@ -97,12 +144,13 @@ private func atomicCopyFileForSavePanel(sourcePath: String, destinationURL: URL,
     DispatchQueue.global(qos: .userInitiated).async {
         let manager = FileManager.default
         do {
-            let replacementDir = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destinationURL, create: true)
+            let replacementDir = try makeSavePanelStagingDirectory(for: destinationURL)
             defer {
                 try? manager.removeItem(at: replacementDir)
             }
             let temporary = replacementDir.appendingPathComponent(destinationURL.lastPathComponent)
-            try FilePanelsHooks.copyItem(atPath: sourcePath, toPath: temporary.path)
+            try FilePanelsHooks.copyItem(atPath: sourceURL.path, toPath: temporary.path)
+            try validateCopiedSavePanelFile(at: temporary)
             if (try? manager.attributesOfItem(atPath: destinationURL.path)) != nil {
                 _ = try manager.replaceItemAt(destinationURL, withItemAt: temporary)
             } else {
@@ -128,6 +176,8 @@ public func savePanel(file:String, ext:String, for window:NSWindow, defaultName:
     let presentation = (presentation ?? FilePanelsHooks.shared?.beginPresentation)?(.fileSave)
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: {
         let savePanel:NSSavePanel = NSSavePanel()
+        savePanel.allowsOtherFileTypes = true
+        savePanel.isExtensionHidden = false
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
         let trimmedDefault = defaultName?.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
@@ -159,7 +209,7 @@ public func savePanel(file:String, ext:String, for window:NSWindow, defaultName:
                         })
                     case let .failure(error):
                         completion?(nil)
-                        NSAlert(error: error).beginSheetModal(for: window)
+                        presentSavePanelError(error, for: window)
                     }
                 }
             } else {
@@ -179,6 +229,8 @@ public func savePanel(file:String, named:String, for window:NSWindow, presentati
     let presentation = (presentation ?? FilePanelsHooks.shared?.beginPresentation)?(.fileSave)
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.01, execute: {
         let savePanel:NSSavePanel = NSSavePanel()
+        savePanel.allowsOtherFileTypes = true
+        savePanel.isExtensionHidden = false
         let sanitized = named.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         savePanel.nameFieldStringValue = sanitized.isEmpty ? "file" : sanitized
         presentation?.show(savePanel)
@@ -192,7 +244,7 @@ public func savePanel(file:String, named:String, for window:NSWindow, presentati
                     case .success:
                         completion?(saveUrl.path)
                     case let .failure(error):
-                        NSAlert(error: error).beginSheetModal(for: window)
+                        presentSavePanelError(error, for: window)
                     }
                 }
             }

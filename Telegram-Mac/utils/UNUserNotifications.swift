@@ -99,7 +99,16 @@ class UNUserNotifications : NSObject {
                 return
             }
             
-            closeAllModals()
+            if let window = manager.find(accountId)?.window {
+                closeAllModals(window: window)
+            } else {
+                closeAllModals()
+            }
+            
+            if isKeywordMonitorNotification(userInfo) {
+                self.bindings.navigateToMessage(account, messageId, keywordMonitorThreadId(userInfo))
+                return
+            }
             
             if let text = replyText {
                 let reply: (PeerId, MessageId?) -> Void = { peerId, replyToMessageId in
@@ -209,14 +218,21 @@ final class UNUserNotificationsOld : UNUserNotifications, NSUserNotificationCent
         guard !manager._lockedValue.passcodeLock else {
             return
         }
-        if let userInfo = notification.userInfo, let timestamp = userInfo["timestamp"] as? Int32, let _ = userInfo["accountId"] as? Int64, let messageId = getNotificationMessageId(userInfo: userInfo, for: "reply") {
+        if let userInfo = notification.userInfo, let timestamp = userInfo["timestamp"] as? Int32, let rawAccountId = userInfo["accountId"] as? Int64, let messageId = getNotificationMessageId(userInfo: userInfo, for: "reply") {
             
-            bindings.applyMaxReadIndexInteractively(MessageIndex(id: messageId, timestamp: timestamp))
+            bindings.applyMaxReadIndexInteractively(AccountRecordId(rawValue: rawAccountId), MessageIndex(id: messageId, timestamp: timestamp))
         }
     }
     
+    func userNotificationCenter(_ center: NSUserNotificationCenter, shouldPresent notification: NSUserNotification) -> Bool {
+        isKeywordMonitorNotification(notification.userInfo ?? [:])
+    }
+
     func userNotificationCenter(_ center: NSUserNotificationCenter, didActivate notification: NSUserNotification) {
         center.removeDeliveredNotification(notification)
+        if let userInfo = notification.userInfo, isKeywordMonitorNotification(userInfo) {
+            activateNotification(userInfo: userInfo)
+        }
     }
     override func authorize(completion:@escaping(UNUserNotifications)->Void) {
         completion(self)

@@ -16,6 +16,7 @@ public final class NotificationListener {
     private let accountManager: AccountManager<TelegramAccountManagerTypes>
     private let screenLocked: Signal<Bool, NoError>
     private let hooks: NotificationListenerHooks
+    private let keywordMonitorListener: RegramKeywordMonitorListener
     private let disposableDict = DisposableDict<AccountRecordId>()
     private let storyDisposableDict = DisposableDict<AccountRecordId>()
     public private(set) var activeAccounts: (primary: Account?, accounts: [(AccountRecordId, Account)]) = (primary: nil, accounts: [])
@@ -25,6 +26,7 @@ public final class NotificationListener {
         self.accountManager = accountManager
         self.screenLocked = screenLocked
         self.hooks = NotificationListenerHooks.shared
+        self.keywordMonitorListener = RegramKeywordMonitorListener(screenLocked: screenLocked)
     }
 
     public func updateAccounts(_ accounts: (primary: Account?, accounts: [(AccountRecordId, Account)])) {
@@ -37,6 +39,7 @@ public final class NotificationListener {
             self.startNotifyListener(with: account.1, primary: account.0 == accounts.primary?.id)
         }
         self.activeAccounts = accounts
+        self.keywordMonitorListener.updateAccounts(accounts)
     }
 
     private enum Source {
@@ -269,7 +272,7 @@ public final class NotificationListener {
                 }
             } |> deliverOnMainQueue).start(next: { sources, images, inAppSettings, screenIsLocked, accountPeer, presentations, soundPaths in
 
-                if !primary, !inAppSettings.notifyAllAccounts {
+                if !primary, !inAppSettings.notifyAllAccounts, self.hooks.isKeyWindow(account.id) == nil {
                     return
                 }
 
@@ -587,7 +590,7 @@ public final class NotificationListener {
             guard let self else {
                 return
             }
-            if !primary, !inAppSettings.notifyAllAccounts {
+            if !primary, !inAppSettings.notifyAllAccounts, self.hooks.isKeyWindow(account.id) == nil {
                 return
             }
             if !self.shouldPresent(accountId: account.id, wasScheduled: false) {
@@ -626,13 +629,9 @@ public final class NotificationListener {
     }
 
     private func shouldPresent(accountId: AccountRecordId, wasScheduled: Bool) -> Bool {
-        if accountId != self.activeAccounts.primary?.id {
-            return true
+        if let isKeyWindow = hooks.isKeyWindow(accountId) {
+            return !showNotificationsOutOfFocus || !isKeyWindow || wasScheduled
         }
-
-        guard let isKeyWindow = hooks.isKeyWindow(accountId) else {
-            return false
-        }
-        return !showNotificationsOutOfFocus || !isKeyWindow || wasScheduled
+        return accountId != self.activeAccounts.primary?.id
     }
 }

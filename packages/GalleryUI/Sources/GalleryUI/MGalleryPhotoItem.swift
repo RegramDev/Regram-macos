@@ -25,7 +25,7 @@ public class MGalleryPhotoItem: MGalleryItem {
     
     public let media:TelegramMediaImage
     public let secureIdAccessContext: SecureIdAccessContext?
-    private let representation:TelegramMediaImageRepresentation
+    let representation:TelegramMediaImageRepresentation
     private let livePhotoVideo: TelegramMediaFile?
     private var livePhotoPlayer: MediaPlayer?
     private weak var livePhotoPlayerView: MediaPlayerView?
@@ -47,65 +47,83 @@ public class MGalleryPhotoItem: MGalleryItem {
         var resolvedSourceFile: TelegramMediaFile?
         var resolvedSourceWebpage: TelegramMediaWebpage?
         let fallbackDimensions = PixelDimensions(width: max(1, Int32(pagerSize.width)), height: max(1, Int32(pagerSize.height)))
+        let emptyFallbackRepresentation = TelegramMediaImageRepresentation(dimensions: fallbackDimensions, resource: LocalFileMediaResource(fileId: 0), progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
+        let emptyFallbackImage = TelegramMediaImage(imageId: MediaId(namespace: 0, id: 0), representations: [emptyFallbackRepresentation], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
         switch entry {
         case .message(let entry):
-            let media = entry.message!.anyMedia ?? entry.message!.effectiveMedia.first(where: { value in
+            let messageMedia = entry.message?.anyMedia ?? entry.message?.effectiveMedia.first(where: { value in
                 if value is TelegramMediaImage { return true }
                 if let file = value as? TelegramMediaFile { return file.isGraphicFile }
                 return false
-            }) ?? entry.message!.effectiveMedia.first
-            if let webpage = media as? TelegramMediaWebpage {
+            }) ?? entry.message?.effectiveMedia.first
+            if let webpage = messageMedia as? TelegramMediaWebpage {
                 if case let .Loaded(content) = webpage.content, let image = content.image {
                     self.media = image
-                } else if case let .Loaded(content) = webpage.content, let media = content.file  {
+                } else if case let .Loaded(content) = webpage.content, let media = content.file {
                     originalResource = media.resource
                     resolvedSourceFile = media
                     resolvedSourceWebpage = webpage
                     let dims = [media.dimensions, media.previewRepresentations.last?.dimensions].compactMap { $0 }.first(where: { $0.width > 0 && $0.height > 0 }) ?? fallbackDimensions
-                    let represenatation = TelegramMediaImageRepresentation(dimensions: dims, resource: media.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
+                    let representation = TelegramMediaImageRepresentation(dimensions: dims, resource: media.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
                     var representations = media.previewRepresentations
-                    representations.append(represenatation)
+                    representations.append(representation)
                     self.media = TelegramMediaImage(imageId: MediaId(namespace: 0, id: 0), representations: representations, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
-                    
                 } else {
-                    fatalError("image for webpage not found")
+                    self.media = emptyFallbackImage
                 }
+            } else if let media = messageMedia as? TelegramMediaFile {
+                originalResource = media.resource
+                resolvedSourceFile = media
+                let dims = [media.dimensions, media.previewRepresentations.last?.dimensions].compactMap { $0 }.first(where: { $0.width > 0 && $0.height > 0 }) ?? fallbackDimensions
+                let representation = TelegramMediaImageRepresentation(dimensions: dims, resource: media.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
+                var representations = media.previewRepresentations
+                representations.append(representation)
+                self.media = TelegramMediaImage(imageId: MediaId(namespace: 0, id: 0), representations: representations, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+            } else if let image = messageMedia as? TelegramMediaImage {
+                self.media = image
             } else {
-                if let media = media as? TelegramMediaFile {
-                    originalResource = media.resource
-                    resolvedSourceFile = media
-                    let dims = [media.dimensions, media.previewRepresentations.last?.dimensions].compactMap { $0 }.first(where: { $0.width > 0 && $0.height > 0 }) ?? fallbackDimensions
-                    let represenatation = TelegramMediaImageRepresentation(dimensions: dims, resource: media.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
-                    var representations = media.previewRepresentations
-                    representations.append(represenatation)
-                    self.media = TelegramMediaImage(imageId: MediaId(namespace: 0, id: 0), representations: representations, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
-                } else {
-                    self.media = media as! TelegramMediaImage
-                }
+                self.media = emptyFallbackImage
             }
             secureIdAccessContext = nil
         case .instantMedia(let media, _):
-            self.media = media.media as! TelegramMediaImage
+            if let image = media.media as? TelegramMediaImage {
+                self.media = image
+            } else if let file = media.media as? TelegramMediaFile {
+                originalResource = file.resource
+                resolvedSourceFile = file
+                let dims = [file.dimensions, file.previewRepresentations.last?.dimensions].compactMap { $0 }.first(where: { $0.width > 0 && $0.height > 0 }) ?? fallbackDimensions
+                var representations = file.previewRepresentations
+                representations.append(TelegramMediaImageRepresentation(dimensions: dims, resource: file.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
+                self.media = TelegramMediaImage(imageId: MediaId(namespace: 0, id: 0), representations: representations, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+            } else {
+                self.media = emptyFallbackImage
+            }
             secureIdAccessContext = nil
         case let .secureIdDocument(document, _):
             self.media = document.image
             self.secureIdAccessContext = document.context
         case .media(let media, _, _):
             if let file = media as? TelegramMediaFile {
+                originalResource = file.resource
+                resolvedSourceFile = file
+                let dims = [file.dimensions, file.previewRepresentations.last?.dimensions].compactMap { $0 }.first(where: { $0.width > 0 && $0.height > 0 }) ?? fallbackDimensions
                 var representations = file.previewRepresentations
-                representations.append(TelegramMediaImageRepresentation(dimensions: file.dimensions ?? PixelDimensions(0, 0), resource: file.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
+                representations.append(TelegramMediaImageRepresentation(dimensions: dims, resource: file.resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
                 self.media = TelegramMediaImage(imageId: MediaId(namespace: 0, id: 0), representations: representations, immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+            } else if let image = media as? TelegramMediaImage {
+                self.media = image
             } else {
-                self.media = media as! TelegramMediaImage
+                self.media = emptyFallbackImage
             }
             secureIdAccessContext = nil
-        default:
-            fatalError("photo item not supported entry type")
+        case let .photo(_, _, photo, _, _, _, _, _, _):
+            self.media = photo
+            secureIdAccessContext = nil
         }
         self.sourceFile = resolvedSourceFile
         self.sourceWebpage = resolvedSourceWebpage
         
-        self.representation = galleryFullImageRepresentation(media.representations, preferredResource: originalResource)!
+        self.representation = galleryFullImageRepresentation(media.representations, preferredResource: originalResource) ?? emptyFallbackRepresentation
         if let message = entry.message, !message.containsSecretMedia {
             self.livePhotoVideo = media.video
         } else {
@@ -422,7 +440,9 @@ public class MGalleryPhotoItem: MGalleryItem {
             
             path.set(context.account.postbox.mediaBox.resourceData(representation.resource) |> mapToSignal { resource -> Signal<String, NoError> in
                 if resource.complete {
-                    return .single(link(path:resource.storagePath, ext:kMediaImageExt)!)
+                    let resolvedPath = MediaImageExportValidation.resolveSourcePath(resource.storagePath)
+                    let ext = MediaImageExportValidation.preferredImageExtension(atPath: resolvedPath, fallback: kMediaImageExt)
+                    return .single(link(path: resolvedPath, ext: ext) ?? resolvedPath)
                 }
                 return .never()
             })
