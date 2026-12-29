@@ -1,3 +1,4 @@
+import Foundation
 import FeatureNavigation
 import TGUIKit
 import TelegramCore
@@ -123,4 +124,46 @@ func chatTranslationSettingsMenu(chatInteraction: ChatInteraction, translate: Ch
 
     return menu
 
+}
+
+func chatOutgoingTranslationMenuItem(chatInteraction: ChatInteraction) -> ContextMenuItem? {
+    guard let peer = chatInteraction.presentation.peer,
+          !peer.isSecretChat,
+          peer.restrictionText(chatInteraction.presentation.contentSettings) == nil,
+          !chatInteraction.isLogInteraction,
+          chatInteraction.mode.customChatContents == nil,
+          chatInteraction.mode == .history || chatInteraction.mode.isThreadMode || chatInteraction.mode.isTopicMode else {
+        return nil
+    }
+    let context = chatInteraction.interactionContext
+    let accountId = context.peerId.toInt64()
+    let rawPeerId = peer.id.toInt64()
+    let settings = RegramPreferences.shared.settings(accountId: accountId)
+    let languageCode = appCurrentLanguage.primaryLanguage.languageCode
+    let target = RegramOutgoingTranslationPolicy.language(settings: settings, accountId: accountId, peerId: rawPeerId)
+    let autoSendOnEnter = RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: accountId, peerId: rawPeerId)
+    let languageName = target.map { (Locale(identifier: languageCode).localizedString(forIdentifier: $0) ?? $0).capitalized }
+    let openLanguagePicker = {
+        if let controller = FeatureNavigationHooks.shared.makeRegramController(context, "outgoingTranslation/" + String(rawPeerId)) {
+            context.bindings.rootNavigation().push(controller)
+        }
+    }
+    let submenu = ContextMenu(betterInside: true)
+    submenu.addItem(ContextMenuItem(regramLocalizedString("outgoingTranslation.autoSendOnEnter", languageCode: languageCode), handler: {
+        let nextEnabled = !autoSendOnEnter
+        RegramPreferences.shared.update(accountId: accountId) { updated in
+            RegramOutgoingTranslationPolicy.setAutoTranslateOnEnter(nextEnabled, settings: &updated, accountId: accountId, peerId: rawPeerId)
+        }
+        if nextEnabled, target == nil {
+            openLanguagePicker()
+        }
+    }, state: autoSendOnEnter ? .on : nil, itemImage: MenuAnimation.menu_translate.value))
+    let changeTitle = languageName.map {
+        regramLocalizedString("outgoingTranslation.changeLanguage", languageCode: languageCode) + " (\($0))"
+    } ?? regramLocalizedString("outgoingTranslation.changeLanguage", languageCode: languageCode)
+    submenu.addItem(ContextMenuItem(changeTitle, handler: openLanguagePicker, itemImage: MenuAnimation.menu_translate.value))
+    let title = regramLocalizedString("outgoingTranslation.title", languageCode: languageCode)
+    let item = ContextMenuItem(title, state: autoSendOnEnter ? .on : nil, itemImage: MenuAnimation.menu_translate.value)
+    item.submenu = submenu
+    return item
 }

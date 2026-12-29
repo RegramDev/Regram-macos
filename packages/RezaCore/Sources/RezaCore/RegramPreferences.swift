@@ -66,6 +66,9 @@ public struct RegramSetting: Equatable {
         if key == "messageFilterRules", case let .string(json) = value {
             return (try? JSONDecoder().decode([RGMessageFilterRule].self, from: Data(json.utf8))) != nil
         }
+        if key == RGKeywordMonitorSettings.rulesKey, case let .string(json) = value {
+            return (try? JSONDecoder().decode([RGKeywordMonitorRule].self, from: Data(json.utf8))) != nil
+        }
         if key == "chatPreferences", case let .string(json) = value {
             return (try? JSONDecoder().decode([String: RGChatPreferences].self, from: Data(json.utf8))) != nil
         }
@@ -103,6 +106,7 @@ public struct RegramSetting: Equatable {
         .init("contextShowReport", .messages, .bool(true)),
         .init("contextShowRestrict", .messages, .bool(true)),
         .init("contextShowSelectFromUser", .messages, .bool(true)),
+        .init("contextShowSelectMyMessages", .messages, .bool(true)),
         .init("contextShowSaveToCloud", .messages, .bool(true)),
         .init("contextShowHideForwardName", .messages, .bool(true)),
         .init("contextShowRepeatCopy", .messages, .bool(true)),
@@ -160,6 +164,7 @@ public struct RegramSetting: Equatable {
         .init("translationBackend", .translation, .string("default"), choices: ["default", "google", "yandex", "transmart", "llm", "system"].map(RegramValue.string)),
         .init("quickTranslateButton", .translation, .bool(false)),
         .init("outgoingLanguageTranslation", .translation, .dictionary([:])),
+        .init("outgoingAutoTranslateOnEnter", .translation, .dictionary([:])),
         .init("translationLLMAPIFormat", .translation, .string("openai"), choices: ["openai", "anthropic"].map(RegramValue.string)),
         .init("translationLLMBaseURL", .translation, .string("")),
         .init("translationLLMEndpoint", .translation, .string("")),
@@ -241,7 +246,7 @@ public struct RegramSetting: Equatable {
         .init("uploadSpeedBoost", .network, .bool(false)),
         .init("downloadSpeedBoost", .network, .string("none"), choices: ["none", "medium"].map(RegramValue.string)),
         .init("maxAccountsLimit", .tools, .integer(10), choices: [4, 6, 8, 10, 12, 16, 20].map(RegramValue.integer)),
-    ]
+    ] + RGKeywordMonitorSettings.definitions
 
     public static let availableKeys: Set<String> = Set(all.map(\.key))
 
@@ -346,6 +351,9 @@ public struct RegramAccountSettings: Codable, Equatable {
         }
         if case let .dictionary(languages)? = values["outgoingLanguageTranslation"] {
             self["outgoingLanguageTranslation"] = .dictionary(RegramPeerPreferenceKey.sharedOutgoingTranslations(languages, legacyAccountId: legacyAccountId))
+        }
+        if case let .dictionary(autoTranslate)? = values["outgoingAutoTranslateOnEnter"] {
+            self["outgoingAutoTranslateOnEnter"] = .dictionary(RegramPeerPreferenceKey.sharedAutoTranslateOnEnter(autoTranslate, legacyAccountId: legacyAccountId))
         }
     }
 }
@@ -498,6 +506,12 @@ public final class RegramPreferences {
             let filtered = languages.filter { !$0.key.hasPrefix(v2Prefix) && !$0.key.hasPrefix(prefix) }
             if filtered.count != languages.count {
                 shared.settings.values["outgoingLanguageTranslation"] = .dictionary(filtered)
+            }
+        }
+        if case let .dictionary(autoTranslate)? = shared.settings.values["outgoingAutoTranslateOnEnter"] {
+            let filtered = autoTranslate.filter { !$0.key.hasPrefix(v2Prefix) && !$0.key.hasPrefix(prefix) }
+            if filtered.count != autoTranslate.count {
+                shared.settings.values["outgoingAutoTranslateOnEnter"] = .dictionary(filtered)
             }
         }
         if case var .dictionary(statuses)? = shared.settings.values["localPremiumEmojiStatus"], statuses.removeValue(forKey: accountKey) != nil {

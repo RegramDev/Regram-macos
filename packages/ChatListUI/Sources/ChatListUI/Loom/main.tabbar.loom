@@ -58,7 +58,9 @@ func presentTab(tab, separator, colors) = [...tab,
     "badgeInk": tab.globalBadge ? colors.globalInk : colors.localInk
 ]
 func presentMenuItem(item, separator) = item.badgeSpace != nil
-    ? [...item, "badge": item.badgeSpace ? compactBadge(item.badge, separator) : ""]
+    ? (item.items != nil
+        ? [...item, "badge": item.badgeSpace ? compactBadge(item.badge, separator) : "", "items": map(item.items, child => presentMenuItem(child, separator))]
+        : [...item, "badge": item.badgeSpace ? compactBadge(item.badge, separator) : ""])
     : (item.items != nil ? [...item, "items": map(item.items, child => presentMenuItem(child, separator))] : item)
 
 on regram(labels, width) {

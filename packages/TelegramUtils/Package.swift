@@ -48,7 +48,10 @@ let package = Package(
             swiftSettings: [.define("SHARE")]),
         .testTarget(
             name: "TelegramUtilsTests",
-            dependencies: ["TelegramUtils"],
+            dependencies: [
+                "TelegramUtils",
+                .product(name: "SharedCore", package: "SharedCore"),
+            ],
             path: "Tests/TelegramUtilsTests"),
     ]
 )

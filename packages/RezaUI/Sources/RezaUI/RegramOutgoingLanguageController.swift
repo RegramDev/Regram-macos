@@ -4,29 +4,23 @@ import Localization
 import Postbox
 import RezaCore
 import RezaServices
+import RezaSignals
 import SwiftSignalKit
 import TGUIKit
 import TelegramContext
+import TelegramCore
 import TelegramTheme
 
 public func RegramOutgoingLanguageController(context: any AccountContextProtocol, peerId: PeerId, focusSetting: String? = nil) -> ViewController {
     let accountId = context.peerId.toInt64()
-    let key = RegramOutgoingTranslationPolicy.key(accountId: accountId, peerId: peerId.toInt64())
-    let settings = RegramPreferences.shared.settings(accountId: accountId)
+    let rawPeerId = peerId.toInt64()
+    let key = RegramOutgoingTranslationPolicy.key(accountId: accountId, peerId: rawPeerId)
     let queryPromise = ValuePromise("", ignoreRepeated: true)
-    let selected: String?
-    if case let .dictionary(values) = settings["outgoingLanguageTranslation"] { selected = values[key] } else { selected = nil }
     let popular = ["en", "ar", "zh", "fr", "de", "it", "ja", "ko", "pt", "ru", "es", "uk"]
     let supported = ["af", "sq", "am", "ar", "hy", "az", "eu", "be", "bn", "bs", "bg", "ca", "ceb", "zh", "co", "hr", "cs", "da", "nl", "en", "eo", "et", "fi", "fr", "fy", "gl", "ka", "de", "el", "gu", "ht", "ha", "haw", "he", "hi", "hmn", "hu", "is", "ig", "id", "ga", "it", "ja", "jv", "kn", "kk", "km", "rw", "ko", "ku", "ky", "lo", "lv", "lt", "lb", "mk", "mg", "ms", "ml", "mt", "mi", "mr", "mn", "my", "ne", "no", "ny", "or", "ps", "fa", "pl", "pt", "pa", "ro", "ru", "sm", "gd", "sr", "st", "sn", "sd", "si", "sk", "sl", "so", "es", "su", "sw", "sv", "tl", "tg", "ta", "tt", "te", "th", "tr", "tk", "uk", "ur", "ug", "uz", "vi", "cy", "xh", "yi", "yo", "zu"]
-    var visited = Set<String>()
     let english = Locale(identifier: "en")
     let locale = Locale(identifier: appCurrentLanguage.primaryLanguage.languageCode)
-    let languages = ((selected.flatMap { $0 == "off" ? nil : [$0] } ?? []) + popular + supported + ["zh-hans", "zh-hant"]).compactMap { code -> (String, String, String)? in
-        guard visited.insert(code).inserted, let title = english.localizedString(forLanguageCode: code) else { return nil }
-        var subtitle = Locale(identifier: code).localizedString(forLanguageCode: code) ?? title
-        if code == "zh-hans" || code == "zh-hant" { subtitle += " " + code }
-        return (code, (locale.localizedString(forLanguageCode: code) ?? title).capitalized, subtitle.capitalized)
-    }
+
     func select(_ language: String) {
         RegramPreferences.shared.update(accountId: accountId) { settings in
             var values: [String: String] = [:]
@@ -38,9 +32,31 @@ public func RegramOutgoingLanguageController(context: any AccountContextProtocol
     }
 
     let host = RegramLoomPageControllerHost()
-    let signal = combineLatest(queryPromise.get(), appearanceSignal) |> map { query, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+    let signal = combineLatest(queryPromise.get(), regramPreferenceChanges(accountId: accountId), appearanceSignal) |> map { query, settings, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
         let page = RegramLoomDeclarativePage()
+        let selected: String?
+        if case let .dictionary(values) = settings["outgoingLanguageTranslation"] { selected = values[key] } else { selected = nil }
+        let effectiveLanguage = RegramOutgoingTranslationPolicy.language(settings: settings, accountId: accountId, peerId: rawPeerId)
+        let autoSendOnEnter = RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: accountId, peerId: rawPeerId)
+        var visited = Set<String>()
+        let languages = ((selected.flatMap { $0 == "off" ? nil : [$0] } ?? []) + popular + supported + ["zh-hans", "zh-hant"]).compactMap { code -> (String, String, String)? in
+            guard visited.insert(code).inserted, let title = english.localizedString(forLanguageCode: code) else { return nil }
+            var subtitle = Locale(identifier: code).localizedString(forLanguageCode: code) ?? title
+            if code == "zh-hans" || code == "zh-hant" { subtitle += " " + code }
+            return (code, (locale.localizedString(forLanguageCode: code) ?? title).capitalized, subtitle.capitalized)
+        }
         let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty && peerId.namespace != Namespaces.Peer.SecretChat {
+            let footerKey = (autoSendOnEnter && effectiveLanguage == nil) ? "outgoingTranslation.autoSendNeedsLanguage" : "outgoingTranslation.autoSendOnEnterNotice"
+            page.section(id: "autoTranslate", footer: regramString(footerKey)) { rows in
+                rows.append(page.toggleRow(id: "outgoingTranslation.autoSendOnEnter", title: regramString("outgoingTranslation.autoSendOnEnter"), on: autoSendOnEnter, action: {
+                    RegramPreferences.shared.update(accountId: accountId) { updated in
+                        let current = RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: updated, accountId: accountId, peerId: rawPeerId)
+                        RegramOutgoingTranslationPolicy.setAutoTranslateOnEnter(!current, settings: &updated, accountId: accountId, peerId: rawPeerId)
+                    }
+                }))
+            }
+        }
         let offTitle = regramString("ChatPreferences.Off")
         let showOff = value.isEmpty || offTitle.range(of: value, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
         if showOff {

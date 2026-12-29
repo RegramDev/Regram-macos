@@ -116,12 +116,36 @@ public final class LoomContextMenuRecords {
                 }
                 if type(of: item) != ContextMenuItem.self {
                     guard var record = custom?(item) else { return reject(item, "\(type(of: item))") }
-                    let id = handlers.count
-                    record["id"] = .int(id)
-                    let handler = item.handler
-                    handlers.append { [item] in
-                        guard item.isEnabled, !item.isHidden else { return }
-                        handler?()
+                    if let submenu = item.submenu as? ContextMenu {
+                        guard let children = convert(submenu.contextItems) else { return nil }
+                        record["items"] = .list(children)
+                        if let handler = item.handler {
+                            let id = handlers.count
+                            record["id"] = .int(id)
+                            record["picksWithSubmenu"] = .bool(true)
+                            handlers.append { [item] in
+                                guard item.isEnabled, !item.isHidden else { return }
+                                handler()
+                            }
+                            if let hover = item.hover {
+                                record["hover"] = .bool(true)
+                                hovers[id] = hover
+                            }
+                        }
+                    } else if let submenu = item.submenu {
+                        return reject(item, "submenu \(type(of: submenu))")
+                    } else {
+                        let id = handlers.count
+                        record["id"] = .int(id)
+                        let handler = item.handler
+                        handlers.append { [item] in
+                            guard item.isEnabled, !item.isHidden else { return }
+                            handler?()
+                        }
+                        if let hover = item.hover {
+                            record["hover"] = .bool(true)
+                            hovers[id] = hover
+                        }
                     }
                     out.append(.record(LoomRecord(record)))
                     continue

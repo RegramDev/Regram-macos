@@ -21,6 +21,13 @@ extension ChatController {
                     cancelAlwaysUseAIRequest()
                 }
             }
+            if regramAutoTranslateRequestId != nil {
+                let input = value.effectiveInput
+                let expected = regramAutoTranslateDraft ?? oldValue.effectiveInput
+                if value.state != .normal || value.interfaceState.editState != nil || input.inputText != expected.inputText || input.attributes != expected.attributes {
+                    cancelRegramAutoTranslateRequest()
+                }
+            }
 
             if value.state != oldValue.state, !entertainmentUpdateScheduled {
                 entertainmentUpdateScheduled = true

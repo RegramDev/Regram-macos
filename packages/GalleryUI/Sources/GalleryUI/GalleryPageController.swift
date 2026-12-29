@@ -1209,7 +1209,10 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
             return controller
         } else {
             let controller = NSViewController()
-            let item = identifiers[identifier]!
+            guard let item = identifiers[identifier] else {
+                controller.view = NSView(frame: view.bounds)
+                return controller
+            }
             let view = item.singleView()
             
             let magnify = GMagnifyView(view, contentSize:item.sizeValue, navigation: ensureNavigation(context: item.context), fillFrame: { [weak self] view in
@@ -1288,8 +1291,9 @@ public class GalleryPageController : NSObject, NSPageControllerDelegate {
     }
     
     public var selectedItem:MGalleryItem? {
-        if controller.arrangedObjects.count > 0 {
-            return controller.arrangedObjects[controller.selectedIndex] as? MGalleryItem
+        let index = controller.selectedIndex
+        if index >= 0 && index < controller.arrangedObjects.count {
+            return controller.arrangedObjects[index] as? MGalleryItem
         }
         return nil
     }

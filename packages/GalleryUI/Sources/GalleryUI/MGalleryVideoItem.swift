@@ -95,7 +95,19 @@ public class MGalleryVideoItem: MGalleryItem {
     }
     
     public init(_ context: any AccountContextProtocol, _ entry: GalleryEntry, _ pagerSize: NSSize, cachedPeerData: CachedPeerData? = nil) {
-        controller = SVideoController(context: context, reference: entry.fileReference(entry.file!), message: entry.message, isProtected: !entry.regramCanExport(accountId: context.peerId.toInt64(), cachedData: cachedPeerData), isControlsLimited: entry.message?.adAttribute != nil)
+        let resolvedFile = entry.file ?? TelegramMediaFile(
+            fileId: MediaId(namespace: Namespaces.Media.LocalFile, id: 0),
+            partialReference: nil,
+            resource: LocalFileMediaResource(fileId: 0),
+            previewRepresentations: [],
+            videoThumbnails: [],
+            immediateThumbnailData: nil,
+            mimeType: "video/mp4",
+            size: nil,
+            attributes: [],
+            alternativeRepresentations: []
+        )
+        controller = SVideoController(context: context, reference: entry.fileReference(resolvedFile), message: entry.message, isProtected: !entry.regramCanExport(accountId: context.peerId.toInt64(), cachedData: cachedPeerData), isControlsLimited: entry.message?.adAttribute != nil)
         super.init(context, entry, pagerSize)
         self.cachedPeerData = cachedPeerData
 

@@ -105,7 +105,9 @@ final class ChatSearchController {
         self.chatInteraction.focusMessageId = { [weak self] fromId, messageId, state in
             self?.parentInteractions.focusMessageId(fromId, messageId, state)
             self?.inputInteraction.update({ $0.updatedSelectedIndex($0.messages.0.firstIndex(where: { $0.id == messageId.messageId }) ?? -1) })
-            _ = self?.searchView.window?.makeFirstResponder(nil)
+            if self?.searchView.input.hasMarkedText() != true {
+                _ = self?.searchView.window?.makeFirstResponder(nil)
+            }
         }
 
         self.appliedInitialPeerId = initialPeer?.id

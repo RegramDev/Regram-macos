@@ -17,6 +17,7 @@ import GalleryUI
 import LocalAnimations
 import AudioPlayerUI
 import ExternalVideoUtils
+import ChatUI
 
 extension MediaPlaybackControlCenter: @retroactive GalleryMediaPlaybackControl {}
 extension LoomPeerAvatars: @retroactive GalleryPeerAvatars {}
@@ -117,6 +118,9 @@ func installGalleryUIHooks() {
     }
     hooks.peerAvatarName = { peerId in
         LoomPeerAvatars.name(peerId)
+    }
+    hooks.forceForwardMessages = { context, messages, window in
+        regramForceForwardFromGallery(context: context, messages: messages, window: window)
     }
     GalleryHooks.install(hooks)
 }

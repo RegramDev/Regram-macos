@@ -3465,6 +3465,8 @@
       {"name": "openChat","parameters": ["id","query"],"kind": "action","access": "user","summary": "Opens the chat with this packed decimal peer id in the main window; when the query is a t.me link to a post of that chat, scrolls to that message."},
       {"name": "openTopic","parameters": ["peer","thread"],"kind": "action","access": "user","summary": "Opens the topic with this thread id of the forum with this packed decimal peer id in the main window."},
       {"name": "switchAccount","parameters": ["account"],"kind": "action","access": "user","summary": "Makes the account with this record id (from a peers item) the active account."},
+      {"name": "openAccountInWindow","parameters": ["account"],"kind": "action","access": "user","summary": "Opens the account with this record id (from a peers item) in its own independent window."},
+      {"name": "accountMenu","parameters": ["account"],"kind": "action","access": "user","summary": "Shows the context menu for the account with this record id (from a peers item)."},
       {"name": "addAccount","kind": "action","access": "user","sensitive": "signIn","summary": "Starts signing in another account."},
       {"name": "accountsLimit","parameters": ["count"],"kind": "action","access": "user","summary": "Shows the Premium sheet that explains the limit of count accounts."}
     ]

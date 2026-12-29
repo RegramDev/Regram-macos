@@ -30,7 +30,7 @@ public func RegramSettingsController(context: any AccountContextProtocol, page: 
     let normalized = RegramSettingsRoute.normalized(page: rawPage, item: rawFocus)
     let route = normalized?.page ?? rawPage
     let focus: String? = normalized == nil ? rawFocus : normalized!.item
-    let disclosures = ["messagesPage": "pro.messages", "inputPage": "pro.input", "networkPage": "pro.network", "translationPage": "pro.translation", "privacyPage": "pro.privacy", "mediaPage": "pro.media", "appearancePage": "pro.appearance", "notificationsPage": "pro.notifications", "toolsPage": "pro.tools", "messageActionsSettings": "settings.messageActions", "chatListSettings": "settings.chatList", "folderSettings": "settings.folders", "translationSettings": "settings.translation", "transcriptionSettings": "stt", "photoSettings": "settings.photos", "stickerSettings": "settings.stickers", "recordingSettings": "settings.recording", "mediaSettings": "settings.media", "appearanceSettings": "settings.appearance", "profileSettings": "settings.profiles", "storiesSettings": "settings.stories", "appSettings": "settings.app", "inputSettings": "settings.input", "transferSettings": "settings.transfer", "privacySettings": "settings.privacy", "bookmarks": "bookmarks", "inlineBotRules": "inlineBots", "groupProfileSettings": "groupProfile", "networkPolicy": "networkPolicy", "llmTranslationSettings": "llm", "bottomBarLayout": "bottomBar", "contextMenuOrder": "contextMenu", "linkPreviewSettings": "linkPreview", "appUpdate": "updates", "antiFeatures": "antiFeatures", "ghostMode": "ghostMode", "messageFilter": "messageFilter", "hiddenUsers": "hiddenUsers", "antiRevokeChats": "antiRevokeChats", "backup": "backup", "chatPreferences": "chatPreferences", "revokedMessages": "revokedMessages", "diagnostics": "diagnostics", "localGifts": "localGifts", "inactiveChats": "inactiveChats"]
+    let disclosures = ["messagesPage": "pro.messages", "inputPage": "pro.input", "networkPage": "pro.network", "translationPage": "pro.translation", "privacyPage": "pro.privacy", "mediaPage": "pro.media", "appearancePage": "pro.appearance", "notificationsPage": "pro.notifications", "toolsPage": "pro.tools", "messageActionsSettings": "settings.messageActions", "chatListSettings": "settings.chatList", "folderSettings": "settings.folders", "translationSettings": "settings.translation", "transcriptionSettings": "stt", "photoSettings": "settings.photos", "stickerSettings": "settings.stickers", "recordingSettings": "settings.recording", "mediaSettings": "settings.media", "appearanceSettings": "settings.appearance", "profileSettings": "settings.profiles", "storiesSettings": "settings.stories", "appSettings": "settings.app", "inputSettings": "settings.input", "transferSettings": "settings.transfer", "privacySettings": "settings.privacy", "bookmarks": "bookmarks", "inlineBotRules": "inlineBots", "groupProfileSettings": "groupProfile", "networkPolicy": "networkPolicy", "llmTranslationSettings": "llm", "bottomBarLayout": "bottomBar", "contextMenuOrder": "contextMenu", "linkPreviewSettings": "linkPreview", "appUpdate": "updates", "antiFeatures": "antiFeatures", "ghostMode": "ghostMode", "messageFilter": "messageFilter", "hiddenUsers": "hiddenUsers", "antiRevokeChats": "antiRevokeChats", "backup": "backup", "chatPreferences": "chatPreferences", "revokedMessages": "revokedMessages", "diagnostics": "diagnostics", "localGifts": "localGifts", "inactiveChats": "inactiveChats", "keywordMonitor": "keywordMonitor", "keywordMonitorHistory": "keywordMonitorHistory"]
     if route.hasPrefix("pro.") || route.hasPrefix("settings."), let focus, let target = disclosures[focus] {
         return RegramSettingsController(context: context, page: target)
     }
@@ -63,6 +63,8 @@ public func RegramSettingsController(context: any AccountContextProtocol, page: 
     case "chatPreferences": return RegramChatPreferencesController(context: context, focusSetting: focus)
     case "bookmarks": return RegramBookmarksController(context: context)
     case "inactiveChats": return RegramInactiveChatsController(context: context)
+    case "keywordMonitor": return RegramKeywordMonitorController(context: context, focusSetting: focus)
+    case "keywordMonitorHistory": return RegramKeywordMonitorHistoryController(context: context)
     case "updates": return RegramUIHooks.shared.makeUpdateController(context) ?? regramSettingsHomeController(context: context)
     case "recent": return RegramRecentChatsController(context: context)
     case "backup": return RegramSettingsBackupController(context: context, focusSetting: focus)
@@ -87,7 +89,14 @@ private func regramSettingsHomeController(context: any AccountContextProtocol) -
 private func regramComposedSettingsController(context: any AccountContextProtocol, category: RegramCategory, focus: String?) -> ViewController {
     let accountId = context.peerId.toInt64()
     let host = RegramLoomPageControllerHost()
-    let signal = combineLatest(regramPreferenceChanges(accountId: accountId), appearanceSignal) |> map { settings, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
+    let historySignal: Signal<Void, NoError> = category == .tools ? Signal { subscriber in
+        let token = NotificationCenter.default.addObserver(forName: RGKeywordMonitorHistory.didChange, object: nil, queue: nil) { notification in
+            if notification.object as? Int64 == accountId { subscriber.putNext(()) }
+        }
+        subscriber.putNext(())
+        return ActionDisposable { NotificationCenter.default.removeObserver(token) }
+    } : .single(())
+    let signal = combineLatest(regramPreferenceChanges(accountId: accountId), historySignal, appearanceSignal) |> map { settings, _, _ -> (page: RegramLoomDeclarativePage, form: RegramLoomFormState) in
         let page = RegramLoomDeclarativePage()
         let prefix = "pro." + category.rawValue + "."
         func toggle(_ key: String) {
@@ -148,10 +157,23 @@ private func regramComposedSettingsController(context: any AccountContextProtoco
                 rows.append(page.toggleRow(id: prefix + "enableVoipTcp", title: regramString("Settings.Calls.ForceTCP"), on: settings["enableVoipTcp"].bool, action: { toggle("enableVoipTcp") }))
             }
         case .tools:
+            let keywordConfig = settings.keywordMonitorConfig
+            let activeRuleCount = keywordConfig.activeRules.count
+            let unreadMatches = RGKeywordMonitorHistory.shared.unreadCount(accountId: accountId)
+            let keywordSummary: String
+            if keywordConfig.enabled {
+                let base = String(format: regramString("KeywordMonitor.Status.Summary"), activeRuleCount)
+                keywordSummary = unreadMatches > 0 ? "\(base) · \(unreadMatches)" : base
+            } else if unreadMatches > 0 {
+                keywordSummary = String(format: regramString("KeywordMonitor.History.Unread"), unreadMatches)
+            } else {
+                keywordSummary = regramString("ChatPreferences.Off")
+            }
             page.section(id: "tools_main", header: regramString("Settings.ProCategory.tools")) { rows in
                 if RegramSettingsScope.includesUpdates {
                     rows.append(page.linkRow(id: prefix + "appUpdate", title: regramString("AppUpdate.Title"), action: { push("updates") }))
                 }
+                rows.append(page.linkRow(id: prefix + "keywordMonitor", title: regramString("KeywordMonitor.Title"), desc: regramString("KeywordMonitor.Description"), value: keywordSummary, valueColor: unreadMatches > 0 ? "accent" : "secondary", action: { push("keywordMonitor") }))
                 rows.append(page.linkRow(id: prefix + "inactiveChats", title: regramString("InactiveChats.Title"), desc: regramString("InactiveChats.Description"), action: { push("inactiveChats") }))
                 rows.append(page.linkRow(id: prefix + "backup", title: regramString("Backup.Title"), action: { push("backup") }))
             }

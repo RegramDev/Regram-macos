@@ -15,6 +15,12 @@ import RezaCore
 import RezaServices
 import ChatHistoryModel
 
+enum RegramOutgoingAutoTranslateError: Error, Equatable {
+    case notConfigured
+    case empty
+    case failed
+}
+
 private struct OutgoingTranslationState: Equatable {
     var busy = false
     var translated: ChatTextInputState?
@@ -68,6 +74,73 @@ func regramTranslateOutgoingInput(context: any AccountContextProtocol, peerId: P
         var fallback = settings
         fallback["translationBackend"] = .string("google")
         return external(fallback)
+    }
+}
+
+func regramShouldAutoTranslateOnEnter(
+    triggeredByEnter: Bool,
+    settings: RegramAccountSettings,
+    accountId: Int64,
+    peerId: PeerId,
+    state: ChatState,
+    hasEditState: Bool,
+    abilityToSend: Bool,
+    hasRichDraft: Bool,
+    hasCustomChatContents: Bool,
+    hasSuggestPost: Bool,
+    hasAppliedAIEditorDraft: Bool,
+    inputText: String
+) -> String? {
+    guard triggeredByEnter,
+          state == .normal,
+          !hasEditState,
+          abilityToSend,
+          peerId.namespace != Namespaces.Peer.SecretChat,
+          !hasRichDraft,
+          !hasCustomChatContents,
+          !hasSuggestPost,
+          !hasAppliedAIEditorDraft else {
+        return nil
+    }
+    let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !trimmed.hasPrefix("/") else {
+        return nil
+    }
+    return RegramOutgoingTranslationPolicy.effectiveAutoTranslateLanguage(
+        settings: settings,
+        accountId: accountId,
+        peerId: peerId.toInt64()
+    )
+}
+
+func regramTranslateOutgoingInputWithLLM(
+    context: any AccountContextProtocol,
+    peerId: PeerId,
+    threadId: Int64?,
+    input: ChatTextInputState,
+    target: String,
+    settings: RegramAccountSettings
+) -> Signal<ChatTextInputState, RegramOutgoingAutoTranslateError> {
+    guard RegramOutgoingTranslationPolicy.hasConfiguredLLM(settings: settings),
+          (try? regramLLMConfiguration(settings: settings)) != nil else {
+        return .fail(.notConfigured)
+    }
+    var llmSettings = settings
+    llmSettings["translationBackend"] = .string("llm")
+    return regramTranslateOutgoingInput(
+        context: context,
+        peerId: peerId,
+        threadId: threadId,
+        input: input,
+        target: target,
+        settings: llmSettings
+    )
+    |> mapError { _ in .failed }
+    |> mapToSignal { translated in
+        guard !translated.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .fail(.empty)
+        }
+        return .single(translated)
     }
 }
 

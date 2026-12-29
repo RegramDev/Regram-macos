@@ -3350,6 +3350,9 @@ open class PeersListController<Context: AccountContextProtocol>: TelegramGeneric
         
         context.window.set(handler: { [weak self] _ in
             if let strongSelf = self {
+                if (strongSelf.context.window.firstResponder as? NSTextInputClient)?.hasMarkedText() == true {
+                    return .invokeNext
+                }
                 return strongSelf.escapeKeyAction()
             }
             return .invokeNext
@@ -3357,6 +3360,9 @@ open class PeersListController<Context: AccountContextProtocol>: TelegramGeneric
         
         context.window.set(handler: { [weak self] _ in
             if let strongSelf = self {
+                if (strongSelf.context.window.firstResponder as? NSTextInputClient)?.hasMarkedText() == true {
+                    return .invokeNext
+                }
                 return strongSelf.returnKeyAction()
             }
             return .invokeNext

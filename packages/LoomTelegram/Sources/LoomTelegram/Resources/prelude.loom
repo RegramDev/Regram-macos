@@ -691,15 +691,15 @@ component MenuRow(title, icon = "", key = "", checked = false, submenu = false, 
                 if (accessory.gap ?? 0) > 0 { Spacer().frame(width: accessory.gap) }
             }
             if key != "" { Text(key).font(size: 13).color("text@0.25").lineLimit(1).opacity(enabled ? 1 : 0.8).smoothFonts().padding(top: 1) }
+            if badgeSpace {
+                ZStack(alignment: .trailing) {
+                    Rect().frame(width: submenu || arrowSpace ? 28 : 40, height: 1)
+                    if badge != "" { MenuBadge(text: badge) }
+                }.padding(trailing: submenu || arrowSpace ? 4 : 0)
+            }
             if submenu || arrowSpace { Image("icon.menuMore").opacity(!submenu ? 0 : enabled ? 0.85 : 0.4).padding(leading: 2) }
             if lock != "" && checked { Image(lock).padding(trailing: 4) } else if lock != "" { Image(lock).offset(x: (lockWidth - 9) / 2) }
             if checked { Image(checkImage).frame(width: 9, height: 18).contentMode("center").opacity(enabled ? 1 : 0.4) }
-            if badgeSpace {
-                ZStack(alignment: .trailing) {
-                    Rect().frame(width: 40, height: 1)
-                    if badge != "" { MenuBadge(text: badge) }
-                }
-            }
         }.spacing(0).padding(leading: 9, trailing: 9).frame(height: wrap > 0 ? nil : height, minHeight: height).fillWidth()
             .background(selected ? "grayIcon@0.15" : "clear").hoverColor(enabled ? "grayIcon@0.15" : "").pressColor(enabled ? "grayIcon@0.15" : "")
             .pressScale(1.03).pressOpacity(1).cornerRadius(7, curve: "continuous").clip().disabled(!enabled)

@@ -7,6 +7,7 @@ final class RegramSettingCombinationTests: XCTestCase {
     private func alternate(_ setting: RegramSetting) -> RegramValue {
         switch setting.key {
         case "messageFilterRules": return .string(RGMessageFilter.encode([RGMessageFilterRule(pattern: "blocked")]))
+        case "keywordMonitorRules": return .string(RGKeywordMonitorMatcher.encode([RGKeywordMonitorRule(keyword: "alert")]))
         case "chatPreferences": return .string("{\"2\":{\"formatting\":\"none\",\"panguSpacing\":false}}")
         case "customDoHEndpoint": return .string("https://resolver.example.test/dns-query")
         case "linkPreviewXHost": return .string("fixupx.com")
@@ -22,6 +23,7 @@ final class RegramSettingCombinationTests: XCTestCase {
         case "sidebarOrder": return .strings(["settings", "chats", "contacts"])
         case "sidebarHiddenTabs": return .strings(["contacts"])
         case "outgoingLanguageTranslation": return .dictionary(["peer:2": "ja", "peer:3": "off"])
+        case "outgoingAutoTranslateOnEnter": return .dictionary(["peer:2": "on", "peer:3": "off"])
         case "localPremiumEmojiStatus": return .dictionary(["101": "42"])
         case "revokedMarkerColor": return .string("#123456")
         default: break

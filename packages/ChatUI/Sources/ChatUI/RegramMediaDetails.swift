@@ -127,7 +127,10 @@ private struct RegramMediaDetailsRequest {
                 }
                 if track.estimatedDataRate > 0 { result.append(.init(field: "bitRate", value: String(format: "%.0f", track.estimatedDataRate), source: "local")) }
                 for description in track.formatDescriptions {
-                    let value = CMFormatDescriptionGetMediaSubType(description as! CMFormatDescription)
+                    let rawDescription = description as AnyObject
+                    guard CFGetTypeID(rawDescription) == CMFormatDescriptionGetTypeID() else { continue }
+                    let formatDescription = rawDescription as! CMFormatDescription
+                    let value = CMFormatDescriptionGetMediaSubType(formatDescription)
                     let bytes = [UInt8((value >> 24) & 255), UInt8((value >> 16) & 255), UInt8((value >> 8) & 255), UInt8(value & 255)]
                     if let code = String(bytes: bytes, encoding: .ascii), !code.trimmingCharacters(in: .whitespaces).isEmpty {
                         result.append(.init(field: "codec", value: code, source: "local"))

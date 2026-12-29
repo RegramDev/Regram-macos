@@ -146,11 +146,11 @@ private func settingsRootSource<Context: AccountContextProtocol>(peerView:PeerVi
 
     let accountId = context.peerId.toInt64()
     let regramSettings = RegramPreferences.shared.settings(accountId: accountId)
-    let currentAccount = hiddenChatsPrivate && !context.isSupport ? accounts.first(where: { $0.account.id == context.account.id }) : nil
-    let otherAccounts = context.isSupport ? [] : accounts.filter { $0.account.id != context.account.id }
+    let currentAccount = hiddenChatsPrivate ? accounts.first(where: { $0.account.id == context.account.id }) : nil
+    let otherAccounts = accounts.filter { $0.account.id != context.account.id }
 
     let effectiveLimit = RegramAccountLimitPolicy.effectiveLimit(settings: regramSettings)
-    let addAccountTargets: [AccountWithInfo]? = accounts.count < effectiveLimit && !context.isSupport ? accounts : nil
+    let addAccountTargets: [AccountWithInfo]? = accounts.count < effectiveLimit ? accounts : nil
 
     var showsWallet = false
     if #available(macOS 10.15, *) {

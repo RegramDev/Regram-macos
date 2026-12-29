@@ -14,6 +14,8 @@ import ChatUI
 import GalleryUI
 import PreviewSenderUI
 import TelegramContext
+import RezaCore
+import AlertsUI
 
 extension FWDNavigationAction: @retroactive ChatListForwardAction {
 
@@ -48,23 +50,80 @@ private var crashReportSource: String {
     #endif
 }
 
+private func rezaFeedbackLocalized(_ key: String, fallback: String) -> String {
+    let value = regramLocalizedString(key, languageCode: appCurrentLanguage.primaryLanguage.languageCode)
+    return value == key ? fallback : value
+}
+
 private func crashReportIcon(bundleIdentifier: String? = nil) -> CGImage? {
     var rect = NSMakeRect(0, 0, 60, 60)
     let image = bundleIdentifier.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSApp.applicationIconImage
     return image?.cgImage(forProposedRect: &rect, context: nil, hints: nil)
 }
 
-private func sendCrashReports(_ reports: [CrashReport], caption: String, context: AccountContext) {
-    _ = (context.engine.peers.resolvePeerByName(name: crashReportsBotUsername, referrer: nil) |> filter { $0 != .progress } |> take(1) |> deliverOnMainQueue).start(next: { result in
-        guard let peer = result.result else {
-            showModalText(for: context.window, text: L.crashReport.couldNotOpenBot(crashReportsBotUsername))
-            return
+private func submitRezaCrashFeedback(_ reports: [CrashReport], appName: String, store: CrashReportStore, context: AccountContext) {
+    let newest = reports.first
+    let bundleVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
+    let bundleBuild = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? ""
+    let appVersion = (newest?.appVersion.isEmpty == false ? newest?.appVersion : nil) ?? bundleVersion
+    let buildVersion = (newest?.buildVersion.isEmpty == false ? newest?.buildVersion : nil) ?? bundleBuild
+    let channel = crashReportSource
+
+    let prepareSignal = Signal<CrashFeedbackPayload, NoError> { subscriber in
+        Queue.concurrentDefaultQueue().async {
+            let payload = CrashReportStore.buildFeedbackPayload(
+                reports: reports,
+                appName: appName,
+                appVersion: appVersion,
+                buildVersion: buildVersion,
+                channel: channel
+            )
+            subscriber.putNext(payload)
+            subscriber.putCompletion()
         }
-        navigateToChat(navigation: context.bindings.rootNavigation(), context: context, chatLocation: .peer(peer.id), callback: { controller in
-            if let preview = PreviewSenderController(urls: reports.map { $0.url }, chatInteraction: controller.chatInteraction, asMedia: false, attributedString: NSAttributedString(string: caption)) {
-                showModal(with: preview, for: context.window)
+        return EmptyDisposable
+    }
+
+    _ = (showModalProgress(signal: prepareSignal, for: context.window) |> deliverOnMainQueue).start(next: { payload in
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        let copied = pasteboard.setString(payload.summary, forType: .string)
+
+        if !payload.reportURLs.isEmpty {
+            NSWorkspace.shared.activateFileViewerSelecting(payload.reportURLs)
+        }
+
+        let opened = NSWorkspace.shared.open(payload.issueURL)
+        store.markHandledIfSucceeded(reports, succeeded: opened)
+
+        if opened {
+            let header = rezaFeedbackLocalized("Feedback.SuccessTitle", fallback: "Feedback Page Opened")
+            let info: String
+            if !payload.reportURLs.isEmpty {
+                info = rezaFeedbackLocalized(
+                    "Feedback.SuccessWithLogs",
+                    fallback: "The diagnostic summary has been copied to your clipboard, the GitHub feedback page has opened in your browser, and the crash log files have been revealed in Finder so you can attach them."
+                )
+            } else {
+                info = rezaFeedbackLocalized(
+                    "Feedback.SuccessNoLogs",
+                    fallback: "The diagnostic summary has been copied to your clipboard and the GitHub feedback page has opened in your browser."
+                )
             }
-        })
+            alert(for: context.window, header: header, info: info)
+        } else {
+            let header = rezaFeedbackLocalized("Feedback.FailedTitle", fallback: "Could Not Open Feedback Page")
+            let info = copied
+                ? rezaFeedbackLocalized(
+                    "Feedback.FailedCopied",
+                    fallback: "Could not open your browser automatically. The diagnostic summary has been copied to your clipboard—please submit it at https://github.com/RegramDev/Regram-macos/issues/new."
+                )
+                : rezaFeedbackLocalized(
+                    "Feedback.FailedInfo",
+                    fallback: "Could not open the feedback page or copy diagnostic details. Please try again or visit https://github.com/RegramDev/Regram-macos/issues/new."
+                )
+            alert(for: context.window, header: header, info: info)
+        }
     })
 }
 
@@ -80,11 +139,16 @@ func mapChatListInAppLink(_ link: inAppLink) -> ChatListInAppLink {
 func makeChatListCrashReportCard(_ context: any AccountContextProtocol) -> Signal<ChatListCrashReportCard?, NoError> {
     return combineLatest(crashReportStore.reports, harnessCrashReportStore.reports) |> deliverOnMainQueue |> map { reports, harnessReports -> ChatListCrashReportCard? in
         if let newest = reports.first {
-            let title = reports.count == 1 ? L.crashReport.cardTitle : L.crashReport.cardTitleTimes(reports.count)
-            let caption = L.crashReport.caption(newest.appVersion, newest.buildVersion, crashReportSource)
-            return ChatListCrashReportCard(id: newest.incidentId, title: title, info: L.crashReport.cardInfo, icon: crashReportIcon(), action: {
-                crashReportStore.markHandled(reports)
-                sendCrashReports(reports, caption: caption, context: context.concrete)
+            let title: String
+            if reports.count == 1 {
+                title = rezaFeedbackLocalized("Feedback.CrashCardTitle", fallback: "Reza quit unexpectedly")
+            } else {
+                let template = rezaFeedbackLocalized("Feedback.CrashCardTitleTimes", fallback: "Reza quit unexpectedly (%d times)")
+                title = String(format: template, reports.count)
+            }
+            let info = rezaFeedbackLocalized("Feedback.CrashCardInfo", fallback: "Click to open a pre-filled feedback report and reveal crash logs")
+            return ChatListCrashReportCard(id: newest.incidentId, title: title, info: info, icon: crashReportIcon(), action: {
+                submitRezaCrashFeedback(reports, appName: "Reza", store: crashReportStore, context: context.concrete)
             }, dismiss: {
                 crashReportStore.markHandled(reports)
             })
@@ -93,10 +157,9 @@ func makeChatListCrashReportCard(_ context: any AccountContextProtocol) -> Signa
             return nil
         }
         let title = L.chatListUI.hooksInstallDictatorQuitUnexpectedly(harnessReports.count)
-        let caption = L.chatListUI.hooksInstallDictatorCrashReport(newest.appVersion, newest.buildVersion)
-        return ChatListCrashReportCard(id: newest.incidentId, title: title, info: L.crashReport.cardInfo, icon: crashReportIcon(bundleIdentifier: harnessBundleIdentifier), action: {
-            harnessCrashReportStore.markHandled(harnessReports)
-            sendCrashReports(harnessReports, caption: caption, context: context.concrete)
+        let info = rezaFeedbackLocalized("Feedback.CrashCardInfo", fallback: "Click to open a pre-filled feedback report and reveal crash logs")
+        return ChatListCrashReportCard(id: newest.incidentId, title: title, info: info, icon: crashReportIcon(bundleIdentifier: harnessBundleIdentifier), action: {
+            submitRezaCrashFeedback(harnessReports, appName: "Dictator", store: harnessCrashReportStore, context: context.concrete)
         }, dismiss: {
             harnessCrashReportStore.markHandled(harnessReports)
         })

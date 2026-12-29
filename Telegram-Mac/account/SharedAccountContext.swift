@@ -10,6 +10,7 @@ import ApiCredentials
 import RezaCore
 #if !SHARE
 import RezaServices
+import Localization
 #endif
 
 #if SHARE
@@ -163,7 +164,12 @@ class SharedAccountContext {
             return
         }
         for (_, account, _) in value.accounts {
-            if account === value.primary {
+            #if !SHARE
+            let isOpenWindow = account === value.primary || appDelegate?.supportAccountContextValue?.find(account.id) != nil
+            #else
+            let isOpenWindow = account === value.primary
+            #endif
+            if isOpenWindow {
                 account.postbox.mediaBox.storageBox.releaseMemory()
                 account.postbox.mediaBox.cacheStorageBox.releaseMemory()
             } else {
@@ -208,8 +214,8 @@ class SharedAccountContext {
         updateStatusBarMenuItem()
     }
 
-    private func updateStatusBarMenuItem() {
-        
+    func updateStatusBarMenuItem() {
+        #if !SHARE
         let menu = NSMenu()
         
         if let items = self.callStatusBarMenuItems?()  {
@@ -218,6 +224,11 @@ class SharedAccountContext {
                 menu.addItem(item)
             }
         } else {
+            let languageCode = appCurrentLanguage.primaryLanguage.languageCode
+            func localized(_ key: String, fallback: String) -> String {
+                let value = regramLocalizedString(key, languageCode: languageCode)
+                return value == key ? fallback : value
+            }
             if !isLocked, let activeAccountsInfoValue = activeAccountsInfoValue, activeAccountsInfoValue.accounts.count > 1 {
                 var activeAccountsInfoValue = activeAccountsInfoValue
                 for (i, value) in activeAccountsInfoValue.accounts.enumerated() {
@@ -227,12 +238,9 @@ class SharedAccountContext {
                     }
                 }
                 for account in activeAccountsInfoValue.accounts {
-                    let state: NSControl.StateValue?
-                    if account.account.id == activeAccountsInfoValue.primary {
-                        state = .on
-                    } else {
-                        state = nil
-                    }
+                    let isPrimary = account.account.id == activeAccountsInfoValue.primary
+                    let isOpenSecondary = self.isAccountOpenInSecondaryWindow(id: account.account.id)
+                    let state: NSControl.StateValue? = (isPrimary || isOpenSecondary) ? .on : nil
                     let image: NSImage?
                     if let cgImage = self.accountPhotos[account.account.peerId] {
                         image = NSImage(cgImage: cgImage, size: NSMakeSize(16, 16))
@@ -241,28 +249,58 @@ class SharedAccountContext {
                     }
                     
                     menu.addItem(ContextMenuItem(account.peer.displayTitle, handler: {
-                        self.switchToAccount(id: account.account.id, action: nil)
+                        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+                            self.openAccount(id: account.account.id)
+                        } else {
+                            self.switchToAccount(id: account.account.id, action: nil)
+                        }
                     }, image: image, state: state))
                     
-                    if account.account.id == activeAccountsInfoValue.primary {
+                    if isPrimary {
                         menu.addItem(ContextSeparatorItem())
                     }
                 }
                 
-                
+                let openWindowMenu = NSMenu()
+                for account in activeAccountsInfoValue.accounts {
+                    let isPrimary = account.account.id == activeAccountsInfoValue.primary
+                    let isOpenSecondary = self.isAccountOpenInSecondaryWindow(id: account.account.id)
+                    let image: NSImage?
+                    if let cgImage = self.accountPhotos[account.account.peerId] {
+                        image = NSImage(cgImage: cgImage, size: NSMakeSize(16, 16))
+                    } else {
+                        image = nil
+                    }
+                    let state: NSControl.StateValue? = (isPrimary || isOpenSecondary) ? .on : nil
+                    openWindowMenu.addItem(ContextMenuItem(account.peer.displayTitle, handler: {
+                        self.openAccount(id: account.account.id)
+                    }, image: image, state: state))
+                }
+                let openWindowItem = NSMenuItem(title: localized("multiWindow.windowMenuOpenAccount", fallback: "Open Account in New Window"), action: nil, keyEquivalent: "")
+                openWindowItem.submenu = openWindowMenu
+                menu.addItem(ContextSeparatorItem())
+                menu.addItem(openWindowItem)
                 menu.addItem(ContextSeparatorItem())
             }
             
             menu.addItem(ContextMenuItem(L.statusBar.activate, handler: {
-                if !mainWindow.isKeyWindow  {
+                let anyKey = NSApp.isActive && (appDelegate?.hasAnyVisibleAccountWindow == true)
+                if !anyKey {
                     NSApp.activate(ignoringOtherApps: true)
-                    mainWindow.deminiaturize(nil)
+                    if let app = appDelegate, !app.hasAnyVisibleAccountWindow {
+                        app.window.deminiaturize(nil)
+                        app.window.makeKeyAndOrderFront(nil)
+                    } else {
+                        mainWindow.deminiaturize(nil)
+                        mainWindow.makeKeyAndOrderFront(nil)
+                    }
                 } else {
                     NSApp.hide(nil)
                 }
                 
             }, dynamicTitle: {
-                return !mainWindow.isKeyWindow ? L.statusBar.activate : L.statusBar.hide
+                let anyKey = NSApp.isActive && (appDelegate?.hasAnyVisibleAccountWindow == true)
+                return !anyKey ? L.statusBar.activate : L.statusBar.hide
             }))
                     
             menu.addItem(ContextMenuItem(L.statusBar.quit, handler: {
@@ -270,9 +308,9 @@ class SharedAccountContext {
             }))
         }
         
-       
-        
         statusItem?.menu = menu
+        appDelegate?.updateAccountsWindowMenu(accounts: self.activeAccountsInfoValue?.accounts ?? [], primaryId: self.activeAccountsInfoValue?.primary)
+        #endif
     }
     
     private func updateStatusBar(_ show: Bool) {
@@ -542,6 +580,10 @@ class SharedAccountContext {
                                 RegramRecentChats.shared.clear(accountId: accountId)
                                 RGGroupRemarks.shared.clear(accountId: accountId)
                                 RGMessageBookmarks.shared.clear(accountId: accountId)
+                                RGKeywordMonitorHistory.shared.clear(accountId: accountId)
+                                #if !SHARE
+                                self.pendingMessageNavigations.removeValue(forKey: id)
+                                #endif
                                 let localGiftsAccount = RGLocalGiftsStore.accountKey(accountId: accountId, testingEnvironment: removed.testingEnvironment)
                                 RGLocalGiftsStore.shared.removeAccount(account: localGiftsAccount)
                                 RGLocalGiftAssets.removeAccount(account: localGiftsAccount)
@@ -701,6 +743,20 @@ class SharedAccountContext {
         launchActions.removeValue(forKey: accountId)
         return action
     }
+
+    #if !SHARE
+    private var pendingMessageNavigations: [AccountRecordId: (MessageId, Int64?)] = [:]
+
+    func setPendingMessageNavigation(_ messageId: MessageId, threadId: Int64?, for accountId: AccountRecordId) {
+        assert(Queue.mainQueue().isCurrent())
+        pendingMessageNavigations[accountId] = (messageId, threadId)
+    }
+
+    func consumePendingMessageNavigation(for accountId: AccountRecordId) -> (MessageId, Int64?)? {
+        assert(Queue.mainQueue().isCurrent())
+        return pendingMessageNavigations.removeValue(forKey: accountId)
+    }
+    #endif
     
     #if !SHARE
     private let crossCallSession: Atomic<PCallSession?> = Atomic<PCallSession?>(value: nil)
@@ -754,13 +810,24 @@ class SharedAccountContext {
     public func switchToAccount(id: AccountRecordId, action: LaunchNavigation?) {
         
         #if !SHARE
-        if let value = appDelegate?.supportAccountContextValue?.find(id) {
-            value.focus()
-            return;
+        if let appContext = appDelegate?.supportAccountContextValue?.findApplicationContext(id) {
+            appContext.context.focus()
+            if let action {
+                appContext.performLaunchNavigation(action)
+            }
+            return
         }
         #endif
         
         if self.activeAccountsValue?.primary?.id == id {
+            #if !SHARE
+            if let primaryApp = appDelegate?.currentApplicationContext, primaryApp.context.account.id == id {
+                primaryApp.context.focus()
+                if let action {
+                    primaryApp.performLaunchNavigation(action)
+                }
+            }
+            #endif
             return
         }
         if let action = action {
@@ -795,6 +862,18 @@ class SharedAccountContext {
     #if !SHARE
     public func openPeerInNewWindow(peerId: PeerId, parent: AccountContext) {
         appDelegate?.openPeerInNewWindow(peerId: peerId, parent: parent)
+    }
+
+    public func closeAccountWindow(id: AccountRecordId) {
+        appDelegate?.closeAccountWindow(id: id)
+    }
+
+    public func isAccountOpenInSecondaryWindow(id: AccountRecordId) -> Bool {
+        return appDelegate?.supportAccountContextValue?.find(id) != nil
+    }
+
+    public func isAccountOpenInMainWindow(id: AccountRecordId) -> Bool {
+        return appDelegate?.currentApplicationContext?.context.account.id == id
     }
     #endif
     

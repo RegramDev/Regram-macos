@@ -1,5 +1,6 @@
 import Foundation
 import Postbox
+import TelegramMediaUtils
 
 struct ChatPhotoBatchWriter {
     struct File {
@@ -14,24 +15,39 @@ struct ChatPhotoBatchWriter {
         try manager.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? manager.removeItem(at: staging) }
 
+        var resolvedNames: [String] = []
+        resolvedNames.reserveCapacity(files.count)
         for (index, file) in files.enumerated() {
             if cancelled() { throw CocoaError(.userCancelled) }
             guard !file.name.isEmpty, file.name == (file.name as NSString).lastPathComponent, file.name != ".", file.name != ".." else {
                 throw CocoaError(.fileWriteInvalidFileName)
             }
-            try MediaBoxContent.copyItem(atPath: file.source.path, toPath: staging.appendingPathComponent("\(index)").path)
+            let resolvedSourcePath = MediaImageExportValidation.resolveSourcePath(file.source.path)
+            let stagedURL = staging.appendingPathComponent("\(index)")
+            try MediaBoxContent.copyItem(atPath: resolvedSourcePath, toPath: stagedURL.path)
+            let detectedFormat = try MediaImageExportValidation.validateExportedFile(at: stagedURL, requireImageHeader: true)
+            let currentName = file.name as NSString
+            let currentExt = currentName.pathExtension.lowercased()
+            let finalName: String
+            if let detectedFormat, !detectedFormat.validExtensions.contains(currentExt) {
+                let stem = currentExt.isEmpty ? file.name : currentName.deletingPathExtension
+                finalName = "\(stem).\(detectedFormat.preferredExtension)"
+            } else {
+                finalName = file.name
+            }
+            resolvedNames.append(finalName)
         }
 
         var saved: [URL] = []
         do {
-            for (index, file) in files.enumerated() {
+            for (index, targetName) in resolvedNames.enumerated() {
                 if cancelled() { throw CocoaError(.userCancelled) }
-                let name = file.name as NSString
+                let name = targetName as NSString
                 var suffix = 0
                 while true {
                     let candidate: String
                     if suffix == 0 {
-                        candidate = file.name
+                        candidate = targetName
                     } else {
                         let ext = name.pathExtension
                         candidate = "\(name.deletingPathExtension) (\(suffix))" + (ext.isEmpty ? "" : ".\(ext)")
@@ -39,6 +55,7 @@ struct ChatPhotoBatchWriter {
                     let destination = directory.appendingPathComponent(candidate)
                     do {
                         try manager.moveItem(at: staging.appendingPathComponent("\(index)"), to: destination)
+                        FileQuarantine.mark(destination.path)
                         saved.append(destination)
                         break
                     } catch {

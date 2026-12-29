@@ -6,6 +6,7 @@ final class RegramFeatureIsolationTests: XCTestCase {
         if let value = setting.choices.first(where: { $0 != setting.defaultValue }) { return value }
         switch setting.key {
         case "messageFilterRules": return .string(RGMessageFilter.encode([RGMessageFilterRule(pattern: "fixture")]))
+        case "keywordMonitorRules": return .string(RGKeywordMonitorMatcher.encode([RGKeywordMonitorRule(keyword: "fixture")]))
         case "chatPreferences": return .string("{\"1:2\":{\"formatting\":\"bold\"}}")
         default: break
         }

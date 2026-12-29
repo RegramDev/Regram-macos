@@ -19,6 +19,7 @@ import InAppSettings
 import ChatHistoryModel
 import AlertsUI
 import RezaCore
+import RezaServices
 import RezaSignals
 import InputTextView
 import FeatureNavigation
@@ -491,6 +492,7 @@ public class ChatInputView: View {
     private var newsFeedAccess: Bool?
     private var incomingTypingDraftKey: PeerAndThreadId?
     private var canStopIncomingStreamingMessage = false
+    private var isRegramAutoTranslating = false
     private var sendAsHiddenByState = false
     private var glassMorphToken: Int = 0
     private var glassMorphOutCompletion: (() -> Void)?
@@ -733,9 +735,26 @@ public class ChatInputView: View {
         self.updateSendButton(sendState, animated: animated)
     }
 
+    func setRegramAutoTranslateInProgress(_ inProgress: Bool) {
+        guard isRegramAutoTranslating != inProgress else {
+            return
+        }
+        isRegramAutoTranslating = inProgress
+        sendButton.setAutoTranslateInProgress(inProgress)
+        let sendState = ChatInputView.sendButtonState(
+            from: self.chatInteraction.presentation,
+            hasRichDraft: self.chatInteraction.richTextDraft != nil || self.container.hasStagedFiles,
+            canStopIncomingStreamingMessage: self.canStopIncomingStreamingMessage
+        )
+        self.updateSendButton(sendState, animated: true)
+    }
+
     private func updateSendButton(_ state: ChatInputSendModel.State, animated: Bool) {
         guard !isTranscribing else { return }
         var state = state
+        if isRegramAutoTranslating {
+            state.isInlineLoading = true
+        }
         if state.kind == .voice && RegramPreferences.shared.settings(accountId: chatInteraction.context.peerId.toInt64())["hideRecordingButton"].bool { state.kind = .send; state.isSendEnabled = false }
         let wasInField = container.isSendButtonInField
         let hadState = sendButton.hasAppliedState
@@ -919,7 +938,21 @@ public class ChatInputView: View {
                 return true
             }
             if !text.isEmpty || !interaction.presentation.interfaceState.forwardMessageIds.isEmpty || interaction.presentation.state == .editing || container.hasStagedFiles {
-                interaction.sendMessage(silent, nil, interaction.presentation.messageEffect)
+                if interaction.isAutoTranslating?() == true {
+                    return true
+                }
+                if event.isARepeat {
+                    let accountId = context.peerId.toInt64()
+                    let settings = RegramPreferences.shared.settings(accountId: accountId)
+                    if RegramOutgoingTranslationPolicy.effectiveAutoTranslateLanguage(settings: settings, accountId: accountId, peerId: interaction.peerId.toInt64()) != nil {
+                        return true
+                    }
+                }
+                if let sendFromEnter = interaction.sendMessageFromEnter {
+                    sendFromEnter(silent, nil, interaction.presentation.messageEffect)
+                } else {
+                    interaction.sendMessage(silent, nil, interaction.presentation.messageEffect)
+                }
                 if interaction.peerIsAccountPeer {
                     interaction.interactionContext.account.updateLocalInputActivity(peerId: interaction.activitySpace, activity: .typingText, isPresent: false)
                 }

@@ -66,6 +66,7 @@ public struct ChatPresentationUpdate: Equatable {
 
 public final class ChatInteraction: NSObject {
     public let regramServiceDisposable = MetaDisposable()
+    let regramSelectionDisposable = MetaDisposable()
     var regramQuickTranslationRequests: [MessageId: MetaDisposable] = [:]
 
     public var hidesCustomHeaderActions = false
@@ -558,6 +559,9 @@ public final class ChatInteraction: NSObject {
     }
     public var reportMessages:(ReportReasonValue, [MessageId]) -> Void = { _, _ in }
     public var sendMessage: (Bool, Schedule?, AvailableMessageEffects.MessageEffect?) -> Void = { _, _, _ in }
+    var sendMessageFromEnter: ((Bool, Schedule?, AvailableMessageEffects.MessageEffect?) -> Void)?
+    var cancelAutoTranslate: (() -> Void)?
+    var isAutoTranslating: (() -> Bool)?
     var sendAIEditorResult: (() -> Void)?
     private(set) var appliedAIEditorDraft: ChatTextInputState?
 
@@ -1810,10 +1814,12 @@ public final class ChatInteraction: NSObject {
 
     deinit {
         regramServiceDisposable.dispose()
+        regramSelectionDisposable.dispose()
        clean()
     }
     
     public func clean() {
+        regramSelectionDisposable.set(nil)
         let quickTranslationRequests = regramQuickTranslationRequests
         regramQuickTranslationRequests.removeAll()
         for request in quickTranslationRequests.values { request.dispose() }
@@ -1851,6 +1857,9 @@ public final class ChatInteraction: NSObject {
         self.forwardMessagesWithJourney = nil
         self.reportMessages = { _, _ in }
         self.sendMessage = { _, _, _ in }
+        self.sendMessageFromEnter = nil
+        self.cancelAutoTranslate = nil
+        self.isAutoTranslating = nil
         self.sendAIEditorResult = nil
         self.sendMessageWithAnalytics = nil
         self.sendPlainText = { _ in }
@@ -2057,22 +2066,47 @@ public func sendMessageMenuItems(chatInteraction: ChatInteraction, analyticsCont
 
     var items:[ContextMenuItem] = []
 
-    if !peer.isSecretChat, presentation.interfaceState.editState == nil, chatInteraction.richTextDraft == nil, !presentation.effectiveInput.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        let settings = RegramPreferences.shared.settings(accountId: context.peerId.toInt64())
-        let target = RegramOutgoingTranslationPolicy.language(settings: settings, accountId: context.peerId.toInt64(), peerId: peer.id.toInt64())
-        let language = target.flatMap { Locale(identifier: appCurrentLanguage.primaryLanguage.languageCode).localizedString(forIdentifier: $0) } ?? target ?? "…"
+    if !peer.isSecretChat, presentation.interfaceState.editState == nil, chatInteraction.richTextDraft == nil {
+        let accountId = context.peerId.toInt64()
+        let rawPeerId = peer.id.toInt64()
+        let settings = RegramPreferences.shared.settings(accountId: accountId)
+        let target = RegramOutgoingTranslationPolicy.language(settings: settings, accountId: accountId, peerId: rawPeerId)
+        let autoTranslateOnEnter = RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: accountId, peerId: rawPeerId)
+        let languageCode = appCurrentLanguage.primaryLanguage.languageCode
+        let language = target.flatMap { Locale(identifier: languageCode).localizedString(forIdentifier: $0) } ?? target ?? "…"
+        let hasText = !presentation.effectiveInput.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let chooseLanguage = {
-            guard deferredSendAction.isAvailable, let controller = FeatureNavigationHooks.shared.makeRegramController(context, "outgoingTranslation/" + String(peer.id.toInt64())) else { return }
+            guard deferredSendAction.isAvailable, let controller = FeatureNavigationHooks.shared.makeRegramController(context, "outgoingTranslation/" + String(rawPeerId)) else { return }
             context.bindings.rootNavigation().push(controller)
         }
-        items.append(ContextMenuItem(L.chat.translateTo(language), handler: {
-            guard deferredSendAction.isAvailable else { return }
-            guard target != nil else { chooseLanguage(); return }
-            _ = regramPresentOutgoingTranslation(context: context, interaction: chatInteraction, applyToDraft: true, completion: { translated in
-                chatInteraction.update { $0.withUpdatedEffectiveInputState(translated) }
-            })
-        }, itemImage: MenuAnimation.menu_translate.value))
-        items.append(ContextMenuItem(regramLocalizedString("outgoingTranslation.changeLanguage", languageCode: appCurrentLanguage.primaryLanguage.languageCode), handler: chooseLanguage, itemImage: MenuAnimation.menu_translate.value))
+        if hasText {
+            if autoTranslateOnEnter, target != nil {
+                items.append(ContextMenuItem(regramLocalizedString("outgoingTranslation.sendOriginal", languageCode: languageCode), handler: {
+                    guard deferredSendAction.takeIfCurrent() else { return }
+                    let presentation = getAnalyticsContext().beginPresentation()
+                    defer { presentation.end() }
+                    send(false, nil)
+                }, itemImage: MenuAnimation.menu_send_now.value))
+            }
+            items.append(ContextMenuItem(L.chat.translateTo(language), handler: {
+                guard deferredSendAction.isAvailable else { return }
+                guard target != nil else { chooseLanguage(); return }
+                _ = regramPresentOutgoingTranslation(context: context, interaction: chatInteraction, applyToDraft: true, completion: { translated in
+                    chatInteraction.update { $0.withUpdatedEffectiveInputState(translated) }
+                })
+            }, itemImage: MenuAnimation.menu_translate.value))
+        }
+        items.append(ContextMenuItem(regramLocalizedString("outgoingTranslation.autoSendOnEnter", languageCode: languageCode), handler: {
+            let nextEnabled = !autoTranslateOnEnter
+            RegramPreferences.shared.update(accountId: accountId) { updated in
+                RegramOutgoingTranslationPolicy.setAutoTranslateOnEnter(nextEnabled, settings: &updated, accountId: accountId, peerId: rawPeerId)
+            }
+            if nextEnabled, target == nil {
+                chooseLanguage()
+            }
+        }, state: autoTranslateOnEnter ? .on : nil, itemImage: MenuAnimation.menu_translate.value))
+        let changeTitle = target == nil ? regramLocalizedString("outgoingTranslation.changeLanguage", languageCode: languageCode) : regramLocalizedString("outgoingTranslation.changeLanguage", languageCode: languageCode) + " (\(language))"
+        items.append(ContextMenuItem(changeTitle, handler: chooseLanguage, itemImage: MenuAnimation.menu_translate.value))
     }
 
     if peer.id != context.account.peerId {

@@ -1887,7 +1887,9 @@ public class SearchController<Context: AccountContextProtocol>: GenericViewContr
                 self.awaitingRows = false
                 if self.pendingReturn {
                     self.pendingReturn = false
-                    self.openKeyboardSelection(loomSearch)
+                    if !self.isSearchFieldComposing {
+                        self.openKeyboardSelection(loomSearch)
+                    }
                 }
             }
             if canPage && (previousPage?.1 != searchMessagesState || previousPage?.0.completed != false) {
@@ -1916,6 +1918,7 @@ public class SearchController<Context: AccountContextProtocol>: GenericViewContr
                 guard let self, case let results = self.loomSearch, results.isInteractive,
                       event.modifierFlags.intersection([.option, .command, .control, .shift]).isEmpty,
                       self.highlightEnabled, self.searchFieldIsFirstResponder else { return .rejected }
+                if self.isSearchFieldComposing { return .invokeNext }
                 if self.hasResultsForScope { results.moveHighlight(direction) }
                 return .invoked
             }
@@ -1925,6 +1928,10 @@ public class SearchController<Context: AccountContextProtocol>: GenericViewContr
         new.set(handler: { [weak self] event in
             guard let self, case let results = self.loomSearch, results.isInteractive, self.searchFieldIsFirstResponder,
                   event.modifierFlags.intersection([.option, .command, .control, .shift]).isEmpty else { return .rejected }
+            if self.isSearchFieldComposing {
+                self.pendingReturn = false
+                return .invokeNext
+            }
             guard self.hasResultsForScope, !self.awaitingRows else {
                 self.pendingReturn = true
                 return .invoked
@@ -1933,6 +1940,16 @@ public class SearchController<Context: AccountContextProtocol>: GenericViewContr
             self.openKeyboardSelection(results)
             return .invoked
         }, with: self, for: .Return, priority: .modal)
+    }
+
+    private var isSearchFieldComposing: Bool {
+        if let field = owningSearchField, field.input.hasMarkedText() {
+            return true
+        }
+        if let client = (loomSearch.currentWindow ?? window)?.firstResponder as? NSTextInputClient, client.hasMarkedText() {
+            return true
+        }
+        return false
     }
 
     func openKeyboardSelection() {

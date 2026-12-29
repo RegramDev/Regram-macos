@@ -123,6 +123,44 @@ final class RegramWorkflowTests: XCTestCase {
         } else { XCTFail("Language choices were not preserved") }
     }
 
+    func testAutoTranslateOnEnterPolicyIsPerChatAndRespectsSecretIsolation() {
+        let user: Int64 = 17
+        let group: Int64 = (1 << 32) | 17
+        let secret: Int64 = (3 << 32) | 17
+        var settings = RegramAccountSettings()
+        settings["outgoingLanguageTranslation"] = .dictionary([
+            RegramOutgoingTranslationPolicy.key(accountId: 1, peerId: user): "en",
+            RegramOutgoingTranslationPolicy.key(accountId: 1, peerId: group): "off",
+            RegramOutgoingTranslationPolicy.key(accountId: 1, peerId: secret): "ja"
+        ])
+        XCTAssertFalse(RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: 1, peerId: user))
+        XCTAssertNil(RegramOutgoingTranslationPolicy.effectiveAutoTranslateLanguage(settings: settings, accountId: 1, peerId: user))
+
+        RegramOutgoingTranslationPolicy.setAutoTranslateOnEnter(true, settings: &settings, accountId: 1, peerId: user)
+        RegramOutgoingTranslationPolicy.setAutoTranslateOnEnter(true, settings: &settings, accountId: 1, peerId: group)
+        RegramOutgoingTranslationPolicy.setAutoTranslateOnEnter(true, settings: &settings, accountId: 1, peerId: secret)
+
+        XCTAssertTrue(RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: 1, peerId: user))
+        XCTAssertTrue(RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: 2, peerId: user))
+        XCTAssertEqual(RegramOutgoingTranslationPolicy.effectiveAutoTranslateLanguage(settings: settings, accountId: 1, peerId: user), "en")
+        XCTAssertTrue(RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: 1, peerId: group))
+        XCTAssertNil(RegramOutgoingTranslationPolicy.effectiveAutoTranslateLanguage(settings: settings, accountId: 1, peerId: group))
+        XCTAssertTrue(RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: 1, peerId: secret))
+        XCTAssertFalse(RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: 2, peerId: secret))
+        XCTAssertEqual(RegramOutgoingTranslationPolicy.effectiveAutoTranslateLanguage(settings: settings, accountId: 1, peerId: secret), "ja")
+        XCTAssertNil(RegramOutgoingTranslationPolicy.effectiveAutoTranslateLanguage(settings: settings, accountId: 2, peerId: secret))
+
+        RegramOutgoingTranslationPolicy.setAutoTranslateOnEnter(false, settings: &settings, accountId: 1, peerId: user)
+        XCTAssertFalse(RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: 1, peerId: user))
+        XCTAssertNil(RegramOutgoingTranslationPolicy.effectiveAutoTranslateLanguage(settings: settings, accountId: 1, peerId: user))
+
+        XCTAssertFalse(RegramOutgoingTranslationPolicy.hasConfiguredLLM(settings: settings))
+        settings["translationLLMModel"] = .string("gpt-4o-mini")
+        XCTAssertTrue(RegramOutgoingTranslationPolicy.hasConfiguredLLM(settings: settings))
+        settings["translationLLMBaseURL"] = .string("https://secret@example.test")
+        XCTAssertFalse(RegramOutgoingTranslationPolicy.hasConfiguredLLM(settings: settings))
+    }
+
     func testLLMURLsRejectCredentialsInBaseAndAbsoluteEndpoint() {
         for (base, endpoint) in [("https://secret@example.test", ""), ("https://example.test", "https://secret@example.test/v1/messages")] {
             let configuration = RGLLMTranslationConfiguration(format: .openai, baseURL: base, endpoint: endpoint, apiKey: "fixture", model: "model", prompt: "", temperature: 0.2)

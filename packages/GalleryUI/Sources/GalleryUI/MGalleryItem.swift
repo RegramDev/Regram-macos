@@ -172,6 +172,16 @@ public enum GalleryEntry : Comparable, Identifiable {
         return message != nil && !message!.isScheduledMessage && !message!.containsSecretMedia && !message!.isCopyProtected()
     }
 
+    public func regramCanShare(accountId: Int64, cachedData: CachedPeerData? = nil) -> Bool {
+        guard let message, !message.isScheduledMessage, !message.containsSecretMedia, message.adAttribute == nil else {
+            return false
+        }
+        if message.isCopyProtected(cachedData: cachedData) {
+            return regramCanSaveMessage(message, accountId: accountId, cachedData: cachedData)
+        }
+        return true
+    }
+
     
     public var interfaceState:(PeerId, TimeInterval)? {
         switch self {

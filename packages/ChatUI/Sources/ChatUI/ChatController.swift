@@ -545,6 +545,22 @@ open class ChatController<Context: AccountContextProtocol>: TelegramGenericViewC
         alwaysUseAIFailedDraft = nil
         stopAlwaysUseAIAnimation()
     }
+
+    let regramAutoTranslateDisposable = MetaDisposable()
+    let regramAutoTranslateEscapeToken = NSObject()
+    var regramAutoTranslateRequestId: UUID?
+    var regramAutoTranslateDraft: ChatTextInputState?
+
+    func cancelRegramAutoTranslateRequest() {
+        let hadRequest = regramAutoTranslateRequestId != nil
+        regramAutoTranslateRequestId = nil
+        regramAutoTranslateDraft = nil
+        regramAutoTranslateDisposable.set(nil)
+        context.window.remove(object: regramAutoTranslateEscapeToken, for: .Escape)
+        if hadRequest, isLoaded() {
+            genericView.inputView.setRegramAutoTranslateInProgress(false)
+        }
+    }
     weak var videoRecorderModal: (ModalViewController & VideoRecorderPreviewProviding)?
 
     let adMessages: ChatAdData?

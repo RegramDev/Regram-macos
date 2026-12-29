@@ -1,8 +1,10 @@
 import AlertsUI
 import Cocoa
 import InputDataUI
+import Localization
 import Postbox
 import RezaCore
+import RezaServices
 import RezaSignals
 import SwiftSignalKit
 import TGUIKit
@@ -117,12 +119,40 @@ public func RegramPeerProSettingsController(context: any AccountContextProtocol,
                 }))
             }
 
+            if isGroupOrChannel {
+                let keywordMuted = settings[RGKeywordMonitorSettings.excludedPeerIdsKey].strings.contains(peerIdString)
+                page.section(id: "keywordMonitor", footer: regramString("KeywordMonitor.PerChat.Notice")) { rows in
+                    rows.append(page.toggleRow(id: "peerPro.keywordMonitorExclude", title: regramString("KeywordMonitor.PerChat.Exclude"), on: keywordMuted, action: {
+                        toggleStringList(RGKeywordMonitorSettings.excludedPeerIdsKey)
+                    }))
+                }
+            }
+
             let preferences = settings.chatPreferences(accountId: accountId, peerId: rawPeerId)
             let chatPrefSummary = preferences.formatting != nil || preferences.panguSpacing != nil ? regramString("ChatPreferences.On") : ""
             page.section(id: "input") { rows in
                 rows.append(page.linkRow(id: "peerPro.chatPreferences", title: regramString("ChatPreferences.Title"), value: chatPrefSummary, action: {
                     context.bindings.rootNavigation().push(RegramChatPreferencesController(context: context, peerId: peerId))
                 }))
+            }
+
+            if peerId.namespace != Namespaces.Peer.SecretChat {
+                let targetLanguage = RegramOutgoingTranslationPolicy.language(settings: settings, accountId: accountId, peerId: rawPeerId)
+                let autoTranslate = RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: settings, accountId: accountId, peerId: rawPeerId)
+                let locale = Locale(identifier: appCurrentLanguage.primaryLanguage.languageCode)
+                let languageLabel = targetLanguage.map { (locale.localizedString(forIdentifier: $0) ?? $0).capitalized } ?? regramString("ChatPreferences.Off")
+                let footerKey = (autoTranslate && targetLanguage == nil) ? "outgoingTranslation.autoSendNeedsLanguage" : "outgoingTranslation.autoSendOnEnterNotice"
+                page.section(id: "outgoingTranslation", footer: regramString(footerKey)) { rows in
+                    rows.append(page.linkRow(id: "peerPro.outgoingLanguage", title: regramString("outgoingTranslation.title"), value: languageLabel, action: {
+                        context.bindings.rootNavigation().push(RegramOutgoingLanguageController(context: context, peerId: peerId))
+                    }))
+                    rows.append(page.toggleRow(id: "peerPro.autoTranslateOnEnter", title: regramString("outgoingTranslation.autoSendOnEnter"), on: autoTranslate, action: {
+                        RegramPreferences.shared.update(accountId: accountId) { updated in
+                            let current = RegramOutgoingTranslationPolicy.autoTranslateOnEnter(settings: updated, accountId: accountId, peerId: rawPeerId)
+                            RegramOutgoingTranslationPolicy.setAutoTranslateOnEnter(!current, settings: &updated, accountId: accountId, peerId: rawPeerId)
+                        }
+                    }))
+                }
             }
 
             return (page, page.buildState())

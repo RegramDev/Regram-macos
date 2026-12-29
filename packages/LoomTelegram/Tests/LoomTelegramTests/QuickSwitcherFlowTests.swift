@@ -58,7 +58,7 @@ final class QuickSwitcherFlowTests: XCTestCase {
             }
             return {}
         }
-        for name in ["openChat", "openTopic", "switchAccount", "addAccount", "accountsLimit"] {
+        for name in ["openChat", "openTopic", "switchAccount", "openAccountInWindow", "accountMenu", "addAccount", "accountsLimit"] {
             libraries.implementAction("quickSwitcher.\(name)") { args, _ in
                 calls.actions.append(([name] + args.map(\.text)).joined(separator: " "))
             }
@@ -355,5 +355,23 @@ final class QuickSwitcherFlowTests: XCTestCase {
         key(runtime, "up")
         key(runtime, "return")
         XCTAssertEqual(calls.actions, ["addAccount", "done"])
+    }
+
+    func testAccountSwitcherContextMenuAndClose() throws {
+        let calls = Calls()
+        let runtime = try makeRuntime(calls, mode: "accounts")
+        let update = try XCTUnwrap(calls.emitPeers)
+        update(list([peer("1", "Me", account: "100"), peer("2", "Work", account: "200")], limit: 3))
+        _ = runtime.flush()
+
+        let row = try XCTUnwrap(element("row_2", in: runtime))
+        runtime.perform(action: try XCTUnwrap(row.style.onMenu), on: row)
+        _ = runtime.flush()
+        XCTAssertEqual(calls.actions, ["accountMenu 200"])
+
+        calls.actions = []
+        XCTAssertTrue(runtime.handle("close"))
+        _ = runtime.flush()
+        XCTAssertEqual(calls.actions, ["done"])
     }
 }

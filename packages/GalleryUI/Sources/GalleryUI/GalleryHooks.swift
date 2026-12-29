@@ -196,6 +196,7 @@ public struct GalleryHooks {
     public var reapplyCaptureExclusion: (any AccountContextProtocol, Window) -> Void = { _, _ in }
     public var makePeerAvatars: (Account, LoomImageSource?, @escaping (CGSize) -> NSFont) -> any GalleryPeerAvatars = { _, fallback, _ in EmptyGalleryPeerAvatars(fallback: fallback) }
     public var peerAvatarName: (PeerId) -> String = { "peer:\($0.toInt64())" }
+    public var forceForwardMessages: (any AccountContextProtocol, [Message], Window) -> Void = { _, _, _ in }
 
     public init(executeLink: @escaping (Any, @escaping (Bool) -> Void) -> Void,
                 pauseGlobalAudio: @escaping (any AccountContextProtocol) -> Bool,

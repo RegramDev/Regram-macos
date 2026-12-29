@@ -45,6 +45,59 @@ final class SearchViewInputTests: XCTestCase {
         fixture.mark("xin")
         XCTAssertEqual(fixture.search.query, "搜索xin")
     }
+
+    func testIMECompositionSuppressesPrematureSearchAndCommitsCleanly() {
+        let fixture = SearchInputFixture()
+        defer { fixture.window.close() }
+        var requests: [String] = []
+        fixture.search.searchInteractions = SearchInteractions({ _, _ in }, { requests.append($0.request) })
+
+        fixture.mark("nihao")
+        fixture.search.textDidChange(Notification(name: NSText.didChangeNotification, object: fixture.search.input))
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertEqual(fixture.search.state, .Focus)
+
+        XCTAssertTrue(fixture.search.textView(fixture.search.input, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+        XCTAssertEqual(fixture.search.state, .Focus)
+        XCTAssertTrue(fixture.window.firstResponder === fixture.search.input)
+
+        fixture.search.input.insertText("你好", replacementRange: fixture.search.input.markedRange())
+        XCTAssertFalse(fixture.search.input.hasMarkedText())
+        XCTAssertEqual(fixture.search.query, "你好")
+        XCTAssertEqual(fixture.search.state, .Focus)
+        XCTAssertTrue(fixture.window.firstResponder === fixture.search.input)
+        XCTAssertEqual(requests.last, "你好")
+    }
+
+    func testIMEUnmarkTextCommitsRawTextWithoutLosingFocus() {
+        let fixture = SearchInputFixture()
+        defer { fixture.window.close() }
+        var requests: [String] = []
+        fixture.search.searchInteractions = SearchInteractions({ _, _ in }, { requests.append($0.request) })
+
+        fixture.mark("nihao")
+        fixture.search.textDidChange(Notification(name: NSText.didChangeNotification, object: fixture.search.input))
+        XCTAssertTrue(requests.isEmpty)
+
+        fixture.search.input.unmarkText()
+        XCTAssertFalse(fixture.search.input.hasMarkedText())
+        XCTAssertEqual(fixture.search.query, "nihao")
+        XCTAssertEqual(fixture.search.state, .Focus)
+        XCTAssertTrue(fixture.window.firstResponder === fixture.search.input)
+        XCTAssertEqual(requests.last, "nihao")
+    }
+
+    func testResignWhileComposingDoesNotCollapseSearchView() {
+        let fixture = SearchInputFixture()
+        defer { fixture.window.close() }
+        fixture.mark("zhong")
+        XCTAssertTrue(fixture.search.input.hasMarkedText())
+
+        fixture.search.didResignResponder()
+
+        XCTAssertEqual(fixture.search.state, .Focus)
+        XCTAssertEqual(fixture.search.query, "zhong")
+    }
 }
 
 private final class SearchInputFixture {

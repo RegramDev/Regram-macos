@@ -162,6 +162,16 @@ on leaveForum() {
     }
 }
 
+on accountMenu(account) {
+    if mode == "accounts" && account != "" {
+        quickSwitcher.accountMenu(account)
+    }
+}
+
+on close() {
+    ui.done()
+}
+
 component PeerItem(item, selected) {
     let title = item.saved ? l10n("Peer.SavedMessages") : item.title
     ZStack(alignment: .bottom) {
@@ -181,6 +191,7 @@ component PeerItem(item, selected) {
         .id("row_\(item.id)")
         .accessibility(title, role: "button")
         .onTap { emit("pick", item.id, "peers") }
+        .onMenu { if mode == "accounts" && item.account != "" { emit("accountMenu", item.account) } }
 }
 
 component AddAccountItem(item, selected) {
